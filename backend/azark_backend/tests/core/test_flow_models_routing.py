@@ -19,6 +19,18 @@ from core.operator.flow_model_schemas import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _gpu_telemetry_available(monkeypatch):
+    # The fusion thermal guard reads live host GPU telemetry, which is
+    # unavailable on GPU-less CI runners. Stub a nominal reading so this
+    # offline routing test does not depend on host hardware; production
+    # fail-closed behavior is unchanged.
+    monkeypatch.setattr(
+        "core.llm.fusion_judge.read_host_gpu_telemetry",
+        lambda **kwargs: SimpleNamespace(temp_c=50.0),
+    )
+
+
 def _valid_graph():
     return {
         "name": "Offline flow",

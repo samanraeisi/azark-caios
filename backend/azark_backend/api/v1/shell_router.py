@@ -12,18 +12,24 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import errno
-import fcntl
 import json
 import logging
 import os
 from pathlib import Path
-import pty
 import select
 import signal
 import struct
 import subprocess
-import termios
 from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import fcntl
+    import pty
+    import termios
+except ImportError:  # Windows: POSIX PTY support is unavailable; router still imports.
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect, status
@@ -216,6 +222,8 @@ class ShellSessionManager:
         self._lock = asyncio.Lock()
 
     def _set_winsize(self, fd: int, rows: int, cols: int) -> None:
+        if fcntl is None or termios is None:
+            return
         clamped_rows = max(10, min(int(rows), 200))
         clamped_cols = max(40, min(int(cols), 400))
         try:
@@ -249,6 +257,11 @@ class ShellSessionManager:
                     detail=f"Maximum concurrent AZARK Shell sessions ({MAX_CONCURRENT_SESSIONS}) reached.",
                 )
 
+            if pty is None:
+                raise HTTPException(
+                    status_code=status.HTTP_501_NOT_IMPLEMENTED,
+                    detail="Interactive PTY shell sessions are not supported on this platform.",
+                )
             master_fd, slave_fd = pty.openpty()
             self._set_winsize(slave_fd, rows, cols)
 

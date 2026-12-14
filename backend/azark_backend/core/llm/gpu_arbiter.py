@@ -8,7 +8,6 @@ process-group termination helpers so no request hangs or collides on the 4GB RTX
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import logging
 import os
@@ -21,6 +20,12 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 import httpx
+
+try:
+    import fcntl
+except ImportError:  # Windows: fcntl is POSIX-only; msvcrt provides byte-range locking.
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt
 
 logger = logging.getLogger("AZARK.LLM.GPUArbiter")
 
@@ -45,17 +50,22 @@ def kill_process_group(pid: int, grace_s: float = 2.0) -> None:
     except Exception as exc:
         pgid = pid
 
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    sigterm = getattr(signal, "SIGTERM", None)
+    sigkill = getattr(signal, "SIGKILL", None)
+    for sig in (s for s in (sigterm, sigkill) if s is not None):
         try:
-            os.killpg(pgid, sig)
-        except ProcessLookupError:
+            if hasattr(os, "killpg"):
+                os.killpg(pgid, sig)
+            else:  # Windows: no process groups; terminate the single process.
+                os.kill(pid, sig)
+        except (ProcessLookupError, AttributeError):
             return
         except PermissionError:
             try:
                 os.kill(pid, sig)
             except ProcessLookupError:
                 return
-        if sig == signal.SIGTERM and grace_s > 0:
+        if sig == sigterm and grace_s > 0:
             deadline = time.monotonic() + grace_s
             while time.monotonic() < deadline:
                 try:
@@ -122,6 +132,30 @@ def read_gpu_lock_holder(lock_path: Path = DEFAULT_GPU_LOCK_PATH) -> Dict[str, A
         return {"locked": False}
 
 
+def _try_lock_exclusive(fd: int) -> bool:
+    """Try to lock ``fd`` exclusively without blocking; False if held elsewhere."""
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(fd: int) -> None:
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+
+
 class GPULockLease:
     """Active exclusive GPU lock lease. Must be released via context manager or release()."""
 
@@ -147,7 +181,7 @@ class GPULockLease:
         except Exception:
             pass
         try:
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            _unlock(self._fd)
         finally:
             os.close(self._fd)
             self._fd = None
@@ -174,12 +208,10 @@ class GPUResourceArbiter:
     def _try_open_and_lock(self) -> Optional[int]:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR, 0o644)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _try_lock_exclusive(fd):
             return fd
-        except BlockingIOError:
-            os.close(fd)
-            return None
+        os.close(fd)
+        return None
 
     def _prepare_engine_handoff(self, engine: str, prev_engine: Optional[str], evict_other: bool) -> None:
         if not evict_other:
