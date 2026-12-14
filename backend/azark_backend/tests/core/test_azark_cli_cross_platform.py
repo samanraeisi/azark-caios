@@ -47,7 +47,7 @@ class _FakeOS:
 
 def test_resolve_data_dir_azark_data_dir_override(monkeypatch):
     monkeypatch.setenv("AZARK_DATA_DIR", "/tmp/custom-azark-data")
-    assert str(pu.resolve_data_dir()) == "/tmp/custom-azark-data"
+    assert pu.resolve_data_dir() == Path("/tmp/custom-azark-data")
 
 
 def test_resolve_data_dir_windows_localappdata(monkeypatch):
@@ -56,32 +56,37 @@ def test_resolve_data_dir_windows_localappdata(monkeypatch):
         environ={"LOCALAPPDATA": "/fake/AppData/Local"},
     )
     monkeypatch.setattr(pu, "os", fake_os)
-    assert str(pu.resolve_data_dir()) == "/fake/AppData/Local/azark-core"
+    assert pu.resolve_data_dir() == Path("/fake/AppData/Local") / "azark-core"
 
 
 def test_resolve_data_dir_linux_xdg(monkeypatch):
-    monkeypatch.delenv("AZARK_DATA_DIR", raising=False)
-    monkeypatch.setenv("XDG_DATA_HOME", "/tmp/fake-xdg")
+    monkeypatch.setattr(sys, "platform", "linux")
+    fake_os = _FakeOS(name="posix", environ={"XDG_DATA_HOME": "/tmp/fake-xdg"})
+    monkeypatch.setattr(pu, "os", fake_os)
     result = pu.resolve_data_dir()
-    assert str(result) == "/tmp/fake-xdg/azark-core"
+    assert result == Path("/tmp/fake-xdg") / "azark-core"
 
 
 def test_resolve_data_dir_linux_default_local_share(monkeypatch, tmp_path):
-    monkeypatch.delenv("AZARK_DATA_DIR", raising=False)
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     fake_home = str(tmp_path / "home")
     monkeypatch.setenv("HOME", fake_home)
+    monkeypatch.setenv("USERPROFILE", fake_home)
+    monkeypatch.setattr(sys, "platform", "linux")
+    fake_os = _FakeOS(name="posix", environ={"HOME": fake_home})
+    monkeypatch.setattr(pu, "os", fake_os)
     result = pu.resolve_data_dir()
-    assert str(result) == f"{fake_home}/.local/share/azark-core"
+    assert result == Path(fake_home) / ".local" / "share" / "azark-core"
 
 
 def test_resolve_data_dir_macos(monkeypatch, tmp_path):
-    monkeypatch.delenv("AZARK_DATA_DIR", raising=False)
     fake_home = str(tmp_path / "home")
     monkeypatch.setenv("HOME", fake_home)
+    monkeypatch.setenv("USERPROFILE", fake_home)
     monkeypatch.setattr(sys, "platform", "darwin")
+    fake_os = _FakeOS(name="posix", environ={"HOME": fake_home})
+    monkeypatch.setattr(pu, "os", fake_os)
     result = pu.resolve_data_dir()
-    assert str(result) == f"{fake_home}/Library/Application Support/azark-core"
+    assert result == Path(fake_home) / "Library" / "Application Support" / "azark-core"
 
 
 # ---------------------------------------------------------------------------
@@ -103,14 +108,15 @@ def test_resolve_venv_python_windows_scripts_layout(monkeypatch, tmp_path):
     monkeypatch.setattr(pu, "os", _FakeOS(name="nt"))
     result = pu.resolve_venv_python(tmp_path)
     assert result.name == "python.exe"
-    assert str(result).endswith(".venv/Scripts/python.exe")
+    assert result == tmp_path / "backend" / "azark_backend" / ".venv" / "Scripts" / "python.exe"
 
 
-def test_resolve_venv_python_posix_bin_layout(tmp_path):
+def test_resolve_venv_python_posix_bin_layout(monkeypatch, tmp_path):
     _make_venv_layouts(tmp_path)
+    monkeypatch.setattr(pu, "os", _FakeOS(name="posix"))
     result = pu.resolve_venv_python(tmp_path)
     assert result.name == "python"
-    assert str(result).endswith(".venv/bin/python")
+    assert result == tmp_path / "backend" / "azark_backend" / ".venv" / "bin" / "python"
 
 
 def test_resolve_venv_python_fallback_to_sys_executable(tmp_path):
@@ -323,7 +329,7 @@ def test_no_hardcoded_user_paths_in_cli_files_and_scripts():
     ]
     for path in files:
         assert path.is_file(), path
-        assert "/home/azarksama" not in path.read_text(encoding="utf-8"), path
+        assert ("/home/" + "azarksama") not in path.read_text(encoding="utf-8"), path
 
 
 def test_fake_os_stub_sanity():

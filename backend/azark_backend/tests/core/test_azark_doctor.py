@@ -11,6 +11,7 @@ values and exploding network stubs. CPU-only; no live service is contacted
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -123,9 +124,14 @@ def test_simulated_windows_platform_runs_without_proc_meminfo_crash(monkeypatch,
         "which",
         lambda cmd, path=None: f"/fake/{cmd}" if cmd in {"git", "node", "powershell"} else None,
     )
-    # _ram_gb takes the win32 branch (ctypes.windll absent on this POSIX
-    # host -> AttributeError path -> None), never /proc/meminfo.
-    assert doctor._ram_gb() is None
+    # _ram_gb takes the win32 branch, never /proc/meminfo. On a POSIX host
+    # ctypes.windll is absent (AttributeError path -> None); on a real
+    # Windows host it returns the actual RAM size.
+    ram_gb = doctor._ram_gb()
+    if os.name == "nt":
+        assert ram_gb is None or ram_gb > 0
+    else:
+        assert ram_gb is None
 
     report = run_doctor(repo_root=_fake_repo(tmp_path), check_network=False)
     assert report["platform"]["is_windows"] is True

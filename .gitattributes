@@ -1,3 +1,4 @@
+*.sh text eol=lf
 backend/azark_backend/core/memory/episodic.py whitespace=cr-at-eol
 backend/azark_backend/core/memory/manager.py whitespace=cr-at-eol
 backend/azark_backend/core/memory/schemas.py whitespace=cr-at-eol
