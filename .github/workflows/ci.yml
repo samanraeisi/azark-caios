@@ -28,7 +28,8 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/backend/azark_backend
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - id: setup_python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -36,9 +37,15 @@ jobs:
       - name: Install minimal test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings cryptography httpx pyyaml psutil asyncpg redis neo4j qdrant-client pandas "numpy>=2.2.6,<2.3.0" mcp==2.3.0 pydantic-ai sqlalchemy python-dotenv
+          python -m pip install pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings cryptography httpx pyyaml psutil asyncpg redis neo4j qdrant-client pandas "numpy>=2.2.6,<2.3.0" mcp==2.3.0 pydantic-ai sqlalchemy python-dotenv python-multipart websockets jsonschema
       - name: Run offline backend and voice tests
         shell: bash
+        env:
+          # RoadMapOperator/BoostExecutionCoordinator construct an
+          # AirLLMProvider, which requires an executable runtime Python.
+          # Point it at the setup-python interpreter so clean runners
+          # (no local runtime/airllm/.venv) do not fail with FileNotFoundError.
+          AZARK_AIRLLM_PYTHON: ${{ steps.setup_python.outputs.python-path }}
         run: |
           python - <<'PY'
           from pathlib import Path
@@ -69,6 +76,8 @@ jobs:
           PY
 
       - name: Run offline doctor
+        env:
+          AZARK_AIRLLM_PYTHON: ${{ steps.setup_python.outputs.python-path }}
         run: python -m core.cli.azark_ctl doctor --no-network --json
 
       - name: Run OSS hygiene check when available
