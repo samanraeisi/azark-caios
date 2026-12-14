@@ -476,7 +476,18 @@ test("unauthenticated playbook and kiwix BFF routes fail closed with 401 and no 
 test("skill registry loads all 32 skills with zero duplicate IDs", () => {
   const { spawnSync } = require("node:child_process");
   const repoRoot = path.resolve(__dirname, "../../..");
-  const python = path.join(repoRoot, "backend/azark_backend/.venv/bin/python");
+  // Resolve a Python interpreter with backend dependencies available:
+  // explicit AZARK_TEST_PYTHON (CI) first, then a local repo .venv if one
+  // exists, then the platform default on PATH. Never assume a local-only
+  // .venv exists (it is untracked and absent on clean runners).
+  const venvCandidates = [
+    path.join(repoRoot, "backend/azark_backend/.venv/bin/python"),
+    path.join(repoRoot, "backend/azark_backend/.venv/Scripts/python.exe"),
+  ];
+  const python =
+    process.env.AZARK_TEST_PYTHON ||
+    venvCandidates.find((candidate) => fs.existsSync(candidate)) ||
+    (process.platform === "win32" ? "python" : "python3");
   const code = [
     "from pathlib import Path",
     "from core.skills.loader import SkillRegistry",
@@ -492,7 +503,11 @@ test("skill registry loads all 32 skills with zero duplicate IDs", () => {
     env: { ...process.env, PYTHONPATH: path.join(repoRoot, "backend/azark_backend") },
     encoding: "utf8",
   });
-  assert.equal(res.status, 0, res.stderr || res.stdout);
+  assert.equal(
+    res.status,
+    0,
+    `python (${python}) failed [${res.error ? res.error.code : "non-zero exit"}]: ${res.stderr || res.stdout || ""}`
+  );
   const lines = res.stdout.trim().split(/\r?\n/);
   const count = Number(lines[0]);
   const duplicates = (lines[1] || "").trim();
