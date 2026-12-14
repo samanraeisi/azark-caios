@@ -1,0 +1,254 @@
+"""Fail-closed, owner-signed authorization for protected Core operations."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Dict, Optional, Tuple
+from uuid import UUID
+
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from core.security.execution_context import TrustedExecutionRegistry
+
+logger = logging.getLogger("AZARK.Security.FounderGate")
+
+FOUNDER_PUBLIC_KEY_ENV = "AZARK_FOUNDER_PUBLIC_KEY_FILE"
+FOUNDER_ID_ENV = "AZARK_FOUNDER_ID"
+MAX_APPROVAL_LIFETIME = timedelta(hours=24)
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+FOUNDER_ONLY_ACTIONS = frozenset(
+    {
+        "core_release",
+        "core_replace",
+        "core_upgrade",
+        "core_rollback",
+    }
+)
+FOUNDER_MUTATION_TOOLS = frozenset(
+    {
+        "write_file",
+        "sandbox_apply_patch",
+        "openhands:write_file",
+        "openhands:apply_patch",
+        "opencode_engine",
+    }
+)
+
+
+class FounderApprovalArtifact(BaseModel):
+    """Signed, expiring approval for one exact protected operation and manifest."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    grant_id: UUID
+    founder_id: str = Field(min_length=1, max_length=160)
+    action: str = Field(min_length=1, max_length=160)
+    target_scope: str = Field(min_length=1, max_length=1024)
+    action_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    issued_at: datetime
+    expires_at: datetime
+    signature: str = Field(min_length=1, max_length=256)
+
+    def signing_payload(self) -> bytes:
+        """Returns the canonical UTF-8 payload covered by the founder signature."""
+        payload = self.model_dump(mode="json", exclude={"signature"})
+        return json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+
+def founder_action_fingerprint(
+    action: str,
+    target_scope: str,
+    arguments: Dict[str, Any],
+) -> str:
+    payload = {
+        "action": action,
+        "target_scope": target_scope,
+        "arguments": arguments,
+    }
+    encoded = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def manifest_hash(content: bytes | str) -> str:
+    raw = content.encode("utf-8") if isinstance(content, str) else content
+    return hashlib.sha256(raw).hexdigest()
+
+
+def is_founder_protected_path(target: str) -> bool:
+    """Returns whether a workspace-relative or absolute path belongs to protected Core."""
+    parts = tuple(part.lower() for part in PurePosixPath(target.replace("\\", "/")).parts)
+    for index in range(len(parts) - 1):
+        if parts[index : index + 2] == ("core", "security"):
+            return True
+    protected_files = {
+        ("core", "operator", "mission_runner.py"),
+        ("core", "tools", "base.py"),
+        ("core", "tools", "registry.py"),
+        ("core", "tools", "sandbox_patch_tools.py"),
+        ("core", "tools", "opencode_tool.py"),
+        ("api", "v1", "autonomous_router.py"),
+        ("api", "v1", "codebase_graph_router.py"),
+        ("api", "v1", "hardware_router.py"),
+        ("api", "v1", "permissions_router.py"),
+        ("api", "v1", "security_router.py"),
+    }
+    if any(
+        parts[index : index + len(path)] == path
+        for path in protected_files
+        for index in range(len(parts) - len(path) + 1)
+    ):
+        return True
+    for index in range(len(parts) - 1):
+        if parts[index : index + 2] == (".github", "workflows"):
+            return True
+    if any(part in {"release", "releases"} for part in parts):
+        return True
+    filename = parts[-1] if parts else ""
+    if filename in {"pyproject.toml", "docker-compose.yml", "docker-compose.yaml"}:
+        return True
+    if filename.startswith(("requirements", "dockerfile")):
+        return True
+    return any(filename.startswith(prefix) for prefix in ("release_", "publish_", "deploy_"))
+
+
+def founder_gate_required(tool_name: str, arguments: Dict[str, Any], target_scope: str) -> bool:
+    action = str(arguments.get("operation") or arguments.get("action") or tool_name).strip().lower()
+    if action in FOUNDER_ONLY_ACTIONS:
+        return True
+    if tool_name not in FOUNDER_MUTATION_TOOLS:
+        return False
+    if tool_name == "opencode_engine":
+        if str(arguments.get("action") or "").strip().lower() != "write":
+            return False
+    return is_founder_protected_path(target_scope)
+
+
+class FounderGate:
+    """Verifies signed founder approvals and consumes each grant ID atomically once."""
+
+    def __init__(
+        self,
+        registry: TrustedExecutionRegistry,
+        public_key: Optional[Ed25519PublicKey],
+        founder_id: Optional[str],
+    ):
+        self.registry = registry
+        self.public_key = public_key
+        self.founder_id = founder_id
+
+    @classmethod
+    def from_env(cls, registry: TrustedExecutionRegistry) -> "FounderGate":
+        key_path = os.getenv(FOUNDER_PUBLIC_KEY_ENV, "").strip()
+        founder_id = os.getenv(FOUNDER_ID_ENV, "").strip()
+        public_key: Optional[Ed25519PublicKey] = None
+        if key_path and founder_id:
+            try:
+                loaded = serialization.load_pem_public_key(Path(key_path).read_bytes())
+                if isinstance(loaded, Ed25519PublicKey):
+                    public_key = loaded
+            except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
+                logger.warning("Founder Gate public-key configuration is invalid.")
+        return cls(registry=registry, public_key=public_key, founder_id=founder_id or None)
+
+    def verify_and_consume(
+        self,
+        artifact_value: Any,
+        *,
+        action: str,
+        target_scope: str,
+        action_fingerprint: str,
+        expected_manifest_hash: str,
+        consume: bool = True,
+    ) -> Tuple[bool, Optional[str]]:
+        artifact: Optional[FounderApprovalArtifact] = None
+        reason = "Founder approval is missing or malformed."
+        try:
+            if isinstance(artifact_value, FounderApprovalArtifact):
+                artifact = artifact_value
+            elif isinstance(artifact_value, dict):
+                artifact = FounderApprovalArtifact.model_validate(artifact_value)
+        except ValidationError:
+            artifact = None
+
+        if artifact is None:
+            self._audit(action, target_scope, None, "denied")
+            return False, reason
+        if self.public_key is None or not self.founder_id:
+            self._audit(action, target_scope, artifact.grant_id, "denied")
+            return False, "Founder Gate is not configured."
+
+        now = datetime.now(timezone.utc)
+        if artifact.founder_id != self.founder_id:
+            reason = "Founder identity does not match the configured owner."
+        elif artifact.action != action or artifact.target_scope != target_scope:
+            reason = "Founder approval action or target scope does not match."
+        elif not hmac.compare_digest(artifact.action_fingerprint, action_fingerprint):
+            reason = "Founder approval action fingerprint does not match."
+        elif (
+            not SHA256_PATTERN.fullmatch(expected_manifest_hash)
+            or not hmac.compare_digest(artifact.manifest_hash, expected_manifest_hash)
+        ):
+            reason = "Founder approval manifest hash does not match."
+        elif artifact.issued_at.tzinfo is None or artifact.expires_at.tzinfo is None:
+            reason = "Founder approval timestamps must include a timezone."
+        elif artifact.issued_at > now + timedelta(seconds=30):
+            reason = "Founder approval issue time is in the future."
+        elif artifact.expires_at <= now or artifact.expires_at <= artifact.issued_at:
+            reason = "Founder approval is expired or has an invalid validity interval."
+        elif artifact.expires_at - artifact.issued_at > MAX_APPROVAL_LIFETIME:
+            reason = "Founder approval validity interval exceeds the allowed maximum."
+        else:
+            try:
+                signature = base64.b64decode(artifact.signature, validate=True)
+                self.public_key.verify(signature, artifact.signing_payload())
+            except (InvalidSignature, ValueError, TypeError, UnsupportedAlgorithm):
+                reason = "Founder approval signature is invalid."
+            else:
+                if consume and not self.registry.consume_once("founder", str(artifact.grant_id)):
+                    reason = "Founder approval has already been consumed."
+                else:
+                    self._audit(action, target_scope, artifact.grant_id, "granted")
+                    return True, None
+
+        self._audit(action, target_scope, artifact.grant_id, "denied")
+        return False, reason
+
+    @staticmethod
+    def _audit(
+        action: str,
+        target_scope: str,
+        grant_id: Optional[UUID],
+        status_value: str,
+    ) -> None:
+        safe_action = action.replace("\n", "").replace("\r", "")[:160]
+        safe_target = target_scope.replace("\n", "").replace("\r", "")[:1024]
+        logger.info(
+            "Founder Gate audit action=%s target=%s grant_id=%s status=%s",
+            safe_action,
+            safe_target,
+            str(grant_id) if grant_id else "missing",
+            status_value,
+        )

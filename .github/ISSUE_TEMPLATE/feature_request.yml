@@ -1,0 +1,35 @@
+name: Feature request
+description: Propose a focused improvement to AZARK.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What user need or limitation would this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the outcome you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: checkboxes
+    id: security
+    attributes:
+      label: Security and scope
+      options:
+        - label: This proposal preserves fail-closed authentication, approval, and policy behavior.
+          required: true
+        - label: This is not a security vulnerability report.
+          required: true

@@ -1,0 +1,35 @@
+# Secrets & Env files
+.env
+.env.*
+*.env
+
+# Git metadata
+.git
+.gitignore
+
+# Python virtualenvs & cache
+.venv
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases, logs & storage
+*.db
+*.sqlite3
+data/
+storage/
+logs/
+*.log
+
+# Docker configs & temp files
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+tmp/
+temp/

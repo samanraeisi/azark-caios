@@ -1,0 +1,161 @@
+﻿services:
+  postgres:
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    container_name: azark_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-azark_db}
+      POSTGRES_USER: ${POSTGRES_USER:-azark_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in backend/azark_backend/.env}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - azark_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: azark_redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - azark_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:latest@sha256:688a2aad51c5d5321b475f797ba54d706c712988b80a20d4a56bc70b321f3649
+    container_name: azark_qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:16333:6333"
+      - "127.0.0.1:16334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - azark_net
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  neo4j:
+    image: neo4j:5-community@sha256:0bf0ec1c55ca60ea3841fe33615921909b3dd355cd77c1f37ef121fb7192cc88
+    container_name: azark_neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in backend/azark_backend/.env}
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+    ports:
+      - "127.0.0.1:17474:7474"
+      - "127.0.0.1:17687:7687"
+    volumes:
+      - neo4j_data:/data
+    networks:
+      - azark_net
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -a bolt://127.0.0.1:7687 -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  roadmap_os_brain:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: azark_roadmap_os_brain
+    restart: always
+    profiles:
+      - app
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - AZARK_VIEWER_KEY=${AZARK_VIEWER_KEY:-}
+      - AZARK_API_KEY=${AZARK_API_KEY:-}
+      - AZARK_ADMIN_KEY=${AZARK_ADMIN_KEY:-}
+      - EDGE_AUTH_TOKEN=${EDGE_AUTH_TOKEN:-}
+      - AZARK_TENANT_ID=${AZARK_TENANT_ID:-local}
+      - AZARK_VIEWER_PRINCIPAL_ID=${AZARK_VIEWER_PRINCIPAL_ID:-viewer}
+      - AZARK_OPERATOR_PRINCIPAL_ID=${AZARK_OPERATOR_PRINCIPAL_ID:-operator}
+      - AZARK_ADMIN_PRINCIPAL_ID=${AZARK_ADMIN_PRINCIPAL_ID:-admin}
+      - USE_DOCKER_DBS=${USE_DOCKER_DBS:-true}
+      - AZARK_REQUIRE_PERSISTENT_STORES=true
+      - AZARK_SECURITY_STATE_DB=/var/lib/azark/security-state.sqlite3
+      - REDIS_URL=redis://redis:6379/0
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=${POSTGRES_USER:-azark_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in backend/azark_backend/.env}
+      - POSTGRES_DB=${POSTGRES_DB:-azark_db}
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - QDRANT_URL=http://qdrant:6333
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_URL=bolt://neo4j:7687
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in backend/azark_backend/.env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    networks:
+      - azark_net
+    volumes:
+      - azark_security_state:/var/lib/azark
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/docs', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  speaches:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    container_name: azark_speaches
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18000:8000"
+    environment:
+      - WHISPER__INFERENCE_DEVICE=cpu
+      - WHISPER__COMPUTE_TYPE=int8
+      - WHISPER__TTL=300
+      - STT_MODEL_TTL=300
+      - TTS_MODEL_TTL=300
+      - ENABLE_UI=false
+      - HF_HUB_DISABLE_XET=1
+      - HF_HUB_OFFLINE=1
+      - HF_HUB_DOWNLOAD_TIMEOUT=120
+    volumes:
+      - speaches_cache:/home/ubuntu/.cache/huggingface
+    networks:
+      - azark_net
+
+volumes:
+  postgres_data:
+  redis_data:
+  qdrant_data:
+  neo4j_data:
+  speaches_cache:
+  azark_security_state:
+
+networks:
+  azark_net:
+    driver: bridge

@@ -1,0 +1,45 @@
+# .gitignore
+
+# Python caching and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+venv/
+.venv/
+env/
+.env
+
+# AZARK OS Local Data & Databases
+azark_data/
+*.db
+*.sqlite3
+
+# IDE and Editor folders
+.vscode/
+.idea/
+
+# OS specific files
+.DS_Store
+Thumbs.db
+# Secrets and Config
+.env
+.env.*
+
+# Temporary patch scripts
+_patch_history/
+
+.env
+.env.*
+*.env
+*.pem
+*.key
+
+*.zip
+*.tar.gz
+*.bak
+
+# Agent Sandbox Temp Workspaces
+azark_workspace/
+

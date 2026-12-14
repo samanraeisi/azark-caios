@@ -1,0 +1,35 @@
+FROM oven/bun:1-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS builder
+
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+
+COPY upstream/ /src/
+RUN bun install --frozen-lockfile
+
+WORKDIR /src/packages/cli
+RUN bun run script/build.ts --single --skip-install --skip-web-ui \
+ || bun run script/build.ts --single --skip-install
+
+RUN BIN_PATH="$(find /src/packages/cli/dist -type f -name 'opencode' | head -n1)" && \
+    test -n "$BIN_PATH" && \
+    cp "$BIN_PATH" /usr/local/bin/azark-tui && \
+    chmod 755 /usr/local/bin/azark-tui
+
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      git \
+      ripgrep \
+      fd-find \
+      curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 1000 agent \
+    && useradd -m -u 1000 -g 1000 -s /bin/bash agent
+
+COPY --from=builder /usr/local/bin/azark-tui /usr/local/bin/azark-tui
+RUN ln -s /usr/local/bin/azark-tui /usr/local/bin/opencode
+
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/azark-tui"]

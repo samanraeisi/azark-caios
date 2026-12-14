@@ -1,0 +1,2 @@
+autogluon.tabular[lightgbm,catboost,xgboost]
+scikit-learn>=1.4,<1.7

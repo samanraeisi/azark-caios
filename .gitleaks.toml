@@ -1,0 +1,33 @@
+title = "AZARK public-release secret scanning"
+
+[[allowlists]]
+description = "Only inline-marked DUMMY/TEST credentials on reviewed test-fixture lines"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''(^|/)backend/azark_backend/tests/api/test_atlas_router\.py$''',
+  '''(^|/)backend/azark_backend/tests/api/test_codebase_graph_router\.py$''',
+  '''(^|/)backend/azark_backend/tests/api/test_mcp_router\.py$''',
+  '''(^|/)backend/azark_backend/tests/api/test_shell_router\.py$''',
+  '''(^|/)backend/azark_backend/tests/core/test_distillation_trainer\.py$''',
+  '''(^|/)backend/azark_backend/tests/core/test_kiwix_client\.py$''',
+  '''(^|/)backend/azark_backend/tests/core/test_playbook_toolbox\.py$''',
+  '''(^|/)backend/azark_backend/tests/integration/test_package5_nexus_rahc\.py$''',
+  '''(^|/)backend/azark_backend/tests/integration/test_phase1_daily_mvp\.py$''',
+  '''(^|/)backend/azark_backend/tests/security/test_external_model_gateway\.py$''',
+  '''(^|/)backend/azark_backend/tests/security/test_network_prism_complete\.py$''',
+]
+regexes = [
+  '''DUMMY/TEST fixture''',
+]
+
+[[allowlists]]
+description = "The existing test-labelled fixture in the protected OpenAI-compatible router test"
+condition = "AND"
+regexTarget = "secret"
+paths = [
+  '''(^|/)backend/azark_backend/tests/api/test_openai_compat_router\.py$''',
+]
+regexes = [
+  '''(?i)test''',
+]

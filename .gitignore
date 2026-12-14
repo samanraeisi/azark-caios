@@ -1,0 +1,92 @@
+# Binaries & Compiled Executables
+infrastructure/agent-sandbox/opencode
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.bin
+*.out
+*.jar
+*.keystore
+
+# Native ML Weights & Hexagon Mobile Libraries
+models/
+runtime/
+runtime/storage/
+*.zim
+*.safetensors
+*.pt
+*.gguf
+**/assets/ggml*
+**/ggml-hexagon/
+
+# Android & iOS Build Artifacts
+**/android/.gradle/
+**/android/app/build/
+**/android/build/
+**/ios/Pods/
+**/ios/build/
+
+# Backups & Temp Scripts
+backups/
+*.tmp
+*.bak
+*.bak_*
+*.bak*
+debug.keystore
+
+# Python Environments & Cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node & Next.js
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Secrets & Environment Variables
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local offline Kiwix ZIM archives (multi-GB)
+data/kiwix_zim/
+infrastructure/opencode-shell/upstream/
+
+# Local offline TabPFN v2 model weights cache
+backend/azark_backend/azark_data/tabpfn_cache/
+
+# Local runtime security state
+.azark_security_state/
+backend/azark_backend/.azark_security_state/
+.azark_worktrees/
+backend/azark_backend/core/mcp/*.bak*
+
+# Generated artifacts and datasets
+artifacts/
+datasets/
+
+# Live user interaction feedback dataset for ATLAS Reflex
+datasets/proactive_feedback.csv
+backend/azark_backend/native/azark_hwctl/target/
+
+# Keep React models UI components tracked despite root models/ ignore rule
+!frontend/azark_frontend/components/models/
+!frontend/azark_frontend/components/models/**
+.serena/

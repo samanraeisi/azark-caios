@@ -1,0 +1,11 @@
+# AZARK offline voice daemon — cross-platform (Fedora/PipeWire, Windows/WASAPI)
+# Core HTTP client (Operator + Speaches are plain loopback HTTP APIs).
+httpx>=0.27,<1.0
+
+# Microphone capture + speaker playback (PortAudio on Linux, WASAPI on Windows).
+sounddevice>=0.4.6
+numpy>=1.26
+
+# Offline wake-word spotting on CPU (pulls matching onnxruntime wheels).
+openWakeWord>=0.6.0
+onnxruntime>=1.17

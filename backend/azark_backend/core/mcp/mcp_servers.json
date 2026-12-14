@@ -1,0 +1,399 @@
+{
+  "servers": [
+    {
+      "server_id": "serena_ro",
+      "transport": "stdio",
+      "command": [
+        "${AZARK_SERENA_BIN}",
+        "start-mcp-server",
+        "--project",
+        "${AZARK_WORKSPACE_ROOT}",
+        "--agent-interface",
+        "tools"
+      ],
+      "endpoint_or_cmd": "${AZARK_SERENA_BIN}",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "find_file",
+        "find_symbol",
+        "find_referencing_symbols",
+        "get_symbols_overview",
+        "search_for_pattern",
+        "read_file",
+        "list_dir"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "oraios/serena"
+    },
+    {
+      "server_id": "ast_grep_ro",
+      "transport": "stdio",
+      "command": [
+        "${AZARK_AST_GREP_MCP_PYTHON}",
+        "${AZARK_AST_GREP_MCP_MAIN}"
+      ],
+      "endpoint_or_cmd": "${AZARK_AST_GREP_MCP_PYTHON}",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "dump_syntax_tree",
+        "test_match_code_rule",
+        "find_code",
+        "find_code_by_rule"
+      ],
+      "extra_env": {
+        "AST_GREP_PATH": "${AZARK_AST_GREP_BIN}"
+      },
+      "read_only": true,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "ast-grep/ast-grep-mcp"
+    },
+    {
+      "server_id": "filesystem_rw",
+      "transport": "stdio",
+      "command": [
+        "node",
+        "${AZARK_MCP_NODE_ROOT}/node_modules/@modelcontextprotocol/server-filesystem/dist/index.js",
+        "${AZARK_WORKSPACE_ROOT}"
+      ],
+      "endpoint_or_cmd": "node",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "read_file",
+        "read_multiple_files",
+        "read_text_file",
+        "list_directory",
+        "directory_tree",
+        "get_file_info",
+        "search_files",
+        "list_allowed_directories"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "modelcontextprotocol/servers"
+    },
+    {
+      "server_id": "playwright_ro",
+      "transport": "stdio",
+      "command": [
+        "node",
+        "${AZARK_MCP_NODE_ROOT}/node_modules/@playwright/mcp/cli.js",
+        "--headless"
+      ],
+      "endpoint_or_cmd": "node",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_take_screenshot",
+        "browser_console_messages",
+        "browser_network_requests",
+        "browser_tabs"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "microsoft/playwright-mcp"
+    },
+    {
+      "server_id": "context7_ro",
+      "transport": "stdio",
+      "command": [
+        "node",
+        "${AZARK_MCP_NODE_ROOT}/node_modules/@upstash/context7-mcp/dist/index.js"
+      ],
+      "endpoint_or_cmd": "node",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "resolve-library-id",
+        "query-docs"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "upstash/context7"
+    },
+    {
+      "server_id": "desktop_commander_rw",
+      "transport": "stdio",
+      "command": [
+        "node",
+        "${AZARK_MCP_NODE_ROOT}/node_modules/@wonderwhy-er/desktop-commander/dist/index.js"
+      ],
+      "endpoint_or_cmd": "node",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "create_directory",
+        "edit_block",
+        "get_file_info",
+        "get_more_search_results",
+        "get_recent_tool_calls",
+        "get_usage_stats",
+        "interact_with_process",
+        "list_directory",
+        "list_processes",
+        "list_searches",
+        "list_sessions",
+        "move_file",
+        "read_file",
+        "read_multiple_files",
+        "read_process_output",
+        "start_process",
+        "start_search",
+        "stop_search",
+        "write_file",
+        "write_pdf"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "wonderwhy-er/DesktopCommanderMCP"
+    },
+    {
+      "server_id": "sequential_thinking_ro",
+      "transport": "stdio",
+      "command": [
+        "node",
+        "${AZARK_MCP_NODE_ROOT}/node_modules/@modelcontextprotocol/server-sequential-thinking/dist/index.js"
+      ],
+      "endpoint_or_cmd": "node",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "sequentialthinking"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "modelcontextprotocol/servers"
+    },
+    {
+      "server_id": "git_rw",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_git_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "git_add",
+        "git_branch",
+        "git_checkout",
+        "git_commit",
+        "git_create_branch",
+        "git_diff",
+        "git_diff_staged",
+        "git_diff_unstaged",
+        "git_log",
+        "git_merge",
+        "git_remote",
+        "git_show",
+        "git_status"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "modelcontextprotocol/servers"
+    },
+    {
+      "server_id": "postgres_rw",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_postgres_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "query"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "crystaldba/postgres-mcp"
+    },
+    {
+      "server_id": "qdrant_rw",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_qdrant_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "qdrant-find",
+        "qdrant-store"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "qdrant/mcp-server-qdrant"
+    },
+    {
+      "server_id": "neo4j_rw",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_neo4j_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "get_neo4j_schema",
+        "read_neo4j_cypher",
+        "write_neo4j_cypher"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "neo4j-contrib/mcp-neo4j"
+    },
+    {
+      "server_id": "automation_ro",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_automation_ro_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "get_node",
+        "get_template",
+        "n8n_audit_instance",
+        "n8n_explore_node_resources",
+        "n8n_get_workflow",
+        "n8n_health_check",
+        "n8n_list_catalog",
+        "n8n_list_workflows",
+        "n8n_validate_workflow",
+        "search_nodes",
+        "search_templates",
+        "tools_documentation",
+        "validate_node",
+        "validate_workflow"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "czlonkowski/n8n-mcp"
+    },
+    {
+      "server_id": "automation_rw",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_automation_rw_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "n8n_create_workflow",
+        "n8n_evaluations",
+        "n8n_executions",
+        "n8n_manage_folders",
+        "n8n_test_workflow",
+        "n8n_update_full_workflow",
+        "n8n_update_partial_workflow",
+        "n8n_workflow_versions"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": true,
+      "protocol_mode": "auto",
+      "source_repo": "czlonkowski/n8n-mcp"
+    },
+    {
+      "server_id": "rust_anything_rw",
+      "transport": "stdio",
+      "command": [
+        "bash",
+        "${AZARK_MCP_WRAPPER_ROOT}/run_rust_anything_mcp.sh"
+      ],
+      "endpoint_or_cmd": "bash",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "erkamyaman/rust-anything"
+    },
+    {
+      "server_id": "trading_research_ro",
+      "transport": "stdio",
+      "command": [
+        "${AZARK_TRADING_WORKSPACE_ROOT}/.venv/bin/python",
+        "-m",
+        "backend.interfaces.mcp",
+        "--transport",
+        "stdio",
+        "--profile",
+        "ro"
+      ],
+      "endpoint_or_cmd": "${AZARK_TRADING_WORKSPACE_ROOT}/.venv/bin/python",
+      "cwd": "${AZARK_TRADING_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "trading.system.capabilities",
+        "trading.datasets.list",
+        "trading.strategy.inspect",
+        "trading.research.plan",
+        "trading.studies.list",
+        "trading.study.details",
+        "trading.study.critique",
+        "trading.live.telemetry"
+      ],
+      "extra_env": {
+        "PYTHONPATH": "${AZARK_TRADING_WORKSPACE_ROOT}:${AZARK_TRADING_WORKSPACE_ROOT}/backend"
+      },
+      "read_only": true,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "local/Trading-App"
+    },
+    {
+      "server_id": "trading_compute",
+      "transport": "stdio",
+      "command": [
+        "${AZARK_TRADING_WORKSPACE_ROOT}/.venv/bin/python",
+        "-m",
+        "backend.interfaces.mcp",
+        "--transport",
+        "stdio",
+        "--profile",
+        "compute"
+      ],
+      "endpoint_or_cmd": "${AZARK_TRADING_WORKSPACE_ROOT}/.venv/bin/python",
+      "cwd": "${AZARK_TRADING_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "trading.backtest.run",
+        "trading.study.start",
+        "trading.study.status",
+        "trading.study.cancel",
+        "trading.artifacts.export_atlas"
+      ],
+      "extra_env": {
+        "PYTHONPATH": "${AZARK_TRADING_WORKSPACE_ROOT}:${AZARK_TRADING_WORKSPACE_ROOT}/backend"
+      },
+      "read_only": false,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "local/Trading-App"
+    }
+  ]
+}

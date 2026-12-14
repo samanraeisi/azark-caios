@@ -1,0 +1,26 @@
+AZARK OS Third-Party Notices
+============================
+
+AZARK OS core
+-------------
+Copyright (c) 2026 AZARK OS Contributors.
+The AZARK OS core is distributed under the MIT License. See the repository
+root LICENSE file for the complete license terms.
+
+Third-party software and architectural references
+--------------------------------------------------
+AZARK uses and may optionally integrate with third-party open-source
+dependencies. In particular, the Hugging Face Transformers and Sentence
+Transformers packages are distributed under the Apache License, Version 2.0.
+Their copyrights and license terms remain with their respective authors.
+
+AZARK also implements integrations with the open Model Context Protocol (MCP)
+and draws on community-developed local-first and interoperable software
+patterns. Those protocols, projects, and their marks remain the property of
+their respective owners; this notice does not imply endorsement or affiliation.
+
+Third-party components are governed by the license distributed with the
+specific component and version. Where an Apache-2.0 component is redistributed,
+its license and any applicable upstream NOTICE file must be preserved. Nothing
+in this notice changes the terms of a third-party license or relicenses
+third-party material under the AZARK core MIT License.

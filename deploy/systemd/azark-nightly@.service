@@ -1,0 +1,36 @@
+[Unit]
+Description=AZARK OS Autonomous Nightly Operations (00:00-08:00, Isolated Sandbox)
+After=network.target docker.service ollama.service nvidia-persistenced.service
+Wants=docker.service ollama.service nvidia-persistenced.service
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+Environment=AZARK_HOME=%h/AZARK
+EnvironmentFile=-%h/.config/azark/azark.env
+RuntimeDirectory=azark-nightly-%i
+Environment=AZARK_RAHC_ENABLE_D25=1
+Environment=AZARK_EMBED_MODEL=qwen3-embedding:0.6b
+Environment=AZARK_EMBED_DIM=1024
+Environment=PYTHONUNBUFFERED=1
+
+# Create a detached worktree so nightly jobs never change the checkout's branch or files.
+ExecStartPre=/usr/bin/git -C ${AZARK_HOME} worktree add --detach %t/azark-nightly-%i/worktree HEAD
+
+# Run bounded overnight session (max 7h45m = 465m to finish cleanly before 08:00)
+ExecStart=/bin/bash -c 'cd "%t/azark-nightly-%i/worktree/backend/azark_backend" && exec "$AZARK_HOME/backend/azark_backend/.venv/bin/python" scripts/stress_benchmark_30m.py --duration-minutes 465'
+ExecStopPost=/usr/bin/git -C ${AZARK_HOME} worktree remove --force %t/azark-nightly-%i/worktree
+
+# RHEL-style resource governance & clean shutdown
+RuntimeMaxSec=28200
+TimeoutStopSec=90
+MemoryHigh=10G
+MemoryMax=12G
+Nice=5
+IOSchedulingClass=best-effort
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

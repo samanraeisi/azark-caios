@@ -1,0 +1,445 @@
+import json
+import logging
+import os
+import re
+from typing import Any, AsyncGenerator, Dict, Iterable, Optional
+
+import httpx
+
+from core.llm.base import LLMProvider
+from core.llm.gpu_arbiter import GPULockTimeoutError, GPUResourceArbiter
+from core.llm.providers.contracts import InferenceRequest, InferenceResponse
+
+logger = logging.getLogger("AZARK.LLM.Ollama")
+
+DEFAULT_FAST_MODEL = "azark-4b-artemis-textonly:latest"
+_THINK_BLOCK_RE = re.compile(
+    r"<think\b[^>]*>[\s\S]*?(?:</think\s*>|$)",
+    flags=re.IGNORECASE,
+)
+_THINK_TAG_RE = re.compile(r"</?think\b[^>]*>", flags=re.IGNORECASE)
+FAST_MODEL_FALLBACKS = (
+    "qwen3.5:2b",
+    "qwen3:1.7b",
+    "qwen2.5:3b",
+    "qwen2.5-coder:3b",
+    "granite4.2:3b",
+)
+FAST_MODEL_ALIASES = frozenset(
+    {"azark-fast", "azark-local-fast", "fast", "qwen3-1.7b"}
+)
+
+
+def default_fast_model() -> str:
+    return (
+        os.getenv("AZARK_FAST_MODEL", "").strip()
+        or DEFAULT_FAST_MODEL
+    )
+
+
+def normalize_ollama_host(host: Optional[str] = None) -> str:
+    value = (
+        host
+        or os.getenv("AZARK_OLLAMA_URL")
+        or os.getenv("OLLAMA_HOST")
+        or "http://localhost:11434"
+    ).strip().rstrip("/")
+    return value if value.startswith(("http://", "https://")) else f"http://{value}"
+
+
+def is_qwen3_family_model(model: str) -> bool:
+    lowered = model.strip().lower()
+    return "qwen3" in lowered or lowered.startswith("azark-4b-artemis-textonly")
+
+
+def strip_think_blocks(text: str) -> str:
+    without_blocks = _THINK_BLOCK_RE.sub("", text or "")
+    return _THINK_TAG_RE.sub("", without_blocks).strip()
+
+
+class _ThinkBlockStreamFilter:
+    def __init__(self) -> None:
+        self._buffer = ""
+        self._inside_think = False
+
+    @staticmethod
+    def _trailing_prefix_length(text: str, marker: str) -> int:
+        limit = min(len(text), len(marker) - 1)
+        for size in range(limit, 0, -1):
+            if text.endswith(marker[:size]):
+                return size
+        return 0
+
+    def feed(self, chunk: str) -> str:
+        self._buffer += chunk
+        output = []
+
+        while self._buffer:
+            lowered = self._buffer.lower()
+            if self._inside_think:
+                close_index = lowered.find("</think>")
+                if close_index < 0:
+                    keep = self._trailing_prefix_length(self._buffer, "</think>")
+                    self._buffer = self._buffer[-keep:] if keep else ""
+                    break
+                self._buffer = self._buffer[close_index + len("</think>") :]
+                self._inside_think = False
+                continue
+
+            open_index = lowered.find("<think>")
+            close_index = lowered.find("</think>")
+            if close_index >= 0 and (open_index < 0 or close_index < open_index):
+                output.append(self._buffer[:close_index])
+                self._buffer = self._buffer[close_index + len("</think>") :]
+                continue
+            if open_index < 0:
+                keep = max(
+                    self._trailing_prefix_length(self._buffer, "<think>"),
+                    self._trailing_prefix_length(self._buffer, "</think>"),
+                )
+                output.append(self._buffer[:-keep] if keep else self._buffer)
+                self._buffer = self._buffer[-keep:] if keep else ""
+                break
+
+            output.append(self._buffer[:open_index])
+            self._buffer = self._buffer[open_index + len("<think>") :]
+            self._inside_think = True
+
+        return "".join(output)
+
+    def flush(self) -> str:
+        if self._inside_think:
+            self._buffer = ""
+            return ""
+        keep = max(
+            self._trailing_prefix_length(self._buffer, "<think>"),
+            self._trailing_prefix_length(self._buffer, "</think>"),
+        )
+        output = self._buffer[:-keep] if keep else self._buffer
+        self._buffer = ""
+        return output
+
+
+def _ollama_options(options: Dict[str, Any], model: str = "") -> Dict[str, Any]:
+    normalized = dict(options)
+    max_new_tokens = normalized.pop("max_new_tokens", None)
+    max_input_tokens = normalized.pop("max_input_tokens", None)
+    normalized.pop("enable_thinking", None)
+    if is_qwen3_family_model(model):
+        temperature = normalized.get("temperature", 0.3)
+        if not isinstance(temperature, (int, float)) or isinstance(temperature, bool):
+            temperature = 0.3
+        normalized["temperature"] = min(0.35, max(0.25, float(temperature)))
+        normalized.setdefault("repeat_penalty", 1.12)
+        normalized.setdefault("top_p", 0.85)
+    if max_new_tokens is not None:
+        normalized.setdefault("num_predict", max_new_tokens)
+    if max_input_tokens is not None:
+        normalized.setdefault(
+            "num_ctx",
+            max_input_tokens + (max_new_tokens if isinstance(max_new_tokens, int) else 256),
+        )
+    return normalized
+
+
+def _build_ollama_payload(
+    request: InferenceRequest,
+    model: str,
+    keep_alive: str,
+    *,
+    stream: bool,
+) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "model": model,
+        "prompt": request.prompt,
+        "stream": stream,
+        "keep_alive": keep_alive,
+    }
+    if request.system_prompt:
+        payload["system"] = request.system_prompt
+    if request.json_mode and not stream:
+        payload["format"] = "json"
+    if is_qwen3_family_model(model):
+        payload["think"] = False
+    elif "enable_thinking" in request.options:
+        payload["think"] = bool(request.options["enable_thinking"])
+
+    options = _ollama_options(request.options, model)
+    if "temperature" not in options:
+        options["temperature"] = 0.7
+    payload["options"] = options
+    return payload
+
+
+def select_available_fast_model(preferred: str, tags: Iterable[Dict[str, Any]]) -> Optional[str]:
+    available: Dict[str, int] = {}
+    for tag in tags:
+        if not isinstance(tag, dict):
+            continue
+        name = str(tag.get("name") or tag.get("model") or "").strip()
+        if not name or "embed" in name.lower() or "rerank" in name.lower():
+            continue
+        capabilities = tag.get("capabilities")
+        if isinstance(capabilities, list) and capabilities and "completion" not in capabilities:
+            continue
+        size = tag.get("size")
+        available[name] = size if isinstance(size, int) and size >= 0 else 0
+
+    if preferred in available:
+        return preferred
+    for candidate in FAST_MODEL_FALLBACKS:
+        if candidate in available:
+            return candidate
+    if available:
+        return min(available, key=lambda name: (available[name], name))
+    return None
+
+
+async def resolve_available_fast_model(host: str, preferred: str) -> str:
+    """Uses the configured local model when installed, otherwise selects an installed text model."""
+    try:
+        async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
+            response = await client.get(f"{normalize_ollama_host(host)}/api/tags")
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return preferred
+
+    models = payload.get("models") if isinstance(payload, dict) else None
+    selected = select_available_fast_model(preferred, models if isinstance(models, list) else [])
+    if selected is None:
+        raise RuntimeError("No locally installed Ollama text-generation model is available.")
+    if selected != preferred:
+        logger.warning(
+            "Configured local fast model '%s' is not installed; using available Ollama model '%s'.",
+            preferred,
+            selected,
+        )
+    return selected
+
+
+class OllamaProvider(LLMProvider):
+    """
+    Ollama integration for AZARK OS.
+    Serializes GPU access across all processes via GPUResourceArbiter and enforces
+    bounded keep_alive so idle models never stay pinned in VRAM indefinitely.
+    """
+
+    def __init__(
+        self,
+        host: Optional[str] = None,
+        model: Optional[str] = None,
+        timeout: int = 120,
+    ):
+        self.host = normalize_ollama_host(host)
+        self.model = (model or default_fast_model()).strip()
+        self.timeout = timeout
+        self.keep_alive = os.getenv("AZARK_OLLAMA_KEEP_ALIVE", "60s")
+        self._gpu_arbiter = GPUResourceArbiter()
+
+    async def health(self) -> Dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+                res = await client.get(f"{self.host}/api/version")
+                res.raise_for_status()
+                return {"provider": "ollama", "status": "healthy", "version": res.json().get("version")}
+        except Exception as e:
+            return {"provider": "ollama", "status": "unhealthy", "error": str(e)}
+
+    async def generate_unified(self, request: InferenceRequest) -> InferenceResponse:
+        endpoint = f"{self.host}/api/generate"
+        requested_model = (request.model or self.model).strip()
+        model_alias = requested_model.lower() in FAST_MODEL_ALIASES
+        model_name = self.model if model_alias else requested_model
+        if model_alias or model_name == self.model:
+            try:
+                model_name = await resolve_available_fast_model(self.host, self.model)
+            except RuntimeError as exc:
+                return InferenceResponse(
+                    text="",
+                    model=model_name,
+                    provider="ollama",
+                    status="error",
+                    error=str(exc),
+                )
+        payload = _build_ollama_payload(
+            request,
+            model_name,
+            self.keep_alive,
+            stream=False,
+        )
+
+        lock_wait = min(float(request.timeout), 60.0)
+        try:
+            async with await self._gpu_arbiter.async_acquire(
+                owner="ollama_generate",
+                engine="ollama",
+                timeout_s=lock_wait,
+            ):
+                async with httpx.AsyncClient(timeout=request.timeout, trust_env=False) as client:
+                    response = await client.post(endpoint, json=payload)
+                    response.raise_for_status()
+                    data = response.json()
+                    return InferenceResponse(
+                        text=strip_think_blocks(data.get("response", "")),
+                        model=payload["model"],
+                        provider="ollama",
+                        metadata={"eval_count": data.get("eval_count", 0)},
+                    )
+        except GPULockTimeoutError as e:
+            logger.warning("GPU busy timeout in OllamaProvider: %s", e)
+            return InferenceResponse(text="", model=payload["model"], provider="ollama", status="error", error=str(e))
+        except httpx.ConnectError:
+            logger.critical("Connection to local AI engine failed. Is Ollama running?")
+            return InferenceResponse(text="", model=payload["model"], provider="ollama", status="error", error="Connection failed")
+        except httpx.TimeoutException:
+            logger.warning("Local AI engine timed out.")
+            return InferenceResponse(text="", model=payload["model"], provider="ollama", status="error", error="Timeout")
+        except Exception as e:
+            logger.error("Unexpected generation error: %s", e)
+            return InferenceResponse(text="", model=payload["model"], provider="ollama", status="error", error=str(e))
+
+    async def generate_chat_payload(self, payload: Dict[str, Any]) -> InferenceResponse:
+        """Send an explicit Ollama ``/api/chat`` payload without weakening its format."""
+        model_name = str(payload.get("model") or self.model)
+        lock_wait = min(float(self.timeout), 60.0)
+        try:
+            async with await self._gpu_arbiter.async_acquire(
+                owner="ollama_structured_chat",
+                engine="ollama",
+                timeout_s=lock_wait,
+            ):
+                async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
+                    response = await client.post(f"{self.host}/api/chat", json=payload)
+                    response.raise_for_status()
+                    data = response.json()
+            message = data.get("message") if isinstance(data, dict) else None
+            content = message.get("content", "") if isinstance(message, dict) else ""
+            return InferenceResponse(
+                text=strip_think_blocks(content),
+                model=model_name,
+                provider="ollama",
+                metadata={"eval_count": data.get("eval_count", 0) if isinstance(data, dict) else 0},
+            )
+        except GPULockTimeoutError as exc:
+            logger.warning("GPU busy timeout in structured Ollama chat: %s", exc)
+            return InferenceResponse(
+                text="",
+                model=model_name,
+                provider="ollama",
+                status="error",
+                error=str(exc),
+            )
+        except httpx.ConnectError:
+            logger.error("Connection to local AI engine failed during structured chat.")
+            return InferenceResponse(
+                text="",
+                model=model_name,
+                provider="ollama",
+                status="error",
+                error="Connection failed",
+            )
+        except httpx.TimeoutException:
+            logger.warning("Structured Ollama chat timed out.")
+            return InferenceResponse(
+                text="",
+                model=model_name,
+                provider="ollama",
+                status="error",
+                error="Timeout",
+            )
+        except Exception as exc:
+            logger.error("Structured Ollama chat failed: %s", exc)
+            return InferenceResponse(
+                text="",
+                model=model_name,
+                provider="ollama",
+                status="error",
+                error=str(exc),
+            )
+
+    async def stream_unified(self, request: InferenceRequest) -> AsyncGenerator[str, None]:
+        endpoint = f"{self.host}/api/generate"
+        requested_model = (request.model or self.model).strip()
+        model_alias = requested_model.lower() in FAST_MODEL_ALIASES
+        model_name = self.model if model_alias else requested_model
+        if model_alias or model_name == self.model:
+            model_name = await resolve_available_fast_model(self.host, self.model)
+        payload = _build_ollama_payload(
+            request,
+            model_name,
+            self.keep_alive,
+            stream=True,
+        )
+
+        lock_wait = min(float(request.timeout), 60.0)
+        try:
+            async with await self._gpu_arbiter.async_acquire(
+                owner="ollama_stream",
+                engine="ollama",
+                timeout_s=lock_wait,
+            ):
+                async with httpx.AsyncClient(timeout=request.timeout, trust_env=False) as client:
+                    async with client.stream("POST", endpoint, json=payload) as response:
+                        response.raise_for_status()
+                        think_filter = _ThinkBlockStreamFilter()
+                        async for line in response.aiter_lines():
+                            if line:
+                                try:
+                                    data = json.loads(line)
+                                    safe_chunk = think_filter.feed(data.get("response", ""))
+                                    if safe_chunk:
+                                        yield safe_chunk
+                                    if data.get("done"):
+                                        tail = think_filter.flush()
+                                        if tail:
+                                            yield tail
+                                        break
+                                except json.JSONDecodeError:
+                                    pass
+        except Exception as e:
+            logger.error("Streaming failed: %s", e)
+            raise RuntimeError(f"Ollama streaming error: {str(e)}")
+
+    async def generate(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.7,
+        json_mode: bool = False,
+        options: Optional[Dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> str:
+        opts = options.copy() if options else {}
+        if "temperature" not in opts:
+            opts["temperature"] = temperature
+        model = kwargs.get("model", self.model)
+        timeout = kwargs.get("timeout", self.timeout)
+        req = InferenceRequest(
+            prompt=prompt,
+            model=model,
+            system_prompt=system_prompt,
+            options=opts,
+            json_mode=json_mode,
+            timeout=timeout,
+        )
+        res = await self.generate_unified(req)
+        if res.status == "error":
+            raise RuntimeError(res.error)
+        return res.text
+
+    async def stream(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.7,
+    ) -> AsyncGenerator[str, None]:
+        req = InferenceRequest(
+            prompt=prompt,
+            model=self.model,
+            system_prompt=system_prompt,
+            options={"temperature": temperature},
+            timeout=self.timeout,
+        )
+        async for chunk in self.stream_unified(req):
+            yield chunk

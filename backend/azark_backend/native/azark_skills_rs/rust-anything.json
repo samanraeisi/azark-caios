@@ -1,0 +1,75 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "/home/azark-user/AZARK/backend/azark_backend/core",
+  "unit": "skills/",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "azark-skills-rs",
+  "exports": [
+    {
+      "name": "parse_skill_markdown_raw",
+      "file": "skills/loader.py",
+      "line": 71,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "default_name",
+          "ts_type": "string | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        },
+        {
+          "name": "path_str",
+          "ts_type": "string | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "dict[str, Any]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "SkillTier",
+      "file": "skills/loader.py",
+      "line": 12,
+      "reason": "class: inherits from str, Enum, public class attribute `AGENT`, public class attribute `ALL`, public class attribute `DEEP`, public class attribute `FAST`, public class attribute `TINY`"
+    },
+    {
+      "name": "SkillDefinition",
+      "file": "skills/loader.py",
+      "line": 20,
+      "reason": "class: `@property` method `estimated_tokens`, inherits from BaseModel, public class attribute `body`, public class attribute `description`, public class attribute `domains`, public class attribute `max_tokens`, public class attribute `name`, public class attribute `path`, public class attribute `priority`, public class attribute `source`, public class attribute `tiers`, public class attribute `triggers`"
+    },
+    {
+      "name": "SkillRegistry",
+      "file": "skills/loader.py",
+      "line": 113,
+      "reason": "class: public attribute `catalog_dirs`"
+    },
+    {
+      "name": "get_default_skill_registry",
+      "file": "skills/loader.py",
+      "line": 232,
+      "reason": "returns stateful Python singleton SkillRegistry (kept in Python)"
+    },
+    {
+      "name": "parse_skill_markdown",
+      "file": "skills/loader.py",
+      "line": 141,
+      "reason": "thin Pydantic wrapper around parse_skill_markdown_raw (Path -> SkillDefinition)"
+    }
+  ]
+}

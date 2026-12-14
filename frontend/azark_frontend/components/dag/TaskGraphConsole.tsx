@@ -1,0 +1,936 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MarkerType,
+  MiniMap,
+  ReactFlow,
+  type Edge,
+  type Node,
+} from "@xyflow/react";
+import {
+  ArrowDown,
+  ArrowRight,
+  CheckCircle2,
+  GitBranch,
+  LayoutDashboard,
+  Loader2,
+  Network,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { useAzarkStreamControl } from "@/context/AzarkStreamContext";
+import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { fetchActiveDag } from "@/services/dagApi";
+import {
+  escalateOperatorTaskBoost,
+  fetchOperatorTasks,
+  retryOperatorTask,
+  type OperatorTaskRecord,
+  type OperatorTaskState,
+} from "@/services/operatorApi";
+import type { DagPlan } from "@/types/dag";
+import {
+  buildOperatorTaskGraph,
+  layoutOperatorTaskGraph,
+  type OperatorGraphDirection,
+  type OperatorGraphEdge,
+  type OperatorGraphEdgeKind,
+  type OperatorGraphNode,
+  type OperatorGraphNodeData,
+  type OperatorGraphNodeStatus,
+  type OperatorTaskGraph,
+} from "@/lib/dag/buildOperatorTaskGraph";
+import { Button } from "@/components/ui/button";
+import {
+  EmptyPlaceholder,
+  InlineAlert,
+  StatusBadge,
+  type StatusTone,
+} from "@/components/ui/primitives";
+import { cn } from "@/lib/ui/cn";
+import NodeRenderer from "./NodeRenderer";
+
+const WorkInspector = dynamic(() => import("@/components/chat/WorkInspector"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center font-mono text-[10px] text-ink-muted">
+      Loading Work Inspector...
+    </div>
+  ),
+});
+
+type GraphSourceMode = "missions" | "dag";
+
+interface TaskGraphConsoleProps {
+  initialTaskId?: string | null;
+  compact?: boolean;
+  onSelectTaskForInspector?: (task: OperatorTaskRecord) => void;
+}
+
+const nodeTypes = { operator: NodeRenderer };
+
+const EDGE_COLORS: Record<OperatorGraphEdgeKind, string> = {
+  DEPENDS_ON: "#38BDF8",
+  TRIGGERED: "#34D399",
+  GATED_BY: "#F59E0B",
+  PRODUCED: "#A78BFA",
+};
+
+function taskStateTone(state?: string | null): StatusTone {
+  const normalized = String(state ?? "").toUpperCase();
+  if (normalized === "COMPLETED") return "emerald";
+  if (normalized === "PAUSED_FOR_APPROVAL") return "amber";
+  if (normalized === "FAILED" || normalized === "CANCELLED" || normalized === "INTERRUPTED") return "rose";
+  if (
+    normalized === "RECEIVED" ||
+    normalized === "OBSERVING" ||
+    normalized === "UNDERSTANDING" ||
+    normalized === "DIAGNOSING" ||
+    normalized === "VERIFYING" ||
+    normalized === "EXECUTING"
+  ) {
+    return "cyan";
+  }
+  return "neutral";
+}
+
+function dagNodeStatus(status: string): OperatorGraphNodeStatus {
+  const normalized = String(status ?? "").toUpperCase();
+  if (normalized === "COMPLETED") return "COMPLETED";
+  if (normalized === "EXECUTING" || normalized === "RUNNING") return "RUNNING";
+  if (normalized === "PAUSED_FOR_APPROVAL") return "PAUSED_FOR_APPROVAL";
+  if (normalized === "FAILED" || normalized === "BLOCKED") return "FAILED";
+  return "PENDING";
+}
+
+function dagPlanState(status: string): OperatorTaskState {
+  const normalized = String(status ?? "").toUpperCase();
+  if (normalized === "COMPLETED") return "COMPLETED";
+  if (normalized === "FAILED" || normalized === "BLOCKED") return "FAILED";
+  if (normalized === "PAUSED_FOR_APPROVAL") return "PAUSED_FOR_APPROVAL";
+  if (normalized === "EXECUTING" || normalized === "RUNNING") return "OBSERVING";
+  return "RECEIVED";
+}
+
+function shortInstruction(value: string, max = 64): string {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (normalized.length <= max) return normalized;
+  return `${normalized.slice(0, max - 3)}...`;
+}
+
+function buildActiveDagTaskGraph(plan: DagPlan): OperatorTaskGraph {
+  const taskNodeId = `dag-task:${plan.plan_id}`;
+  const verificationNodeId = `dag-verify:${plan.plan_id}`;
+  const gateNodeId = `dag-gate:${plan.plan_id}`;
+  const nodes: OperatorGraphNode[] = [];
+  const edges: OperatorGraphEdge[] = [];
+  const idMap = new Map<string, string>();
+
+  const addEdge = (
+    source: string,
+    target: string,
+    kind: OperatorGraphEdgeKind,
+    animated = false
+  ) => {
+    edges.push({
+      id: `edge:${source}:${kind}:${target}`,
+      source,
+      target,
+      kind,
+      label: kind,
+      animated,
+    });
+  };
+
+  const planStatus = dagPlanState(plan.status);
+
+  nodes.push({
+    id: taskNodeId,
+    kind: "TASK",
+    position: { x: 0, y: 0 },
+    data: {
+      kind: "TASK",
+      title: plan.goal,
+      subtitle: plan.plan_id,
+      status: dagNodeStatus(plan.status),
+      instruction: plan.goal,
+      payload: {
+        plan_id: plan.plan_id,
+        task_id: plan.task_id ?? null,
+        version: plan.version,
+        status: plan.status,
+        created_at: plan.created_at,
+        updated_at: plan.updated_at ?? null,
+        step_count: plan.steps.length,
+      },
+      meta: {
+        source: "active_dag",
+        planId: plan.plan_id,
+        version: plan.version,
+        state: plan.status,
+      },
+    },
+  });
+
+  plan.steps.forEach((step, index) => {
+    const nodeId = `dag:${plan.plan_id}:${index}:${step.id}`;
+    idMap.set(step.id, nodeId);
+  });
+
+  plan.steps.forEach((step, index) => {
+    const nodeId = idMap.get(step.id);
+    if (!nodeId) return;
+    const status = dagNodeStatus(step.status);
+
+    nodes.push({
+      id: nodeId,
+      kind: "PLAN_STEP",
+      position: { x: 0, y: 0 },
+      data: {
+        kind: "PLAN_STEP",
+        title: step.name,
+        subtitle: step.action,
+        status,
+        riskLevel: step.risk_level ?? null,
+        stepId: step.id,
+        toolName: step.action,
+        payload: step as unknown as Record<string, unknown>,
+        meta: {
+          source: "active_dag",
+          stepIndex: index + 1,
+          waveIndex: step.wave_index ?? 0,
+          agentId: step.agent_id ?? null,
+          dependencies: step.dependencies,
+          impactedEntities: step.impacted_entities ?? [],
+          requiresHumanApproval: step.requires_human_approval ?? false,
+        },
+      },
+    });
+
+    const dependencies = Array.isArray(step.dependencies) ? step.dependencies : [];
+    const knownDependencies = dependencies
+      .map((dependencyId) => idMap.get(dependencyId))
+      .filter((dependencyId): dependencyId is string => Boolean(dependencyId));
+
+    if (knownDependencies.length > 0) {
+      knownDependencies.forEach((dependencyId) => {
+        addEdge(dependencyId, nodeId, "DEPENDS_ON", status === "RUNNING");
+      });
+    } else if (index === 0) {
+      addEdge(taskNodeId, nodeId, "TRIGGERED", status === "RUNNING");
+    }
+  });
+
+  const requiresGate =
+    planStatus === "PAUSED_FOR_APPROVAL" ||
+    plan.steps.some((step) => step.requires_human_approval || String(step.risk_level ?? "").toUpperCase().includes("HIGH"));
+
+  if (requiresGate) {
+    nodes.push({
+      id: gateNodeId,
+      kind: "APPROVAL_GATE",
+      position: { x: 0, y: 0 },
+      data: {
+        kind: "APPROVAL_GATE",
+        title: "Owner approval gate",
+        subtitle: "Active DAG plan requires confirmation",
+        status: planStatus === "PAUSED_FOR_APPROVAL" ? "PAUSED_FOR_APPROVAL" : "PENDING",
+        riskLevel: plan.steps.find((step) => String(step.risk_level ?? "").toUpperCase().includes("HIGH"))?.risk_level ?? null,
+        payload: {
+          plan_id: plan.plan_id,
+          gated_step_ids: plan.steps
+            .filter((step) => step.requires_human_approval || String(step.risk_level ?? "").toUpperCase().includes("HIGH"))
+            .map((step) => step.id),
+        },
+        meta: {
+          source: "active_dag",
+          awaitingOwner: planStatus === "PAUSED_FOR_APPROVAL",
+        },
+      },
+    });
+    addEdge(taskNodeId, gateNodeId, "GATED_BY", planStatus === "PAUSED_FOR_APPROVAL");
+    plan.steps.forEach((step) => {
+      const nodeId = idMap.get(step.id);
+      if (!nodeId) return;
+      if (step.requires_human_approval || String(step.risk_level ?? "").toUpperCase().includes("HIGH")) {
+        addEdge(gateNodeId, nodeId, "GATED_BY", planStatus === "PAUSED_FOR_APPROVAL");
+      }
+    });
+  }
+
+  const verifiedStatus: OperatorGraphNodeStatus =
+    planStatus === "COMPLETED" ? "COMPLETED" : planStatus === "FAILED" ? "FAILED" : "PENDING";
+
+  nodes.push({
+    id: verificationNodeId,
+    kind: "VERIFICATION",
+    position: { x: 0, y: 0 },
+    data: {
+      kind: "VERIFICATION",
+      title: planStatus === "COMPLETED" ? "Plan completed" : planStatus === "FAILED" ? "Plan failed" : "Verification pending",
+      subtitle: `${plan.steps.length} plan steps`,
+      status: verifiedStatus,
+      payload: {
+        plan_id: plan.plan_id,
+        status: plan.status,
+        step_count: plan.steps.length,
+      },
+      meta: {
+        source: "active_dag",
+        evidenceCount: 0,
+        verified: false,
+      },
+    },
+  });
+
+  const lastStep = plan.steps[plan.steps.length - 1];
+  const lastNodeId = lastStep ? idMap.get(lastStep.id) : null;
+  addEdge(lastNodeId ?? taskNodeId, verificationNodeId, "PRODUCED", planStatus === "OBSERVING");
+
+  return {
+    taskId: plan.task_id ?? plan.plan_id,
+    instruction: plan.goal,
+    state: planStatus,
+    nodes,
+    edges,
+  };
+}
+
+export default function TaskGraphConsole({
+  initialTaskId,
+  compact = false,
+  onSelectTaskForInspector,
+}: TaskGraphConsoleProps) {
+  const { status: streamStatus, subscribe } = useAzarkStreamControl();
+  const { locale } = useAzarkLocale();
+  const isFa = locale === "fa";
+
+  const [missions, setMissions] = useState<OperatorTaskRecord[]>([]);
+  const [activeDag, setActiveDag] = useState<DagPlan | null>(null);
+  const [sourceMode, setSourceMode] = useState<GraphSourceMode>("missions");
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId ?? null);
+  const [direction, setDirection] = useState<OperatorGraphDirection>("LR");
+  const [graph, setGraph] = useState<OperatorTaskGraph | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [showMissionInspector, setShowMissionInspector] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLayouting, setIsLayouting] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedTask = useMemo(
+    () => missions.find((task) => task.task_id === selectedTaskId) ?? null,
+    [missions, selectedTaskId]
+  );
+
+  const loadGraph = useCallback(
+    async (background = false) => {
+      if (background) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      try {
+        const [tasks, dagResponse] = await Promise.all([
+          fetchOperatorTasks(25, 0).catch(() => [] as OperatorTaskRecord[]),
+          fetchActiveDag().catch(() => null),
+        ]);
+
+        setMissions(tasks);
+        const plan =
+          dagResponse?.active_plan &&
+          Array.isArray(dagResponse.active_plan.steps) &&
+          dagResponse.active_plan.steps.length > 0
+            ? dagResponse.active_plan
+            : null;
+        setActiveDag(plan);
+
+        setSelectedTaskId((previous) => {
+          if (initialTaskId && tasks.some((task) => task.task_id === initialTaskId)) {
+            return initialTaskId;
+          }
+          if (previous && tasks.some((task) => task.task_id === previous)) {
+            return previous;
+          }
+          return tasks[0]?.task_id ?? null;
+        });
+
+        setSourceMode((previous) => {
+          if (initialTaskId) return "missions";
+          if (previous === "dag" && plan) return "dag";
+          if (tasks.length > 0) return "missions";
+          if (plan) return "dag";
+          return previous;
+        });
+
+        setError(null);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to fetch operator task graph.");
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [initialTaskId]
+  );
+
+  const [prevInitialTaskId, setPrevInitialTaskId] = useState<string | undefined>(initialTaskId ?? undefined);
+  if (initialTaskId !== prevInitialTaskId) {
+    setPrevInitialTaskId(initialTaskId ?? undefined);
+    if (initialTaskId) {
+      setSourceMode("missions");
+      setSelectedTaskId(initialTaskId);
+    }
+  }
+
+  useEffect(() => {
+    const initTimer = setTimeout(() => {
+      void loadGraph();
+    }, 0);
+    const unsubOperator = subscribe("operator.*", () => void loadGraph(true));
+    const unsubTask = subscribe("task.*", () => void loadGraph(true));
+    const unsubApproval = subscribe("*", (event) => {
+      if (event.eventType.startsWith("security.approval_")) {
+        void loadGraph(true);
+      }
+    });
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void loadGraph(true);
+    }, streamStatus === "CONNECTED" ? 30000 : 8000);
+
+    return () => {
+      clearTimeout(initTimer);
+      unsubOperator();
+      unsubTask();
+      unsubApproval();
+      clearInterval(interval);
+    };
+  }, [loadGraph, streamStatus, subscribe]);
+
+  const rawGraph = useMemo<OperatorTaskGraph | null>(() => {
+    if (sourceMode === "dag") {
+      return activeDag ? buildActiveDagTaskGraph(activeDag) : null;
+    }
+    return selectedTask ? buildOperatorTaskGraph(selectedTask) : null;
+  }, [activeDag, selectedTask, sourceMode]);
+
+  useEffect(() => {
+    let active = true;
+    if (!rawGraph) {
+      const t = setTimeout(() => {
+        if (!active) return;
+        setGraph(null);
+        setSelectedNodeId(null);
+      }, 0);
+      return () => { active = false; clearTimeout(t); };
+    }
+
+    const startTimer = setTimeout(() => { if (active) setIsLayouting(true); }, 0);
+    void layoutOperatorTaskGraph(rawGraph.nodes, rawGraph.edges, direction)
+      .then((laidOut) => {
+        if (!active) return;
+        setGraph({ ...rawGraph, nodes: laidOut.nodes, edges: laidOut.edges });
+        setSelectedNodeId((previous) => {
+          if (previous && laidOut.nodes.some((node) => node.id === previous)) return previous;
+          return laidOut.nodes[0]?.id ?? null;
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setGraph(rawGraph);
+        setSelectedNodeId((previous) => {
+          if (previous && rawGraph.nodes.some((node) => node.id === previous)) return previous;
+          return rawGraph.nodes[0]?.id ?? null;
+        });
+      })
+      .finally(() => {
+        if (active) setIsLayouting(false);
+      });
+
+    return () => {
+      active = false;
+      clearTimeout(startTimer);
+    };
+  }, [rawGraph, direction]);
+
+  const selectedNode = useMemo(
+    () => graph?.nodes.find((node) => node.id === selectedNodeId) ?? null,
+    [graph, selectedNodeId]
+  );
+
+  const flowNodes = useMemo<Node<OperatorGraphNodeData, "operator">[]>(
+    () =>
+      graph?.nodes.map((node) => ({
+        id: node.id,
+        type: "operator",
+        position: node.position,
+        data: { ...node.data, direction },
+      })) ?? [],
+    [direction, graph]
+  );
+
+  const flowEdges = useMemo<Edge[]>(
+    () =>
+      graph?.edges.map((edge) => {
+        const color = EDGE_COLORS[edge.kind];
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          type: "smoothstep",
+          label: edge.label,
+          animated: Boolean(edge.animated),
+          labelStyle: {
+            fill: color,
+            fontSize: 9,
+            fontFamily: "var(--font-mono, monospace)",
+            fontWeight: 600,
+          },
+          labelBgStyle: { fill: "#0A0A0C", fillOpacity: 0.86 },
+          labelBgPadding: [4, 2] as [number, number],
+          labelBgBorderRadius: 3,
+          style: {
+            stroke: color,
+            strokeWidth: edge.animated ? 1.8 : 1.3,
+            opacity: edge.animated ? 0.9 : 0.62,
+          },
+          markerEnd: { type: MarkerType.ArrowClosed, color },
+        };
+      }) ?? [],
+    [graph]
+  );
+
+  const handleMissionChange = useCallback((taskId: string) => {
+    setSourceMode("missions");
+    setSelectedTaskId(taskId);
+    setShowMissionInspector(false);
+  }, []);
+
+  const handleRetryTask = useCallback(
+    async (taskId: string) => {
+      setIsBusy(true);
+      try {
+        await retryOperatorTask(taskId);
+        await loadGraph(true);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to retry mission.");
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [loadGraph]
+  );
+
+  const handleBoostTask = useCallback(
+    async (taskId: string) => {
+      setIsBusy(true);
+      try {
+        await escalateOperatorTaskBoost(taskId);
+        await loadGraph(true);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "Failed to escalate mission boost.");
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [loadGraph]
+  );
+
+  const graphTitle =
+    sourceMode === "dag"
+      ? activeDag?.goal ?? null
+      : selectedTask?.instruction ?? null;
+  const graphState =
+    sourceMode === "dag" ? activeDag?.status ?? null : selectedTask?.state ?? null;
+
+  return (
+    <div className="@container/graph flex h-full min-h-0 flex-col bg-surface text-ink-primary">
+      <div className="border-b border-border-subtle bg-[#121214]">
+        <div className={cn("flex flex-wrap items-center gap-2", compact ? "px-3 py-2" : "px-3.5 py-2.5")}>
+          <LayoutDashboard className="h-4 w-4 shrink-0 text-[#34D399]" />
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#34D399]">
+            {isFa ? "گراف وظایف اپراتور" : "OPERATOR TASK GRAPH"}
+          </span>
+          {graphState && (
+            <StatusBadge tone={taskStateTone(graphState)} className="text-[9px]">
+              {graphState}
+            </StatusBadge>
+          )}
+          <span className="font-mono text-[9px] text-ink-muted tabular-nums">
+            {graph ? `${graph.nodes.length}N · ${graph.edges.length}E` : "--"}
+          </span>
+
+          <div className="ms-auto flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center rounded-md border border-border-subtle bg-[#0A0A0C] p-0.5 font-mono text-[9px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceMode("missions");
+                  setShowMissionInspector(false);
+                }}
+                className={cn(
+                  "rounded px-2 py-1 uppercase transition-colors cursor-pointer",
+                  sourceMode === "missions"
+                    ? "bg-[#34D399]/15 text-[#34D399]"
+                    : "text-ink-muted hover:text-ink-primary"
+                )}
+              >
+                {isFa ? "مأموریت‌ها" : "Missions"}
+              </button>
+              <button
+                type="button"
+                disabled={!activeDag}
+                onClick={() => {
+                  setSourceMode("dag");
+                  setShowMissionInspector(false);
+                }}
+                className={cn(
+                  "rounded px-2 py-1 uppercase transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
+                  sourceMode === "dag"
+                    ? "bg-[#34D399]/15 text-[#34D399]"
+                    : "text-ink-muted hover:text-ink-primary"
+                )}
+              >
+                {isFa ? "DAG فعال" : "Active DAG"}
+              </button>
+            </div>
+
+            <div className="flex items-center rounded-md border border-border-subtle bg-[#0A0A0C] p-0.5">
+              <button
+                type="button"
+                onClick={() => setDirection("LR")}
+                aria-label="Layout left to right"
+                title="Layout left to right"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-colors cursor-pointer",
+                  direction === "LR"
+                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    : "text-ink-muted hover:text-ink-primary"
+                )}
+              >
+                <ArrowRight className="h-3 w-3" />
+                LR
+              </button>
+              <button
+                type="button"
+                onClick={() => setDirection("TB")}
+                aria-label="Layout top to bottom"
+                title="Layout top to bottom"
+                className={cn(
+                  "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-colors cursor-pointer",
+                  direction === "TB"
+                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    : "text-ink-muted hover:text-ink-primary"
+                )}
+              >
+                <ArrowDown className="h-3 w-3" />
+                TB
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => void loadGraph(true)}
+              disabled={isRefreshing}
+              className="azark-dag-icon-button"
+              aria-label={isFa ? "به‌روزرسانی گراف" : "Refresh graph"}
+              title={isFa ? "به‌روزرسانی گراف" : "Refresh graph"}
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")} />
+            </Button>
+          </div>
+        </div>
+
+        <div className={cn("flex flex-wrap items-center gap-2 border-t border-border-subtle", compact ? "px-3 py-2" : "px-3.5 py-2.5")}>
+          {sourceMode === "missions" ? (
+            <>
+              <select
+                value={selectedTaskId ?? ""}
+                onChange={(event) => handleMissionChange(event.target.value)}
+                aria-label={isFa ? "انتخاب مأموریت" : "Select mission"}
+                className="h-7 min-w-[220px] max-w-full flex-1 rounded-md border border-border-subtle bg-[#0A0A0C] px-2 font-mono text-[10px] text-ink-primary outline-none hover:border-[#34D399]/45 focus:border-[#34D399]/60 sm:max-w-[460px]"
+              >
+                {missions.length === 0 && (
+                  <option value="">
+                    {isFa ? "مأموریتی موجود نیست" : "No operator missions"}
+                  </option>
+                )}
+                {missions.map((mission) => (
+                  <option key={mission.task_id} value={mission.task_id}>
+                    {`${mission.state} · ${mission.task_id} · ${shortInstruction(mission.instruction)}`}
+                  </option>
+                ))}
+              </select>
+              {selectedTask && (
+                <StatusBadge tone={taskStateTone(selectedTask.state)} className="text-[9px]">
+                  {selectedTask.state}
+                </StatusBadge>
+              )}
+              {selectedTask?.verification?.verified && (
+                <StatusBadge tone="emerald" className="text-[9px]">
+                  <CheckCircle2 className="h-3 w-3" />
+                  {isFa ? "تأییدشده" : "VERIFIED"}
+                </StatusBadge>
+              )}
+            </>
+          ) : (
+            <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10px] text-ink-muted">
+              <Network className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>{isFa ? "طرح DAG فعال" : "ACTIVE DAG PLAN"}</span>
+              {activeDag && (
+                <span dir="ltr" className="text-ink-secondary tabular-nums">
+                  {activeDag.plan_id} · v{activeDag.version}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {graphTitle && (
+          <div className={cn("border-t border-border-subtle", compact ? "px-3 py-1.5" : "px-3.5 py-2")}>
+            <p
+              dir="auto"
+              title={graphTitle}
+              style={{ unicodeBidi: "plaintext" }}
+              className="line-clamp-2 text-xs font-medium text-ink-primary"
+            >
+              {graphTitle}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <InlineAlert
+          message={error}
+          onRetry={() => void loadGraph(true)}
+          className="mx-3 mt-2.5 shrink-0"
+        />
+      )}
+
+      <div className="flex min-h-0 flex-1 flex-col @2xl/graph:flex-row">
+        <div
+          className={cn(
+            "relative min-h-[300px] flex-1 overflow-hidden bg-[#0A0A0C]",
+            compact ? "min-h-[280px]" : "min-h-[360px]"
+          )}
+        >
+          {isLayouting && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0A0A0C]/40">
+              <div className="inline-flex items-center gap-2 rounded-md border border-[#34D399]/30 bg-[#121214] px-3 py-1.5 font-mono text-[10px] text-[#34D399]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {isFa ? "چیدمان ELK..." : "ELK LAYOUT..."}
+              </div>
+            </div>
+          )}
+
+          {isLoading && !graph ? (
+            <div className="flex h-full min-h-[280px] items-center justify-center font-mono text-xs text-ink-secondary">
+              <RefreshCw className="me-2 h-4 w-4 animate-spin text-[#38BDF8]" />
+              {isFa ? "همگام‌سازی گراف وظایف..." : "SYNCING OPERATOR TASK GRAPH..."}
+            </div>
+          ) : flowNodes.length > 0 ? (
+            <ReactFlow
+              nodes={flowNodes}
+              edges={flowEdges}
+              nodeTypes={nodeTypes}
+              onNodeClick={(_, node) => {
+                setSelectedNodeId(node.id);
+                setShowMissionInspector(false);
+              }}
+              onPaneClick={() => {
+                setSelectedNodeId(null);
+                setShowMissionInspector(false);
+              }}
+              nodesConnectable={false}
+              fitView
+              fitViewOptions={{ padding: 0.18, minZoom: 0.5, maxZoom: 1.05 }}
+              minZoom={0.25}
+              maxZoom={1.8}
+              nodesFocusable
+              edgesFocusable={false}
+              aria-label="Deterministic operator task graph"
+            >
+              <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="rgba(255,255,255,0.09)" />
+              <Controls
+                position="bottom-left"
+                showInteractive={false}
+                style={{ backgroundColor: "#121214", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "6px" }}
+                className="[&>button]:!border-white/10 [&>button]:!bg-[#18181B] [&>button]:!fill-[#EDEDEF] hover:[&>button]:!bg-[#27272A]"
+              />
+              {!compact && (
+                <MiniMap
+                  pannable
+                  zoomable
+                  position="top-right"
+                  bgColor="#0A0A0C"
+                  maskColor="rgba(10, 10, 12, 0.82)"
+                  style={{ backgroundColor: "#0A0A0C", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "6px" }}
+                  nodeColor={(node) => {
+                    const data = node.data as OperatorGraphNodeData;
+                    if (data.status === "FAILED") return "#F87171";
+                    if (data.status === "PAUSED_FOR_APPROVAL") return "#F59E0B";
+                    if (data.status === "RUNNING") return "#38BDF8";
+                    if (data.status === "COMPLETED") return "#34D399";
+                    return "#71717A";
+                  }}
+                />
+              )}
+            </ReactFlow>
+          ) : (
+            <div className="flex h-full min-h-[280px] items-center justify-center p-5">
+              <EmptyPlaceholder
+                icon={<GitBranch className="h-5 w-5" />}
+                title={
+                  sourceMode === "dag"
+                    ? isFa ? "طرح DAG فعالی وجود ندارد" : "No active DAG plan"
+                    : isFa ? "مأموریت قابل نمایشی وجود ندارد" : "No operator mission selected"
+                }
+                description={
+                  sourceMode === "dag"
+                    ? isFa ? "پس از ثبت یک مأموریت، طرح اجرایی در اینجا نمایش داده می‌شود." : "Dispatch a mission to populate the active execution plan."
+                    : isFa ? "از انتخابگر بالا یک مأموریت واقعی را انتخاب کنید." : "Choose a real mission from the selector above."
+                }
+                action={(
+                  <Button type="button" variant="outline" size="sm" onClick={() => void loadGraph(true)}>
+                    {isFa ? "به‌روزرسانی" : "Refresh"}
+                  </Button>
+                )}
+              />
+            </div>
+          )}
+        </div>
+
+        <aside
+          className={cn(
+            "flex min-h-0 shrink-0 flex-col border-t border-border-subtle bg-[#0E0E11] @2xl/graph:border-s @2xl/graph:border-t-0",
+            compact ? "w-full @2xl/graph:w-[300px]" : "w-full @2xl/graph:w-[350px]"
+          )}
+        >
+          {showMissionInspector && selectedTask ? (
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <WorkInspector
+                task={selectedTask}
+                locale={locale}
+                isBusy={isBusy}
+                onClose={() => setShowMissionInspector(false)}
+                onRetryTask={handleRetryTask}
+                onBoostTask={handleBoostTask}
+                embedded
+              />
+            </div>
+          ) : selectedNode ? (
+            <>
+              <div className="flex items-start justify-between gap-2 border-b border-border-subtle px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-wider text-[#38BDF8]">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>{isFa ? "بازرس گره" : "NODE INSPECTOR"}</span>
+                  </div>
+                  <div dir="auto" style={{ unicodeBidi: "plaintext" }} className="mt-1 line-clamp-2 text-xs font-semibold text-ink-primary">
+                    {selectedNode.data.title}
+                  </div>
+                  <div dir="ltr" className="mt-0.5 truncate font-mono text-[9px] text-ink-muted">
+                    {selectedNode.id}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNodeId(null)}
+                  aria-label="Close node inspector"
+                  className="rounded p-1 text-ink-muted hover:bg-white/10 hover:text-ink-primary cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge tone={taskStateTone(selectedNode.data.status)} className="text-[9px]">
+                    {selectedNode.data.status}
+                  </StatusBadge>
+                  <span className="rounded border border-border-subtle bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-secondary">
+                    {selectedNode.data.kind}
+                  </span>
+                  {selectedNode.data.riskLevel && (
+                    <StatusBadge tone={String(selectedNode.data.riskLevel).toUpperCase().includes("HIGH") ? "rose" : "amber"} className="text-[9px]">
+                      {isFa ? "ریسک" : "RISK"} {selectedNode.data.riskLevel}
+                    </StatusBadge>
+                  )}
+                </div>
+
+                {selectedNode.data.subtitle && (
+                  <p dir="auto" style={{ unicodeBidi: "plaintext" }} className="text-[11px] leading-relaxed text-ink-secondary">
+                    {selectedNode.data.subtitle}
+                  </p>
+                )}
+
+                <div>
+                  <div className="mb-1 font-mono text-[9px] uppercase tracking-wider text-ink-muted">
+                    {isFa ? "داده گره" : "NODE PAYLOAD"}
+                  </div>
+                  <pre
+                    dir="ltr"
+                    className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-[#0A0A0C] p-2.5 text-[10px] leading-4 text-ink-secondary"
+                  >
+                    {JSON.stringify(
+                      {
+                        id: selectedNode.id,
+                        kind: selectedNode.data.kind,
+                        title: selectedNode.data.title,
+                        status: selectedNode.data.status,
+                        riskLevel: selectedNode.data.riskLevel ?? null,
+                        stepId: selectedNode.data.stepId ?? null,
+                        toolName: selectedNode.data.toolName ?? null,
+                        payload: selectedNode.data.payload ?? null,
+                        meta: selectedNode.data.meta ?? null,
+                      },
+                      null,
+                      2
+                    )}
+                  </pre>
+                </div>
+
+                {selectedTask && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMissionInspector(true);
+                      onSelectTaskForInspector?.(selectedTask);
+                    }}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#34D399]/35 bg-[#34D399]/10 px-2.5 py-1.5 font-mono text-[10px] text-[#34D399] transition-colors hover:bg-[#34D399]/20 cursor-pointer"
+                  >
+                    <LayoutDashboard className="h-3.5 w-3.5" />
+                    {isFa ? "بازرسی کامل مأموریت" : "Inspect full mission"}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full min-h-[180px] flex-col items-center justify-center gap-2 p-4 text-center">
+              <ShieldCheck className="h-5 w-5 text-ink-muted" />
+              <div className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                {isFa ? "یک گره را انتخاب کنید" : "Select a node"}
+              </div>
+              <p className="max-w-[220px] text-[10px] leading-relaxed text-ink-muted">
+                {isFa
+                  ? "برای مشاهده داده دقیق گره، روی هر کارت در گراف کلیک کنید."
+                  : "Click any graph card to inspect its exact metadata and execution payload."}
+              </p>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

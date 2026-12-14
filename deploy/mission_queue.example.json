@@ -1,0 +1,39 @@
+{
+  "queue_name": "azark-core-hardening",
+  "stop_on_failure": false,
+  "default_dry_run": false,
+  "tasks": [
+    {
+      "id": "lock-helper-01",
+      "enabled": true,
+      "status": "pending",
+      "spec": {
+        "goal": "Add a non-blocking is_locked() helper method to AutonomousExecutionLock without altering acquire() or release() semantics.",
+        "target_file": "core/operator/execution_lock.py",
+        "pytest_targets": ["tests/core/test_execution_lock.py"],
+        "constraints": "Keep all public signatures backward-compatible. English-only comments and docstrings.",
+        "model_name": "qwen2.5-coder:3b",
+        "max_retries": 2,
+        "max_gpu_temp_c": 82.0,
+        "dry_run": false,
+        "commit_prefix": "feat(lock)"
+      }
+    },
+    {
+      "id": "sandbox-doc-02",
+      "enabled": true,
+      "status": "pending",
+      "spec": {
+        "goal": "Add concise type hints and clear English docstrings to helper methods in AutonomousNightlyController without changing runtime behavior.",
+        "target_file": "core/operator/nightly_sandbox.py",
+        "pytest_targets": ["tests/security/test_autonomous_sandbox_policy.py"],
+        "constraints": "Preserve exact return formats and CLI flags. No new dependencies.",
+        "model_name": "qwen2.5-coder:3b",
+        "max_retries": 2,
+        "max_gpu_temp_c": 82.0,
+        "dry_run": false,
+        "commit_prefix": "refactor(sandbox)"
+      }
+    }
+  ]
+}

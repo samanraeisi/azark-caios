@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-cross-platform:
+    name: Backend offline tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}/backend/azark_backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/azark_backend/requirements.txt
+      - name: Install minimal test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest pytest-asyncio fastapi pydantic pydantic-settings cryptography httpx mcp==2.3.0 pydantic-ai sqlalchemy python-dotenv
+      - name: Run offline backend and voice tests
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          required = [
+              "backend/azark_backend/tests/core/test_azark_cli_cross_platform.py",
+              "backend/azark_backend/tests/core/test_azark_doctor.py",
+              "backend/azark_backend/tests/security/test_redaction_and_dns_rebinding.py",
+              "backend/azark_backend/tests/core/test_operator_fast_path.py",
+              "backend/azark_backend/tests/core/test_operator_english_native.py",
+              "backend/azark_backend/tests/security/test_p1_hardening_r11_r15.py",
+              "backend/azark_backend/tests/core/test_skills_catalog_integrity.py",
+              "clients/voice/tests/test_voice_daemon.py",
+          ]
+          optional = [
+              "backend/azark_backend/tests/security/test_policy_gate_tiered_webauthn.py",
+              "backend/azark_backend/tests/core/test_mcp_windows_portability.py",
+              "backend/azark_backend/tests/core/test_flow_models_routing.py",
+          ]
+          missing = [path for path in required if not Path(path).is_file()]
+          if missing:
+              raise SystemExit(f"Required offline test files are missing: {missing}")
+          selected = required + [path for path in optional if Path(path).is_file()]
+          print("Running:", *selected, sep="\n  ")
+          subprocess.run([sys.executable, "-m", "pytest", "-q", *selected], check=True)
+          PY
+
+      - name: Run offline doctor
+        run: python -m core.cli.azark_ctl doctor --no-network --json
+
+      - name: Run OSS hygiene check when available
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          script = Path("scripts/check_oss_hygiene.py")
+          if script.is_file():
+              subprocess.run([sys.executable, str(script), "--strict"], check=True)
+          else:
+              print("OSS hygiene script not present; skipping.")
+          PY
+
+  frontend-check:
+    name: Frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/azark_frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend/azark_frontend
+        run: npm ci
+      - name: Typecheck
+        working-directory: frontend/azark_frontend
+        run: npm run typecheck
+      - name: Test
+        working-directory: frontend/azark_frontend
+        run: npm test
+      - name: Build
+        working-directory: frontend/azark_frontend
+        run: npm run build

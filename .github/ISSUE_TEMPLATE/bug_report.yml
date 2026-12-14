@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a reproducible problem in AZARK.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: "For security vulnerabilities, use the private reporting process in SECURITY.md instead of a public issue."
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the observed problem.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest reliable sequence that reproduces the issue.
+      placeholder: "1. Configure ...\n2. Run ...\n3. Observe ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AZARK version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include operating system, Python/Node/Rust versions as relevant. Remove credentials and personal data.
+    validations:
+      required: true

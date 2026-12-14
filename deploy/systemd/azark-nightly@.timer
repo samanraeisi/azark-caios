@@ -1,0 +1,11 @@
+[Unit]
+Description=Run AZARK OS Autonomous Nightly Operations daily at 00:00
+
+[Timer]
+OnCalendar=*-*-* 00:00:00
+AccuracySec=1min
+Persistent=false
+Unit=azark-nightly@%i.service
+
+[Install]
+WantedBy=timers.target
