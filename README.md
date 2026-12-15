@@ -1,5 +1,9 @@
 # AZARK
 
+[![CI](https://github.com/samanraeisi/azark-caios/actions/workflows/ci.yml/badge.svg)](https://github.com/samanraeisi/azark-caios/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-20BFA9.svg)](LICENSE)
+
+
 AZARK is a local-first software project for AI-assisted development and personal knowledge workflows. It combines a Python backend, a browser-based operator console, and an experimental mobile client. The project is under active development; it is not a certified operating system, production-proven autonomous platform, or industrial control product.
 
 ## What is included
