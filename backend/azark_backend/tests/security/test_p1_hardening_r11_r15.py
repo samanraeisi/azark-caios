@@ -306,7 +306,7 @@ def test_mcp_config_is_exact_portable_and_unresolved_values_fail_closed(
 def test_ci_script_defaults_to_verification_and_requires_explicit_push_confirmation() -> None:
     script = Path(__file__).resolve().parents[2] / "azark_ci_push.sh"
     help_result = subprocess.run(
-        ["bash", str(script), "--help"],
+        ["bash", script.as_posix(), "--help"],
         cwd=script.parent,
         capture_output=True,
         text=True,
@@ -319,7 +319,7 @@ def test_ci_script_defaults_to_verification_and_requires_explicit_push_confirmat
     assert "--approve-learnings" not in help_result.stdout
 
     push_result = subprocess.run(
-        ["bash", str(script), "--push"],
+        ["bash", script.as_posix(), "--push"],
         cwd=script.parent,
         capture_output=True,
         text=True,

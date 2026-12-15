@@ -284,7 +284,7 @@ def test_cli_doctor_no_network_json_matches_frozen_contract():
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
 def test_azark_sh_syntax_valid():
     proc = subprocess.run(
-        ["bash", "-n", str(REPO_ROOT / "scripts" / "azark.sh")],
+        ["bash", "-n", (REPO_ROOT / "scripts" / "azark.sh").as_posix()],
         capture_output=True,
         text=True,
         timeout=30,

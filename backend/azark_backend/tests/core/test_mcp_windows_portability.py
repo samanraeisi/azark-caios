@@ -360,9 +360,14 @@ def test_linux_normalize_unchanged_and_simulated_windows_normalize(
     _set_all_placeholders(monkeypatch, tmp_path)
     loaded = load_mcp_server_configs(config_path=MCP_CONFIG_PATH)
     git = next(c for c in loaded if c["server_id"] == "git_rw")
-    # Linux execution is 100% unchanged: bash + .sh from the wrapper root.
-    assert git["command"] == "bash"
-    assert git["args"] == [str(REPO_WRAPPERS_DIR / "run_git_mcp.sh")]
+    if os.name == "nt":
+        # On a real Windows host the loader itself performs the .cmd swap.
+        assert git["command"] == str(REPO_WRAPPERS_DIR / "run_git_mcp.cmd")
+        assert git["args"] == []
+    else:
+        # Linux execution is 100% unchanged: bash + .sh from the wrapper root.
+        assert git["command"] == "bash"
+        assert git["args"] == [str(REPO_WRAPPERS_DIR / "run_git_mcp.sh")]
 
     raw_git = _target_servers()["git_rw"]
     # Simulate Windows without patching os.name (which would flip pathlib
