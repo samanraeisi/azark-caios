@@ -50,6 +50,43 @@ test("auto mode keeps workspace, code, diagnostics, and plans on the operator ro
   assert.equal(resolveChatDispatchRoute("Plan a safe migration"), "operator_task");
 });
 
+test("auto mode routes branch/performance optimization prompts to operator (Layer 2A regression)", () => {
+  assert.equal(
+    resolveChatDispatchRoute("Go to branch optimizer and optimize the performance of system."),
+    "operator_task"
+  );
+  assert.equal(resolveChatDispatchRoute("Switch to branch optimizer and check git diff"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("Optimize the performance of the backend service"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("Build and deploy the project"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("Fix the failing test and refactor the file"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("Analyze the repository and audit docker ports"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("Enqueue a mission in the mission queue"), "operator_task");
+});
+
+test("auto mode routes Persian operational prompts to operator (Layer 2A regression)", () => {
+  assert.equal(resolveChatDispatchRoute("یه بررسی از سیستم انجام بده"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("گیت را بررسی کن و به برنچ optimizer برو"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("عملکرد سیستم را بهینه کن"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("رم و پروسس‌ها را بررسی کن"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("داکر را چک کن و گزارش بده"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("شاخه optimizer را checkout کن"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("یک مأموریت جدید در صف تسک‌ها اجرا کن"), "operator_task");
+  assert.equal(resolveChatDispatchRoute("فایل پروژه را دیباگ کن"), "operator_task");
+});
+
+test("auto mode keeps pure conversational Persian and English prompts on fast chat", () => {
+  assert.equal(resolveChatDispatchRoute("یه داستان کوتاه درباره ستاره‌ها بگو"), "fast_chat");
+  assert.equal(resolveChatDispatchRoute("تفاوت بین سیاره و ستاره چیست؟"), "fast_chat");
+  assert.equal(resolveChatDispatchRoute("هوا امروز گرم است"), "fast_chat");
+  assert.equal(resolveChatDispatchRoute("Explain how photosynthesis works"), "fast_chat");
+  assert.equal(resolveChatDispatchRoute("Write a poem about the moon"), "fast_chat");
+});
+
+test("auto mode keeps explicit system-health phrasing on the health snapshot route", () => {
+  assert.equal(resolveChatDispatchRoute("یه بررسی سلامت سیستم انجام بده"), "health_snapshot");
+  assert.equal(resolveChatDispatchRoute("Check system health"), "health_snapshot");
+});
+
 test("explicit chat, operator, and plan modes remain authoritative", () => {
   assert.equal(resolveChatDispatchRoute("Read backend/README.md", "chat"), "fast_chat");
   assert.equal(resolveChatDispatchRoute("سلام", "operator"), "operator_task");

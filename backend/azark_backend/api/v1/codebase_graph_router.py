@@ -68,24 +68,65 @@ class CodebaseReindexRequest(BaseModel):
     mode: Literal["incremental", "full"] = "incremental"
 
 
+_GRAPH_DB_REQUIRED_TABLES: frozenset[str] = frozenset({"projects", "nodes", "edges"})
+
+
+def _is_graph_db(db_path: Path) -> bool:
+    """True only when the SQLite file actually holds a codebase graph schema.
+
+    The shared cache directory also holds unrelated databases (``activity.db``,
+    ``_config.db``) whose mtime can be newest; picking one by mtime alone made
+    every graph query fail with ``no such table: projects`` (HTTP 500).
+    """
+    try:
+        conn = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True, timeout=2.0)
+        try:
+            tables = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return False
+    return _GRAPH_DB_REQUIRED_TABLES.issubset(tables)
+
+
 def _resolve_graph_db_path(project_hint: Optional[str] = None) -> Optional[Path]:
-    """Resolves the local codebase-memory-mcp SQLite database path safely."""
+    """Resolves the local codebase-memory-mcp SQLite database path safely.
+
+    Only schema-valid graph databases are considered (newest first); an
+    explicit ``AZARK_CODEBASE_MEMORY_DB`` that is missing or schema-invalid
+    falls through to the validated cache scan instead of hard-failing.
+    """
     explicit = os.getenv("AZARK_CODEBASE_MEMORY_DB", "").strip()
     if explicit:
         p = Path(explicit).expanduser()
-        return p if p.is_file() else None
+        if p.is_file() and _is_graph_db(p):
+            return p
 
     cache_dir = Path.home() / ".cache" / "codebase-memory-mcp"
     if not cache_dir.is_dir():
         return None
 
+    candidates: List[Path] = []
     if project_hint:
-        candidate = cache_dir / f"{project_hint}.db"
-        if candidate.is_file():
+        hinted = cache_dir / f"{project_hint}.db"
+        if hinted.is_file():
+            candidates.append(hinted)
+    candidates.extend(
+        sorted(cache_dir.glob("*.db"), key=lambda item: item.stat().st_mtime, reverse=True)
+    )
+    seen: Set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if _is_graph_db(candidate):
             return candidate
-
-    db_files = sorted(cache_dir.glob("*.db"), key=lambda item: item.stat().st_mtime, reverse=True)
-    return db_files[0] if db_files else None
+    return None
 
 
 def _open_readonly_sqlite(db_path: Path) -> sqlite3.Connection:
@@ -112,17 +153,24 @@ def _pick_project_row(conn: sqlite3.Connection, requested_project: Optional[str]
         for row in rows:
             if row["name"] == requested_project:
                 return row
+    # Prefer the project indexed from THIS checkout (stale databases indexed
+    # from a previous workspace root must not shadow the active repository).
+    repo_root = Path(__file__).resolve().parents[4]
+    for row in rows:
+        raw_root = str(row["root_path"] or "").strip()
+        if raw_root and Path(raw_root).expanduser().resolve() == repo_root:
+            return row
     return rows[0]
 
 
-def _resolve_workspace_root(project_hint: Optional[str] = None, db_path: Optional[Path] = None) -> Path:
-    """Resolves the active repository root path from the graph DB or environment."""
-    env_ws = os.getenv("AZARK_WORKSPACE_ROOT", "").strip()
-    if env_ws:
-        return Path(env_ws).expanduser().resolve()
-
+def _db_project_root(
+    project_hint: Optional[str] = None, db_path: Optional[Path] = None
+) -> Optional[Path]:
+    """Returns the DB-recorded root for the hinted project, or None (never raises)."""
     resolved_db = db_path or _resolve_graph_db_path(project_hint)
-    if resolved_db and resolved_db.is_file():
+    if not resolved_db or not resolved_db.is_file():
+        return None
+    try:
         conn = _open_readonly_sqlite(resolved_db)
         try:
             row = _pick_project_row(conn, project_hint)
@@ -132,8 +180,37 @@ def _resolve_workspace_root(project_hint: Optional[str] = None, db_path: Optiona
                     return candidate.resolve()
         finally:
             conn.close()
+    except sqlite3.Error:
+        return None
+    return None
 
-    return Path(__file__).resolve().parents[4]
+
+def _resolve_workspace_root(project_hint: Optional[str] = None, db_path: Optional[Path] = None) -> Path:
+    """Resolves the active repository root without trusting a stale DB root.
+
+    Precedence: ``AZARK_WORKSPACE_ROOT`` env, then the DB root for an
+    explicitly hinted project, then this checkout's own repo root
+    (``Path(__file__).resolve().parents[4]`` — correct by construction for
+    the running code), then any DB-recorded root as a last resort.
+    """
+    env_ws = os.getenv("AZARK_WORKSPACE_ROOT", "").strip()
+    if env_ws:
+        return Path(env_ws).expanduser().resolve()
+
+    if project_hint:
+        hinted_root = _db_project_root(project_hint, db_path)
+        if hinted_root is not None:
+            return hinted_root
+
+    repo_root = Path(__file__).resolve().parents[4]
+    if repo_root.is_dir():
+        return repo_root
+
+    db_root = _db_project_root(project_hint, db_path)
+    if db_root is not None:
+        return db_root
+
+    return repo_root
 
 
 def _resolve_safe_workspace_file(rel_or_abs: str, workspace_root: Path) -> Path:
@@ -198,6 +275,27 @@ def _collect_local_neighborhood(
     return visited
 
 
+def _unavailable_graph_payload(project: Optional[str], mode: str) -> Dict[str, Any]:
+    """Graceful empty-graph payload used when no valid graph DB can be read (never HTTP 500)."""
+    return {
+        "db_available": False,
+        "project": project or "",
+        "indexed_at": None,
+        "root_path": "",
+        "mode": mode,
+        "stats": {
+            "total_nodes": 0,
+            "total_edges": 0,
+            "returned_nodes": 0,
+            "returned_edges": 0,
+            "label_counts": {},
+            "edge_type_counts": {},
+        },
+        "nodes": [],
+        "edges": [],
+    }
+
+
 def load_codebase_graph(
     *,
     db_path: Optional[Path] = None,
@@ -213,25 +311,12 @@ def load_codebase_graph(
     """Reads and filters the codebase graph directly from SQLite."""
     resolved_db = db_path or _resolve_graph_db_path(project)
     if resolved_db is None or not resolved_db.is_file():
-        return {
-            "db_available": False,
-            "project": project or "",
-            "indexed_at": None,
-            "root_path": "",
-            "mode": mode,
-            "stats": {
-                "total_nodes": 0,
-                "total_edges": 0,
-                "returned_nodes": 0,
-                "returned_edges": 0,
-                "label_counts": {},
-                "edge_type_counts": {},
-            },
-            "nodes": [],
-            "edges": [],
-        }
+        return _unavailable_graph_payload(project, mode)
 
-    conn = _open_readonly_sqlite(resolved_db)
+    try:
+        conn = _open_readonly_sqlite(resolved_db)
+    except sqlite3.Error:
+        return _unavailable_graph_payload(project, mode)
     try:
         proj_row = _pick_project_row(conn, project)
         if proj_row is None:
@@ -270,6 +355,8 @@ def load_codebase_graph(
             """,
             (proj_name,),
         ).fetchall()
+    except sqlite3.Error:
+        return _unavailable_graph_payload(project, mode)
     finally:
         conn.close()
 

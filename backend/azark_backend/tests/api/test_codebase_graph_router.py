@@ -88,6 +88,93 @@ def test_load_codebase_graph_missing_db_graceful(tmp_path: Path) -> None:
     assert res["edges"] == []
 
 
+def test_graph_db_resolver_skips_non_graph_databases(tmp_path: Path, monkeypatch) -> None:
+    """Layer 2B regression: activity.db/_config.db in the shared cache dir must
+    never be selected as the graph DB (caused HTTP 500 'no such table: projects')."""
+    import os
+    import time
+
+    cache_dir = tmp_path / ".cache" / "codebase-memory-mcp"
+    cache_dir.mkdir(parents=True)
+    graph_db = cache_dir / "example-workspace.db"
+    _seed_sample_db(graph_db, tmp_path)
+    activity_db = cache_dir / "activity.db"
+    conn = sqlite3.connect(str(activity_db))
+    conn.execute("CREATE TABLE activity_meta (key TEXT, value TEXT)")
+    conn.commit()
+    conn.close()
+    config_db = cache_dir / "_config.db"
+    conn = sqlite3.connect(str(config_db))
+    conn.execute("CREATE TABLE config (key TEXT, value TEXT)")
+    conn.commit()
+    conn.close()
+    # Make the non-graph databases strictly newest by mtime.
+    now = time.time()
+    os.utime(graph_db, (now - 200, now - 200))
+    os.utime(config_db, (now - 100, now - 100))
+    os.utime(activity_db, (now, now))
+
+    monkeypatch.delenv("AZARK_CODEBASE_MEMORY_DB", raising=False)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+
+    resolved = codebase_module._resolve_graph_db_path()
+    assert resolved == graph_db
+    graph = load_codebase_graph(mode="full")
+    assert graph["db_available"] is True
+    assert graph["stats"]["returned_nodes"] == 5
+    assert graph["stats"]["returned_edges"] == 4
+
+
+def test_load_graph_schema_invalid_db_is_graceful(tmp_path: Path) -> None:
+    bad_db = tmp_path / "activity.db"
+    conn = sqlite3.connect(str(bad_db))
+    conn.execute("CREATE TABLE activity_meta (key TEXT, value TEXT)")
+    conn.commit()
+    conn.close()
+    res = load_codebase_graph(db_path=bad_db, mode="full")
+    assert res["db_available"] is False
+    assert res["nodes"] == []
+    assert res["edges"] == []
+
+
+def test_pick_project_prefers_current_repo_root_over_stale_newer(tmp_path: Path) -> None:
+    repo_root = Path(codebase_module.__file__).resolve().parents[4]
+    stale_root = tmp_path / "stale-workspace"
+    stale_root.mkdir()
+    db_file = tmp_path / "multi.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.executescript(
+        f"""
+        CREATE TABLE projects (name TEXT, indexed_at TEXT, root_path TEXT);
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY, project TEXT, label TEXT, name TEXT,
+            qualified_name TEXT, file_path TEXT, start_line INTEGER, end_line INTEGER, properties TEXT);
+        CREATE TABLE edges (id INTEGER PRIMARY KEY, project TEXT, source_id INTEGER,
+            target_id INTEGER, type TEXT, properties TEXT);
+        INSERT INTO projects VALUES ('stale-workspace', '2026-12-20T00:00:00Z', '{stale_root}');
+        INSERT INTO projects VALUES ('current-workspace', '2026-12-01T00:00:00Z', '{repo_root}');
+        INSERT INTO nodes VALUES (1, 'stale-workspace', 'File', 'stale.py', 'stale', 'stale.py', 1, 3, '{{}}');
+        INSERT INTO nodes VALUES (2, 'current-workspace', 'File', 'current.py', 'current', 'current.py', 1, 3, '{{}}');
+        """
+    )
+    conn.commit()
+    conn.close()
+    graph = load_codebase_graph(db_path=db_file, mode="full")
+    assert graph["project"] == "current-workspace"
+    assert graph["root_path"] == str(repo_root)
+    assert [n["name"] for n in graph["nodes"]] == ["current.py"]
+
+
+def test_resolve_workspace_root_ignores_stale_db_root(tmp_path: Path, monkeypatch) -> None:
+    stale_root = tmp_path / "stale-workspace"
+    stale_root.mkdir()
+    db_file = tmp_path / "stale.db"
+    _seed_sample_db(db_file, stale_root)
+    monkeypatch.delenv("AZARK_WORKSPACE_ROOT", raising=False)
+    monkeypatch.setenv("AZARK_CODEBASE_MEMORY_DB", str(db_file))
+    resolved = codebase_module._resolve_workspace_root()
+    assert resolved == Path(codebase_module.__file__).resolve().parents[4]
+
+
 def test_codebase_graph_snippet_and_edit_endpoints(tmp_path: Path, monkeypatch) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()

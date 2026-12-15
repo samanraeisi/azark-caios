@@ -203,7 +203,32 @@ async def lifespan(app: FastAPI):
     app.state.nexus.fusion_router = fusion_router
     app.state.active_components.append("LocalFusionRouter")
 
+    # 5. Optional durable 24/7 mission worker (fail-closed: env-gated, off by default).
+    mission_worker_task = None
+    try:
+        from core.operator.mission_worker import (
+            get_default_mission_worker,
+            worker_enabled_from_env,
+        )
+
+        if worker_enabled_from_env():
+            mission_worker_task = asyncio.create_task(get_default_mission_worker().run_forever())
+            app.state.mission_worker_task = mission_worker_task
+            logger.info("24/7 mission worker enabled via AZARK_24X7_WORKER_ENABLED.")
+    except Exception as exc:
+        logger.warning("24/7 mission worker failed to start; continuing without it: %s", exc)
+        mission_worker_task = None
+
     yield
+
+    if mission_worker_task is not None:
+        mission_worker_task.cancel()
+        try:
+            await mission_worker_task
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.warning("24/7 mission worker shutdown warning: %s", exc)
 
     for store in reversed(connected_stores):
         try:

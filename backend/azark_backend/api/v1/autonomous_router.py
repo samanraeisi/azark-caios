@@ -24,6 +24,10 @@ from core.operator.autonomous_manager import (
     StopRunRequest,
     get_autonomous_manager,
 )
+from pydantic import BaseModel, Field
+
+from core.operator.mission_runner import MissionSpec
+from core.operator.mission_worker import MissionWorker, get_default_mission_worker
 from core.security.api_auth import AuthPrincipal, Role, require_role
 from core.security.execution_context import TrustedExecutionRegistry
 from core.security.founder_gate import (
@@ -288,6 +292,78 @@ async def stream_autonomous_run_events(
         pass
     finally:
         manager.unsubscribe(run_id, queue)
+
+
+class WorkerEnqueueRequest(BaseModel):
+    goal: str = Field(..., min_length=1, max_length=4000)
+    target_file: str = Field(..., min_length=1, max_length=512)
+    pytest_targets: List[str] = Field(default_factory=list)
+    constraints: str = "Keep all public signatures backward-compatible. Do not add external dependencies."
+    model_name: str = "qwen2.5-coder:3b"
+    max_retries: int = 2
+    max_gpu_temp_c: float = 82.0
+    dry_run: bool = False
+    commit_prefix: str = "feat(mission)"
+
+
+class WorkerPauseRequest(BaseModel):
+    reason: str = "owner_pause"
+
+
+@router.get("/worker/status")
+async def get_mission_worker_status(
+    _principal: AuthPrincipal = Depends(READ_AUTH),
+    worker: MissionWorker = Depends(get_default_mission_worker),
+) -> Dict[str, Any]:
+    """24/7 mission worker heartbeat, pause state, and queue counts."""
+    return {"status": "ok", "worker": worker.status()}
+
+
+@router.get("/worker/queue")
+async def list_mission_worker_queue(
+    _principal: AuthPrincipal = Depends(READ_AUTH),
+    worker: MissionWorker = Depends(get_default_mission_worker),
+) -> Dict[str, Any]:
+    """Durable mission queue state (QUEUED/RUNNING/PENDING_APPROVAL/COMPLETED/FAILED)."""
+    tasks = worker.list_tasks()
+    return {
+        "status": "ok",
+        "count": len(tasks),
+        "paused": worker.status()["paused"],
+        "tasks": [t.model_dump() for t in tasks],
+    }
+
+
+@router.post("/worker/queue", status_code=status.HTTP_201_CREATED)
+async def enqueue_mission_worker_task(
+    req: WorkerEnqueueRequest,
+    _principal: AuthPrincipal = Depends(WRITE_AUTH),
+    worker: MissionWorker = Depends(get_default_mission_worker),
+) -> Dict[str, Any]:
+    """Enqueues a durable mission; dispatch stays fail-closed behind PolicyGate."""
+    spec = MissionSpec(**req.model_dump())
+    task = worker.enqueue(spec)
+    return {"status": "ok", "task": task.model_dump()}
+
+
+@router.post("/worker/pause")
+async def pause_mission_worker(
+    req: WorkerPauseRequest = WorkerPauseRequest(),
+    _principal: AuthPrincipal = Depends(WRITE_AUTH),
+    worker: MissionWorker = Depends(get_default_mission_worker),
+) -> Dict[str, Any]:
+    worker.pause(reason=req.reason)
+    return {"status": "ok", "worker": worker.status()}
+
+
+@router.post("/worker/resume")
+async def resume_mission_worker(
+    _principal: AuthPrincipal = Depends(WRITE_AUTH),
+    worker: MissionWorker = Depends(get_default_mission_worker),
+) -> Dict[str, Any]:
+    """Owner resume: unpause + re-queue PENDING_APPROVAL tasks for PolicyGate re-evaluation."""
+    result = worker.resume()
+    return {"status": "ok", **result, "worker": worker.status()}
 
 
 _DATA_ROOT = Path(__file__).resolve().parents[2] / "azark_data"

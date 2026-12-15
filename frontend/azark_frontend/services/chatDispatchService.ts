@@ -64,7 +64,7 @@ const SYSTEM_HEALTH_PATTERN =
   /(?:ارزیابی اولیه(?: از)? سیستم|بررسی سلامت|بررسی وضعیت سیستم|گزارش سلامت|سلامت(?: کل)? سیستم|وضعیت سلامت|وضعیت سرویس|چک سلامت|check\s+(?:azark(?:\s+os)?\s+)?(?:system|runtime)\s+health|system\s+health(?:\s+check)?|initial\s+system\s+(?:assessment|check|audit)|runtime\s+health)/i;
 
 const OPERATOR_INTENT_PATTERN =
-  /(?:فایل|کد|گیت|کامیت|تست|دیتابیس|اسکریپت|پوشه|ساخت|بساز|ویرایش|پچ|اجرا کن|بنچمارک|ترمینال|شل|دستور|فضای کار|محیط کار|مخزن|پروژه|عیب.?یابی|اشکال.?زدایی|تشخیص|برنامه.?ریزی|پلن|\b(?:file|files|code|git|commit|pytest|test|database|script|folder|directory|workspace|worktree|repository|repo|project|terminal|shell|command|diagnos(?:e|tic|tics)|debug|plan|implement|edit|patch|create|delete|read|open|list|review)\b|\b(?:run|search|inspect)\s+)/i;
+  /(?:فایل|کد|گیت|کامیت|تست|دیتابیس|اسکریپت|پوشه|ساخت|بساز|ویرایش|پچ|اجرا|بنچمارک|ترمینال|شل|دستور|فضای کار|محیط کار|مخزن|پروژه|عیب.?یابی|اشکال.?زدایی|تشخیص|برنامه.?ریزی|پلن|بررسی|سیستم|شاخه|برنچ|بهینه|عملکرد|پروسس|داکر|دیباگ|گزارش|مأموریت|تسک|(?<![\u0600-\u06FF])رم(?![\u0600-\u06FF])|\b(?:file|files|code|git|commit|pytest|test|tests|database|script|folder|directory|workspace|worktree|repository|repo|project|terminal|shell|command|diagnos(?:e|tic|tics)|debug|plan|implement|edit|patch|create|delete|read|open|list|review|branch|checkout|diff|optimiz(?:e|es|ed|ing|ation)|optimis(?:e|es|ed|ing|ation)|performance|system|check|audit|service|services|docker|ports?|build|deploy|mission|queue|fix|refactor|analyz(?:e|es|ed|ing)|analys(?:e|es|ed|ing))\b|\b(?:run|search|inspect)\s+)/i;
 
 export function isCasualGreeting(instruction: string): boolean {
   const cleaned = instruction.trim();
