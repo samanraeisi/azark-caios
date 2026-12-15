@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -40,6 +41,38 @@ from core.security.tool_audit import (
 )
 from core.security.tool_audit.sqlite_store import SQLiteToolAuditStore
 from nexus.infrastructure.adapters.mcp_adapter import McpNexusAdapter, McpServerRegistration
+
+
+def _resolve_ci_bash() -> str | None:
+    """Return a usable bash executable, never the WSL launcher.
+
+    On Windows runners ``shutil.which("bash")`` resolves to
+    ``C:\\Windows\\System32\\bash.exe`` (the WSL launcher), which cannot
+    open Windows paths and may have no distro installed. Git for Windows
+    ships a real bash; prefer it explicitly.
+    """
+    if os.name != "nt":
+        return shutil.which("bash")
+    candidates: list[Path] = []
+    for env_var in ("ProgramFiles", "ProgramFiles(x86)"):
+        root = os.environ.get(env_var)
+        if root:
+            candidates.extend(
+                [
+                    Path(root) / "Git" / "bin" / "bash.exe",
+                    Path(root) / "Git" / "usr" / "bin" / "bash.exe",
+                ]
+            )
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "Programs" / "Git" / "bin" / "bash.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which("bash")
+    if found and "system32" not in found.lower():
+        return found
+    return None
 
 
 def test_approval_and_single_use_grant_survive_restart_as_one_transaction(tmp_path: Path) -> None:
@@ -304,9 +337,12 @@ def test_mcp_config_is_exact_portable_and_unresolved_values_fail_closed(
 
 
 def test_ci_script_defaults_to_verification_and_requires_explicit_push_confirmation() -> None:
+    bash = _resolve_ci_bash()
+    if bash is None:
+        pytest.skip("Git Bash not available")
     script = Path(__file__).resolve().parents[2] / "azark_ci_push.sh"
     help_result = subprocess.run(
-        ["bash", script.as_posix(), "--help"],
+        [bash, script.name, "--help"],
         cwd=script.parent,
         capture_output=True,
         text=True,
@@ -319,7 +355,7 @@ def test_ci_script_defaults_to_verification_and_requires_explicit_push_confirmat
     assert "--approve-learnings" not in help_result.stdout
 
     push_result = subprocess.run(
-        ["bash", script.as_posix(), "--push"],
+        [bash, script.name, "--push"],
         cwd=script.parent,
         capture_output=True,
         text=True,

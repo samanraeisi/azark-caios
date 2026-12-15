@@ -29,6 +29,38 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_ROOT.parents[1]
 
 
+def _resolve_ci_bash() -> str | None:
+    """Return a usable bash executable, never the WSL launcher.
+
+    On Windows runners ``shutil.which("bash")`` resolves to
+    ``C:\\Windows\\System32\\bash.exe`` (the WSL launcher), which cannot
+    open Windows paths like ``D:/.../azark.sh`` and may have no distro
+    installed. Git for Windows ships a real bash; prefer it explicitly.
+    """
+    if os.name != "nt":
+        return shutil.which("bash")
+    candidates: list[Path] = []
+    for env_var in ("ProgramFiles", "ProgramFiles(x86)"):
+        root = os.environ.get(env_var)
+        if root:
+            candidates.extend(
+                [
+                    Path(root) / "Git" / "bin" / "bash.exe",
+                    Path(root) / "Git" / "usr" / "bin" / "bash.exe",
+                ]
+            )
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "Programs" / "Git" / "bin" / "bash.exe")
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which("bash")
+    if found and "system32" not in found.lower():
+        return found
+    return None
+
+
 class _FakeOS:
     """Delegate to the real os module except name/environ (branch simulation)."""
 
@@ -281,10 +313,11 @@ def test_cli_doctor_no_network_json_matches_frozen_contract():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
+@pytest.mark.skipif(_resolve_ci_bash() is None, reason="bash not available")
 def test_azark_sh_syntax_valid():
     proc = subprocess.run(
-        ["bash", "-n", (REPO_ROOT / "scripts" / "azark.sh").as_posix()],
+        [_resolve_ci_bash(), "-n", "scripts/azark.sh"],
+        cwd=REPO_ROOT,
         capture_output=True,
         text=True,
         timeout=30,
