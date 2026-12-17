@@ -102,6 +102,39 @@
       "source_repo": "microsoft/playwright-mcp"
     },
     {
+      "server_id": "playwright_rw",
+      "transport": "stdio",
+      "command": [
+        "node",
+        "${AZARK_MCP_NODE_ROOT}/node_modules/@playwright/mcp/cli.js",
+        "--isolated",
+        "--headless"
+      ],
+      "endpoint_or_cmd": "node",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_take_screenshot",
+        "browser_click",
+        "browser_type",
+        "browser_fill_form",
+        "browser_select_option",
+        "browser_press_key",
+        "browser_hover",
+        "browser_wait_for",
+        "browser_console_messages",
+        "browser_network_requests",
+        "browser_tabs",
+        "browser_resize"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "microsoft/playwright-mcp"
+    },
+    {
       "server_id": "context7_ro",
       "transport": "stdio",
       "command": [

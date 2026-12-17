@@ -86,6 +86,11 @@
       - AZARK_API_KEY=${AZARK_API_KEY:-}
       - AZARK_ADMIN_KEY=${AZARK_ADMIN_KEY:-}
       - EDGE_AUTH_TOKEN=${EDGE_AUTH_TOKEN:-}
+      - AZARK_ALLOWED_HOSTS=${AZARK_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      - AZARK_MOBILE_CONSOLE_URL=${AZARK_MOBILE_CONSOLE_URL:-}
+      - AZARK_NTFY_URL=${AZARK_NTFY_URL:-}
+      - AZARK_NTFY_TOPIC=${AZARK_NTFY_TOPIC:-}
+      - AZARK_NTFY_TOKEN=${AZARK_NTFY_TOKEN:-}
       - AZARK_TENANT_ID=${AZARK_TENANT_ID:-local}
       - AZARK_VIEWER_PRINCIPAL_ID=${AZARK_VIEWER_PRINCIPAL_ID:-viewer}
       - AZARK_OPERATOR_PRINCIPAL_ID=${AZARK_OPERATOR_PRINCIPAL_ID:-operator}
@@ -126,6 +131,20 @@
       interval: 15s
       timeout: 5s
       retries: 10
+
+  azark_ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: azark_ntfy
+    restart: unless-stopped
+    profiles: ["mobile"]
+    command: serve
+    ports:
+      - "${AZARK_NTFY_BIND_ADDR:-127.0.0.1}:18085:80"
+    environment:
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_BEHIND_PROXY: "true"
+    networks:
+      - azark_net
 
   speaches:
     image: ghcr.io/speaches-ai/speaches:latest-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8

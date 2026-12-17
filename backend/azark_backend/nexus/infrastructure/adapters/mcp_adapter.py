@@ -12,14 +12,22 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import time
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from core.mcp.tool_pinning import (
+    ToolPinMismatchError,
+    ToolPinRecord,
+    ToolPinStore,
+    default_tool_pins_path,
+)
 from core.security.egress.models import EgressPolicy, NetworkDestinationRule
 from core.security.egress.state import NetworkSecurityState
 from core.security.egress.types import NetworkProfile
@@ -55,6 +63,60 @@ _MUTATING_TOOL_HINTS = (
     "run_command",
 )
 
+# --- SHA-256 tool-definition pinning (OWASP MCP03: rug pull / tool poisoning) ---
+# Default mode is TOFU (trust on first use): the first observed definition of
+# a tool from an enabled server is pinned to ``AZARK_MCP_TOOL_PINS_PATH`` (or
+# the portable per-user default from ``default_tool_pins_path()``); every
+# later observation is re-hashed and drift is quarantined fail-closed.
+# ``AZARK_MCP_PINNING_MODE=strict`` disables TOFU: unpinned tools are rejected
+# until the owner pins them explicitly via ``ToolPinStore.pin_tool``.
+PINNING_MODE_ENV_VAR = "AZARK_MCP_PINNING_MODE"
+PINNING_MODE_TOFU = "tofu"
+PINNING_MODE_STRICT = "strict"
+SUPPORTED_PINNING_MODES = frozenset({PINNING_MODE_TOFU, PINNING_MODE_STRICT})
+
+
+def resolve_pinning_mode(explicit_mode: Optional[str] = None) -> str:
+    """Resolve the pinning mode: explicit arg, else env, else ``tofu``.
+
+    Unknown modes fail closed (ValueError) rather than silently degrading to
+    a permissive mode.
+    """
+    raw = explicit_mode if explicit_mode is not None else os.getenv(PINNING_MODE_ENV_VAR)
+    mode = (raw or PINNING_MODE_TOFU).strip().lower()
+    if mode not in SUPPORTED_PINNING_MODES:
+        logger.error(
+            "SECURITY AUDIT: invalid MCP pinning mode %r (supported: %s); "
+            "refusing to start fail-closed",
+            mode,
+            ", ".join(sorted(SUPPORTED_PINNING_MODES)),
+        )
+        raise ValueError(
+            f"Unsupported MCP pinning mode {mode!r}; expected one of "
+            f"{sorted(SUPPORTED_PINNING_MODES)} (env {PINNING_MODE_ENV_VAR})."
+        )
+    return mode
+
+
+def build_default_tool_pin_store(pinning_mode: Optional[str] = None) -> ToolPinStore:
+    """Build the default pin store (path via ``AZARK_MCP_TOOL_PINS_PATH`` / OS default)."""
+    mode = resolve_pinning_mode(pinning_mode)
+    # path=None resolves default_tool_pins_path(), which honours
+    # AZARK_MCP_TOOL_PINS_PATH and stays portable (Linux + Windows).
+    _ = default_tool_pins_path  # re-exported for callers/tests convenience
+    return ToolPinStore(tofu=(mode == PINNING_MODE_TOFU))
+
+
+def _validate_tool_pin_store(store: Any) -> ToolPinStore:
+    if store is None or not all(
+        hasattr(store, attr) for attr in ("verify_tool", "verify_tools", "is_quarantined")
+    ):
+        raise TypeError(
+            "MCP tool pin store must provide verify_tool(), verify_tools() and "
+            "is_quarantined() (see core.mcp.tool_pinning.ToolPinStore)."
+        )
+    return store  # type: ignore[return-value]
+
 
 class McpServerRegistration(BaseModel):
     server_id: str
@@ -64,6 +126,9 @@ class McpServerRegistration(BaseModel):
     cwd: Optional[str] = None
     allowed_tools: List[str] = Field(default_factory=list)
     tool_schemas: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    # Full tool definitions (name/description/inputSchema) when known at
+    # registration time; SHA-256-pinned/verified before the server is exposed.
+    tool_definitions: List[Dict[str, Any]] = Field(default_factory=list)
     read_only: bool = True
     enabled: bool = True
     # Phase M2/M4 governance fields (backward-compatible defaults)
@@ -95,6 +160,9 @@ class McpNexusAdapter(BaseNexusAdapter):
         transport_handler: Optional[McpTransportHandler] = None,
         event_bus: Optional[Any] = None,
         vault: Optional[SecretVault] = None,
+        tool_pin_store: Optional[ToolPinStore] = None,
+        pin_store: Optional[ToolPinStore] = None,
+        pinning_mode: Optional[str] = None,
     ) -> None:
         self._servers: Dict[str, McpServerRegistration] = {}
         self._catalog_cache: Dict[str, Dict[str, Any]] = {}
@@ -102,6 +170,278 @@ class McpNexusAdapter(BaseNexusAdapter):
         self._event_bus = event_bus
         self._vault = vault
         self.audit_log: List[Dict[str, Any]] = []
+        # SHA-256 tool pinning by default. An explicitly injected store
+        # (e.g. a tmp_path-backed store in offline tests) always wins;
+        # otherwise a default store is attached honouring
+        # AZARK_MCP_TOOL_PINS_PATH and AZARK_MCP_PINNING_MODE (tofu|strict).
+        # Construction alone never writes the pin file (loads only if present,
+        # fail-closed if corrupt); the first verified definition pins it.
+        resolved_mode = resolve_pinning_mode(pinning_mode)
+        if tool_pin_store is not None and pin_store is not None and tool_pin_store is not pin_store:
+            raise ValueError(
+                "Conflicting MCP tool pin stores: pass only one of "
+                "tool_pin_store= / pin_store=."
+            )
+        injected = tool_pin_store if tool_pin_store is not None else pin_store
+        if injected is not None:
+            _validate_tool_pin_store(injected)
+            self.tool_pin_store: ToolPinStore = injected  # type: ignore[assignment]
+            self.pinning_mode = (
+                PINNING_MODE_TOFU if getattr(injected, "tofu", True) else PINNING_MODE_STRICT
+            )
+            if pinning_mode is not None and resolved_mode != self.pinning_mode:
+                logger.warning(
+                    "SECURITY AUDIT: explicit pinning_mode=%s disagrees with injected "
+                    "store tofu=%s; the injected store behaviour is authoritative",
+                    resolved_mode,
+                    getattr(injected, "tofu", True),
+                )
+        else:
+            self.pinning_mode = resolved_mode
+            self.tool_pin_store = build_default_tool_pin_store(resolved_mode)
+
+    # -- tool pin store plumbing -------------------------------------------
+
+    @property
+    def pin_store(self) -> ToolPinStore:  # type: ignore[override]
+        """Alias for ``tool_pin_store`` (both names are used by callers)."""
+        return self._ensure_tool_pin_store()
+
+    @pin_store.setter
+    def pin_store(self, value: Optional[ToolPinStore]) -> None:
+        self.attach_tool_pin_store(value)
+
+    def attach_tool_pin_store(self, store: Optional[ToolPinStore]) -> ToolPinStore:
+        """Attach an explicit pin store; ``None`` re-attaches the env-driven default."""
+        if store is None:
+            attached = build_default_tool_pin_store(getattr(self, "pinning_mode", None))
+        else:
+            attached = _validate_tool_pin_store(store)
+        self.tool_pin_store = attached
+        self.pinning_mode = (
+            PINNING_MODE_TOFU if getattr(attached, "tofu", True) else PINNING_MODE_STRICT
+        )
+        return attached
+
+    # Backwards-friendly alias.
+    set_tool_pin_store = attach_tool_pin_store
+
+    def _ensure_tool_pin_store(self) -> ToolPinStore:
+        store = getattr(self, "tool_pin_store", None)
+        if store is None:
+            store = build_default_tool_pin_store(getattr(self, "pinning_mode", None))
+            self.tool_pin_store = store
+        else:
+            # External assignment (adapter.tool_pin_store = ...) is supported
+            # by core.mcp registration helpers; keep pinning_mode in sync.
+            self.pinning_mode = (
+                PINNING_MODE_TOFU if getattr(store, "tofu", True) else PINNING_MODE_STRICT
+            )
+        return store  # type: ignore[return-value]
+
+    def _log_pin_mismatch(
+        self,
+        exc: ToolPinMismatchError,
+        *,
+        server_id: Optional[str] = None,
+        tool_name: Optional[str] = None,
+    ) -> None:
+        logger.warning(
+            "SECURITY AUDIT: MCP tool pinning blocked server_id=%s tool_name=%s "
+            "expected_sha256=%s actual_sha256=%s quarantined=true "
+            "reason=tool_definition_drift pinning_mode=%s detail=%s",
+            exc.server_name or server_id or "",
+            exc.tool_name or tool_name or "",
+            exc.expected_digest or "",
+            exc.actual_digest or "",
+            getattr(self, "pinning_mode", PINNING_MODE_TOFU),
+            exc,
+        )
+
+    def _raise_if_quarantined(
+        self, server_id: str, tool_name: str, record: Optional[ToolPinRecord] = None
+    ) -> None:
+        """A tool quarantined earlier in the session stays blocked until repin.
+
+        ``ToolPinStore.verify_tool`` still returns a record for a definition
+        that again matches the pin, but the adapter must not let a later
+        clean-looking observation silently clear the quarantine — only the
+        owner's explicit ``repin_tool()`` does.
+        """
+        store = self._ensure_tool_pin_store()
+        try:
+            quarantined = bool(store.is_quarantined(str(server_id), str(tool_name)))
+        except Exception:
+            quarantined = False
+        if not quarantined:
+            return
+        exc = ToolPinMismatchError(
+            f"MCP tool '{server_id}.{tool_name}' is quarantined fail-closed after a "
+            "tool-definition pin mismatch (rug pull / tool poisoning); owner must "
+            "explicitly re-pin via ToolPinStore.repin_tool() to restore access.",
+            server_name=str(server_id),
+            tool_name=str(tool_name),
+            expected_digest=getattr(record, "digest", None),
+            actual_digest=getattr(record, "digest", None),
+        )
+        self._log_pin_mismatch(exc, server_id=str(server_id), tool_name=str(tool_name))
+        raise exc
+
+    def verify_tool_definition(
+        self,
+        server_id: str,
+        definition_or_tool_name: Any,
+        description: Optional[str] = None,
+        input_schema: Any = None,
+    ) -> ToolPinRecord:
+        """Verify one tool definition fail-closed (raises ToolPinMismatchError on drift).
+
+        Accepts either a definition mapping (``name``/``description``/
+        ``inputSchema``) or ``(tool_name, description, input_schema)``.
+        """
+        store = self._ensure_tool_pin_store()
+        if isinstance(definition_or_tool_name, Mapping):
+            definition = definition_or_tool_name
+            tool_name = str(definition.get("name") or definition.get("tool_name") or "")
+            desc = definition.get("description")
+            schema = definition.get("inputSchema", definition.get("input_schema"))
+        else:
+            tool_name = str(definition_or_tool_name or "")
+            desc = description
+            schema = input_schema
+        try:
+            record = store.verify_tool(str(server_id), tool_name, desc, schema)
+        except ToolPinMismatchError as exc:
+            self._log_pin_mismatch(exc, server_id=str(server_id), tool_name=tool_name)
+            raise
+        self._raise_if_quarantined(str(server_id), tool_name, record)
+        return record
+
+    def verify_tool_definitions(
+        self,
+        server_id: str,
+        definitions: Iterable[Mapping[str, Any]],
+    ) -> List[ToolPinRecord]:
+        """Verify a batch of tool definitions fail-closed (raises on first drift)."""
+        store = self._ensure_tool_pin_store()
+        try:
+            records = list(store.verify_tools(str(server_id), definitions))
+        except ToolPinMismatchError as exc:
+            self._log_pin_mismatch(exc, server_id=str(server_id), tool_name=exc.tool_name)
+            raise
+        for record in records:
+            self._raise_if_quarantined(str(server_id), record.tool_name, record)
+        return records
+
+    def _registered_definition(
+        self, spec: McpServerRegistration, tool_name: str
+    ) -> Optional[Dict[str, Any]]:
+        for definition in getattr(spec, "tool_definitions", None) or []:
+            if isinstance(definition, Mapping) and str(
+                definition.get("name") or definition.get("tool_name") or ""
+            ) == tool_name:
+                return dict(definition)
+        return None
+
+    def _candidate_definition(
+        self, spec: McpServerRegistration, tool_name: str
+    ) -> Optional[Dict[str, Any]]:
+        """The full definition that would be exposed/dispatched for a tool, if known.
+
+        Only real definitions (discovered cache entry or registered
+        ``tool_definitions``) are candidates. Synthetic fallbacks (no known
+        description/schema) are never pinned, so a later real discovery can
+        still TOFU-pin cleanly instead of false-drifting against a placeholder.
+        """
+        cached_tools: Dict[str, Any] = {}
+        cache_entry = self._catalog_cache.get(spec.server_id) or {}
+        if isinstance(cache_entry, dict):
+            cached_tools = cache_entry.get("tools") or {}
+        cached = cached_tools.get(tool_name) if isinstance(cached_tools, dict) else None
+        registered = self._registered_definition(spec, tool_name)
+        if isinstance(cached, Mapping) and cached:
+            schema = (
+                spec.tool_schemas.get(tool_name)
+                or cached.get("inputSchema")
+                or cached.get("input_schema")
+                or {"type": "object"}
+            )
+            return {
+                "name": tool_name,
+                "description": cached.get("description") or "",
+                "inputSchema": schema,
+            }
+        if registered is not None:
+            return {
+                "name": tool_name,
+                "description": registered.get("description"),
+                "inputSchema": registered.get(
+                    "inputSchema", registered.get("input_schema")
+                ),
+            }
+        return None
+
+    def _evict_cached_tool(self, server_id: str, tool_name: str) -> None:
+        cache_entry = self._catalog_cache.get(server_id)
+        if isinstance(cache_entry, dict):
+            tools = cache_entry.get("tools")
+            if isinstance(tools, dict):
+                tools.pop(tool_name, None)
+
+    def _check_tool_pin_gate(
+        self, spec: McpServerRegistration, tool_name: str
+    ) -> Optional[str]:
+        """Fail-closed pinning gate for dispatch. Returns an error string or None."""
+        store = self._ensure_tool_pin_store()
+        server_id = spec.server_id
+        try:
+            quarantined = bool(store.is_quarantined(server_id, tool_name))
+        except Exception:
+            quarantined = False
+        if quarantined:
+            logger.warning(
+                "SECURITY AUDIT: MCP tool pinning blocked server_id=%s tool_name=%s "
+                "quarantined=true reason=tool_quarantined pinning_mode=%s",
+                server_id,
+                tool_name,
+                getattr(self, "pinning_mode", PINNING_MODE_TOFU),
+            )
+            return (
+                f"MCP tool '{server_id}.{tool_name}' is quarantined fail-closed after a "
+                "tool-definition pin mismatch (rug pull / tool poisoning); owner must "
+                "explicitly re-pin via ToolPinStore.repin_tool() to restore access."
+            )
+        candidate = self._candidate_definition(spec, tool_name)
+        if candidate is None:
+            if not getattr(store, "tofu", True):
+                get_pin = getattr(store, "get_pin", None)
+                pin = get_pin(server_id, tool_name) if callable(get_pin) else None
+                if pin is None:
+                    logger.warning(
+                        "SECURITY AUDIT: MCP tool pinning blocked server_id=%s "
+                        "tool_name=%s quarantined=false reason=unpinned_tool_strict_mode "
+                        "pinning_mode=%s",
+                        server_id,
+                        tool_name,
+                        PINNING_MODE_STRICT,
+                    )
+                    return (
+                        f"MCP tool '{server_id}.{tool_name}' has no pin and TOFU is "
+                        "disabled (strict mode); refusing fail-closed."
+                    )
+            return None
+        try:
+            store.verify_tool(
+                server_id,
+                tool_name,
+                candidate.get("description"),
+                candidate.get("inputSchema"),
+            )
+        except ToolPinMismatchError as exc:
+            self._log_pin_mismatch(exc, server_id=server_id, tool_name=tool_name)
+            self._evict_cached_tool(server_id, tool_name)
+            return str(exc)
+        return None
 
     def register_server(self, spec: McpServerRegistration) -> None:
         if spec.enabled and (
@@ -111,7 +451,41 @@ class McpNexusAdapter(BaseNexusAdapter):
             raise ValueError(
                 f"Enabled MCP server '{spec.server_id}' requires a non-empty exact tool allowlist."
             )
+        raw_definitions = getattr(spec, "tool_definitions", None) or []
+        definitions: List[Dict[str, Any]] = []
+        for definition in raw_definitions:
+            if not isinstance(definition, Mapping):
+                raise ValueError(
+                    f"MCP server '{spec.server_id}' tool_definitions must be definition objects."
+                )
+            tool_name = str(definition.get("name") or definition.get("tool_name") or "").strip()
+            if not tool_name or tool_name not in spec.allowed_tools:
+                raise ValueError(
+                    f"MCP server '{spec.server_id}' declares tool definition for "
+                    f"non-allowlisted tool '{tool_name or '?'}'; refusing fail-closed."
+                )
+            definitions.append(dict(definition))
+        if definitions:
+            # Fail-closed BEFORE registration/exposure: drifted definitions
+            # raise ToolPinMismatchError and the server is not registered.
+            # Never silently re-pin here — only the owner's repin_tool() does.
+            self.verify_tool_definitions(spec.server_id, definitions)
         self._servers[spec.server_id] = spec
+        if definitions:
+            cache_entry = self._catalog_cache.setdefault(spec.server_id, {"tools": {}})
+            cached_tools = cache_entry.setdefault("tools", {})
+            for definition in definitions:
+                tool_name = str(definition.get("name") or definition.get("tool_name") or "")
+                schema = definition.get(
+                    "inputSchema", definition.get("input_schema")
+                ) or {"type": "object"}
+                spec.tool_schemas.setdefault(tool_name, schema)
+                cached_tools[tool_name] = {
+                    "namespaced_name": f"{spec.server_id}.{tool_name}",
+                    "name": tool_name,
+                    "description": str(definition.get("description") or ""),
+                    "inputSchema": schema,
+                }
 
     def register_github_readonly_from_env(
         self,
@@ -395,13 +769,27 @@ class McpNexusAdapter(BaseNexusAdapter):
             for tool_name in contract_tools:
                 if tool_name == "*":
                     continue
-                meta = cached_tools.get(tool_name, {})
-                schema = spec.tool_schemas.get(tool_name) or meta.get("inputSchema") or {"type": "object"}
+                meta = cached_tools.get(tool_name, {}) if isinstance(cached_tools, dict) else {}
+                registered_def = self._registered_definition(spec, tool_name) or {}
+                schema = (
+                    spec.tool_schemas.get(tool_name)
+                    or meta.get("inputSchema")
+                    or registered_def.get("inputSchema")
+                    or registered_def.get("input_schema")
+                    or {"type": "object"}
+                )
+                effective_description = meta.get("description") or registered_def.get("description") or ""
+                # SHA-256 pinning gate: never expose a quarantined/drifted
+                # tool to agents. Blocked tools are withheld (fail-closed)
+                # with a structured SECURITY AUDIT log; no silent re-pin.
+                pin_error = self._check_tool_pin_gate(spec, tool_name)
+                if pin_error is not None:
+                    continue
                 is_mutating = (not spec.read_only) or any(h in tool_name.lower() for h in _MUTATING_TOOL_HINTS)
                 contracts.append(
                     ToolContract(
                         name=f"{spec.server_id}.{tool_name}",
-                        description=str(meta.get("description") or f"MCP tool {tool_name} via {spec.server_id}"),
+                        description=str(effective_description or f"MCP tool {tool_name} via {spec.server_id}"),
                         input_schema=schema,
                         output_schema={"type": "object"},
                         risk_level=RiskLevel.HIGH if is_mutating else RiskLevel.LOW,
@@ -492,8 +880,48 @@ class McpNexusAdapter(BaseNexusAdapter):
                         "inputSchema": schema,
                     }
                     discovered[t_name] = entry
-                    spec.tool_schemas.setdefault(t_name, schema)
                     filtered_tools.append(entry)
+
+                # SHA-256 pinning BEFORE the catalog is cached, schemas are
+                # recorded, or contracts are built/exposed. Drift (rug pull)
+                # quarantines the tool fail-closed: nothing from this refresh
+                # is exposed, the prior clean cache is preserved, and no
+                # silent re-pin happens (owner repin_tool() only).
+                try:
+                    self.verify_tool_definitions(server_id, filtered_tools)
+                except ToolPinMismatchError as pin_exc:
+                    dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    await self._record_audit(
+                        server_id,
+                        pin_exc.tool_name or "tools/list",
+                        "TOOL_PIN_MISMATCH",
+                        str(pin_exc),
+                        task_id=task_id,
+                        call_id=call_id,
+                        duration_ms=dur_ms,
+                    )
+                    await self._publish_event(
+                        "mcp.tool.blocked",
+                        {
+                            "task_id": task_id,
+                            "server_id": server_id,
+                            "tool_name": pin_exc.tool_name or "tools/list",
+                            "call_id": call_id,
+                            "reason": "tool_pin_mismatch",
+                            "duration_ms": dur_ms,
+                            "error": str(pin_exc),
+                        },
+                    )
+                    return AdapterExecutionResult(
+                        success=False,
+                        adapter_id=self.adapter_id,
+                        error=(
+                            f"SECURITY AUDIT: MCP tool pinning blocked tools/list "
+                            f"for '{server_id}': {pin_exc}"
+                        ),
+                    )
+                for entry in filtered_tools:
+                    spec.tool_schemas.setdefault(entry["name"], entry["inputSchema"])
 
                 schema_hash = hashlib.sha256(
                     json.dumps(filtered_tools, sort_keys=True, ensure_ascii=False).encode("utf-8")
@@ -565,6 +993,20 @@ class McpNexusAdapter(BaseNexusAdapter):
                 success=False,
                 adapter_id=self.adapter_id,
                 error=f"MCP tool '{tool_name}' is not allowlisted on server '{server_id}'.",
+            )
+
+        # SHA-256 pinning gate before any dispatch (transport handler or SDK):
+        # quarantined/drifted tools (description or inputSchema mutated
+        # mid-session — rug pull / tool poisoning) are blocked fail-closed
+        # with a structured SECURITY AUDIT log, never silently re-pinned.
+        pin_error = self._check_tool_pin_gate(spec, tool_name)
+        if pin_error is not None:
+            await self._record_audit(server_id, tool_name, "TOOL_PIN_MISMATCH", pin_error, task_id=task_id, call_id=call_id)
+            await self._publish_event("mcp.tool.blocked", {"task_id": task_id, "server_id": server_id, "tool_name": tool_name, "call_id": call_id, "reason": "tool_pin_mismatch", "error": pin_error})
+            return AdapterExecutionResult(
+                success=False,
+                adapter_id=self.adapter_id,
+                error=f"SECURITY AUDIT: {pin_error}",
             )
 
         ok_repo, repo_err = self._check_repo_allowlist(spec, tool_args)

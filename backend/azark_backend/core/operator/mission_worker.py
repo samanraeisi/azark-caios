@@ -44,11 +44,13 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from core.notifications.ntfy_notifier import notify_pending_approval
 from core.operator.mission_runner import (
     AutonomousMissionRunner,
     MissionReport,
     MissionSpec,
 )
+from core.security.approval_tiers import compute_action_fingerprint
 
 logger = logging.getLogger("AZARK.Operator.MissionWorker")
 
@@ -297,6 +299,32 @@ class MissionWorker:
                         self._transition(task, STATE_FAILED, f"Executor raised: {exc}")
                     else:
                         dispatched_state = self._map_report(task, report)
+                        if dispatched_state == STATE_PENDING_APPROVAL:
+                            # Persist the fail-closed pause before attempting optional I/O.
+                            self.save_state(state)
+                            tier = (
+                                "Tier 3"
+                                if "founder gate" in report.reason.lower()
+                                else "Tier 2"
+                            )
+                            fingerprint = compute_action_fingerprint(
+                                "mission_worker",
+                                "mission_dispatch",
+                                {
+                                    "mission_id": report.mission_id,
+                                    "task_id": task.id,
+                                    "target_file": task.spec.target_file,
+                                    "goal": task.spec.goal,
+                                },
+                            )[:8]
+                            try:
+                                await notify_pending_approval(
+                                    tier=tier,
+                                    mission_id=report.mission_id,
+                                    action_fingerprint=fingerprint,
+                                )
+                            except Exception as exc:  # notification is advisory only
+                                logger.warning("ntfy approval alert failed: %s", exc)
                     state.heartbeat_at = _utc_now_iso()
 
             self.save_state(state)

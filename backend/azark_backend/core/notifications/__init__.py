@@ -1,0 +1,2 @@
+"""Content-free operator notifications."""
+

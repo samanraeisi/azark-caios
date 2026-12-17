@@ -11,8 +11,8 @@ Allowlist (evaluated per request so env changes/monkeypatching apply):
 * in-process ASGI test hosts: ``testserver`` (Starlette ``TestClient``) and
   ``test`` (``httpx.ASGITransport`` ``base_url="http://test"`` used by the
   existing API test-suite) -- these names never resolve via public DNS
-* extra hosts from ``AZARK_ALLOWED_HOSTS`` (comma-separated, ``host[:port]``,
-  ``[ipv6][:port]`` or ``*.suffix`` wildcard entries; bare ``*`` is ignored)
+* exact extra hosts from ``AZARK_ALLOWED_HOSTS`` (comma-separated,
+  ``host[:port]`` or ``[ipv6][:port]``; wildcard entries are ignored)
 * origins: loopback/test hosts above, constructor allowlists, and full
   origins or hostnames from ``AZARK_ALLOWED_ORIGINS``
 """
@@ -80,20 +80,15 @@ def _coerce_entries(raw: Any) -> Tuple[str, ...]:
 
 
 def _split_host_entries(entries: Iterable[str]) -> Tuple[Set[str], Set[str]]:
-    """Split allowlist entries into exact hosts and ``*.suffix`` wildcards."""
+    """Return exact hosts; wildcard entries are never honored."""
     exact: Set[str] = set()
     wildcards: Set[str] = set()
     for entry in entries:
         e = str(entry).strip()
-        if not e or e == "*":
-            continue  # bare wildcard is never honoured (fail-closed)
-        if e.startswith("*."):
-            suffix = extract_hostname(e[2:])  # "*.example.com" -> "example.com"
-            if suffix:
-                wildcards.add(suffix)
+        if not e or "*" in e:
             continue
         host = extract_hostname(e)
-        if host and host != "*":
+        if host:
             exact.add(host)
     return exact, wildcards
 
