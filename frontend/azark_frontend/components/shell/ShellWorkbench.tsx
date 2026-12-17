@@ -81,7 +81,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       setError(null);
     } catch (err: unknown) {
       if (!mountedRef.current) return;
-      setError(err instanceof Error ? err.message : "Failed to query AZARK Shell backend.");
+      setError(err instanceof Error ? err.message : "Failed to query AZARK Code backend.");
     }
   }, []);
 
@@ -134,7 +134,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       const term = termRef.current;
       if (term) {
         term.reset();
-        term.writeln(`\x1b[36m[AZARK AIOS Shell]\x1b[0m Connecting to PTY session \x1b[32m${sessionId}\x1b[0m...`);
+        term.writeln(`\x1b[36m[AZARK Code]\x1b[0m Connecting to PTY session \x1b[32m${sessionId}\x1b[0m...`);
       }
 
       try {
@@ -192,8 +192,8 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
 
         socket.onerror = () => {
           if (!mountedRef.current) return;
-          setError("Shell PTY WebSocket transport error.");
-          termRef.current?.writeln("\r\n\x1b[31m[AZARK Shell] WebSocket transport error.\x1b[0m");
+          setError("AZARK Code terminal WebSocket transport error.");
+          termRef.current?.writeln("\r\n\x1b[31m[AZARK Code] WebSocket transport error.\x1b[0m");
         };
 
         socket.onclose = (ev: CloseEvent) => {
@@ -201,10 +201,10 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
           wsRef.current = null;
           setWsState("DISCONNECTED");
           if (ev.code === 1008) {
-            setError("Shell PTY WebSocket rejected (Code 1008: unauthorized or unknown session).");
-            termRef.current?.writeln("\r\n\x1b[31m[AZARK Shell] Session rejected (1008: unauthorized or expired).\x1b[0m");
+            setError("AZARK Code terminal WebSocket rejected (Code 1008: unauthorized or unknown session).");
+            termRef.current?.writeln("\r\n\x1b[31m[AZARK Code] Session rejected (1008: unauthorized or expired).\x1b[0m");
           } else if (ev.code !== 1000) {
-            termRef.current?.writeln(`\r\n\x1b[33m[AZARK Shell] Disconnected (code ${ev.code}).\x1b[0m`);
+            termRef.current?.writeln(`\r\n\x1b[33m[AZARK Code] Disconnected (code ${ev.code}).\x1b[0m`);
           }
         };
       } catch (err: unknown) {
@@ -294,7 +294,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
         if (mountedRef.current) sendResize();
       });
     }
-    term.writeln("\x1b[32mAZARK AIOS Shell Terminal (App Shell 9)\x1b[0m");
+    term.writeln("\x1b[32mAZARK Code Terminal\x1b[0m");
     term.writeln("\x1b[90mLaunch a new containerized PTY session or select an active session from the Inspector.\x1b[0m");
     term.writeln("");
 
@@ -349,7 +349,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       await attachToSession(created.session_id);
       void refreshData();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to start AZARK Shell session.";
+      const msg = err instanceof Error ? err.message : "Failed to start AZARK Code session.";
       toast.error(msg);
       setError(msg);
     } finally {
@@ -417,8 +417,8 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                   {activeSession
                     ? `${activeSession.session_id} · ${activeSession.model_id}`
                     : isFa
-                    ? "ترمینال AZARK OS (آماده اتصال)"
-                    : "AZARK OS Shell (Standby)"}
+                    ? "AZARK Code (آماده اتصال)"
+                    : "AZARK Code (Standby)"}
                 </span>
                 <StatusBadge
                   tone={
@@ -609,8 +609,8 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                       ? "در حال راه‌اندازی..."
                       : "Spawning..."
                     : isFa
-                    ? "شروع AZARK Shell"
-                    : "Start AZARK Shell"}
+                    ? "شروع AZARK Code"
+                    : "Start AZARK Code"}
                 </span>
               </ActionButton>
             </div>

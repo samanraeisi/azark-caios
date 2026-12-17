@@ -679,7 +679,7 @@ export default function OverviewDashboard({
               className="inline-flex items-center gap-1 hover:text-[#34D399] cursor-pointer"
             >
               <Terminal className="h-3 w-3" />
-              <span>{isFa ? "ترمینال PTY" : "PTY Shell"}</span>
+              <span>AZARK Code</span>
             </button>
             <span>·</span>
             <button

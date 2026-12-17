@@ -225,8 +225,17 @@ def register_azark_local_mcp(
 
 
 
-async def list_azark_mcp_tool_definitions() -> List[Dict[str, Any]]:
-    """Return OpenAI/MCP JSON-RPC tool definitions auto-generated from @mcp.tool()."""
+async def list_azark_mcp_tool_definitions(
+    *,
+    pin_store: Any = None,
+    server_name: str = "azark_local_tools",
+) -> List[Dict[str, Any]]:
+    """Return OpenAI/MCP JSON-RPC tool definitions auto-generated from @mcp.tool().
+
+    When a ``ToolPinStore`` is supplied, every definition is verified against
+    its SHA-256 pin (TOFU on first sight) and a drifted definition raises
+    ``ToolPinMismatchError`` fail-closed instead of being returned.
+    """
     tools = await mcp.list_tools()
     defs: List[Dict[str, Any]] = []
     for t in tools:
@@ -242,6 +251,8 @@ async def list_azark_mcp_tool_definitions() -> List[Dict[str, Any]]:
                 "inputSchema": schema,
             }
         )
+    if pin_store is not None:
+        pin_store.verify_tools(server_name, defs)
     return defs
 
 

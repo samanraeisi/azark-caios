@@ -1,0 +1,53 @@
+# AZARK OS — Durable 24/7 Mission Queue Worker (portable systemd --user unit)
+#
+# Install (per-user, no sudo, no system files touched):
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/systemd/azark-worker.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now azark-worker.service
+#   systemctl --user status azark-worker.service
+#   journalctl --user -u azark-worker.service -f
+#
+# The unit is fully portable: every path is anchored at %h (the invoking
+# user's home), so it works for any user with the checkout at ~/AZARK-core.
+# If the checkout lives elsewhere, edit the %h/AZARK-core prefixes in
+# WorkingDirectory/ExecStart. An optional environment file
+# (%h/.config/azark/azark.env, "-" prefix = may be absent, same convention
+# as azark-nightly@.service) may supply additional app configuration such
+# as API keys; the worker-enable settings below are pinned by this unit.
+#
+# Fail-closed enable: scripts/run_24x7_worker.py only enters its continuous
+# loop with explicit operator intent — here BOTH --enable and
+# AZARK_24X7_WORKER_ENABLED=1 are set deliberately in this unit file itself.
+
+[Unit]
+Description=AZARK OS Durable 24/7 Mission Queue Worker
+Documentation=file:%h/AZARK-core/backend/azark_backend/scripts/run_24x7_worker.py
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/azark/azark.env
+Environment=AZARK_HOME=%h/AZARK-core
+Environment=AZARK_24X7_WORKER_ENABLED=1
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=%h/AZARK-core/backend/azark_backend
+ExecStart=%h/AZARK-core/backend/azark_backend/.venv/bin/python %h/AZARK-core/backend/azark_backend/scripts/run_24x7_worker.py --enable
+
+# 24/7 resilience: always restart the durable worker, with a short backoff.
+Restart=always
+RestartSec=10
+
+# Resource governance (single-laptop runtime; the worker must stay a good
+# citizen next to the interactive AZARK stack).
+Nice=10
+MemoryHigh=2G
+
+# The worker installs SIGINT/SIGTERM handlers for a clean stop; give it time.
+TimeoutStopSec=90
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

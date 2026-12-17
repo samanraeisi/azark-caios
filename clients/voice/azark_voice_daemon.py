@@ -30,9 +30,11 @@ and unit tests run with no microphone hardware.
 from __future__ import annotations
 
 import argparse
+import io
 import logging
 import os
 import sys
+import wave
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -46,8 +48,10 @@ from audio_pipeline import (  # noqa: E402
     audio_backends_available,
     chunk_sentences,
     clean_text_for_speech,
+    import_onnxruntime,
     import_openwakeword,
     import_sounddevice,
+    is_silent_frame,
     pcm16_to_wav,
 )
 
@@ -91,6 +95,7 @@ class VoiceConfig:
     speaches_url: str = "http://127.0.0.1:18000"
     api_key: str = ""
     wake_model: str = "hey_jarvis"
+    wakeword_framework: str = "onnx"
     stt_model: str = "Systran/faster-whisper-small"
     tts_model: str = "speaches-ai/Kokoro-82M-v1.0-ONNX-fp16"
     tts_voice: str = "af_heart"
@@ -112,6 +117,7 @@ class VoiceConfig:
             speaches_url=_env("AZARK_SPEACHES_URL", "http://127.0.0.1:18000"),
             api_key=os.environ.get("AZARK_API_KEY", "").strip(),
             wake_model=_env("AZARK_WAKE_MODEL", "hey_jarvis"),
+            wakeword_framework=_env("AZARK_WAKEWORD_FRAMEWORK", "onnx").lower(),
             stt_model=_env("AZARK_STT_MODEL", "Systran/faster-whisper-small"),
             tts_model=_env("AZARK_TTS_MODEL", "speaches-ai/Kokoro-82M-v1.0-ONNX-fp16"),
             tts_voice=_env("AZARK_TTS_VOICE", "af_heart"),
@@ -390,7 +396,15 @@ class WakeWordDetector:
         try:
             from openwakeword.model import Model  # type: ignore
 
-            self._model = Model()
+            framework = self.config.wakeword_framework
+            model_options = {"wakeword_models": [self.wake_model_name]}
+            try:
+                self._model = Model(**model_options, inference_framework=framework)
+            except Exception:
+                if framework != "onnx" or import_onnxruntime() is not None:
+                    raise
+                logger.warning("onnxruntime unavailable; trying openWakeWord tflite backend")
+                self._model = Model(**model_options, inference_framework="tflite")
         except Exception as exc:  # pragma: no cover - depends on installed version
             logger.warning("Could not load openWakeWord model: %s", exc)
             self._model = None
@@ -576,11 +590,19 @@ class VoiceDaemon:
 
     def process_audio(self, wav_bytes: bytes, speak: bool = True) -> CommandResult:
         """Transcribe one WAV utterance (English) and dispatch it."""
+        try:
+            with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
+                pcm = wav.readframes(wav.getnframes())
+        except (wave.Error, EOFError):
+            pcm = None
+        if pcm is not None and is_silent_frame(pcm):
+            logger.debug("Ignoring audio below the silence energy threshold")
+            return CommandResult(instruction="", spoken_text="")
+
         text = self.speaches.transcribe(wav_bytes)
-        if not text:
-            spoken_text = "Sorry, I did not catch that. Please try again."
-            chunks = self.speak(spoken_text) if speak else []
-            return CommandResult(instruction="", spoken_text=spoken_text, spoken_chunks=chunks)
+        if not text or not any(character.isalnum() for character in text):
+            logger.debug("Ignoring empty or punctuation-only STT transcript")
+            return CommandResult(instruction="", spoken_text="")
         return self.handle_text_command(text, speak=speak)
 
     # Alias
@@ -600,7 +622,7 @@ class VoiceDaemon:
         while not self.stop_event.is_set():
             try:
                 result = self.run_once(detector)
-                if result is not None:
+                if result is not None and result.instruction:
                     print(f"[azark-voice] heard: {result.instruction!r} -> {result.spoken_text}")
             except KeyboardInterrupt:
                 break

@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     );
   } catch (err) {
     return NextResponse.json(
-      { error: sanitizeErrorMessage(err, "AZARK Shell gateway unavailable.") },
+      { error: sanitizeErrorMessage(err, "AZARK Code gateway unavailable.") },
       { status: 503 }
     );
   }
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return NextResponse.json(
-        { error: data?.detail || "Failed to create AZARK Shell session." },
+        { error: data?.detail || "Failed to create AZARK Code session." },
         { status: res.status }
       );
     }
@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (err) {
     return NextResponse.json(
-      { error: sanitizeErrorMessage(err, "Failed to reach AZARK Shell backend.") },
+      { error: sanitizeErrorMessage(err, "Failed to reach AZARK Code backend.") },
       { status: 503 }
     );
   }

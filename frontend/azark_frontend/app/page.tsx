@@ -104,7 +104,7 @@ const AtlasConsole = dynamic(() => import("@/components/atlas/AtlasConsole"), {
 });
 const ShellWorkbench = dynamic(() => import("@/components/shell/ShellWorkbench"), {
   ssr: false,
-  loading: () => <TabLoader label="Loading AZARK OS Shell PTY..." />,
+  loading: () => <TabLoader label="Loading AZARK Code..." />,
 });
 const CodebaseGraphView = dynamic(() => import("@/components/graph/CodebaseGraphView"), {
   ssr: false,
@@ -374,7 +374,7 @@ const EventBusInspectorContent = memo(function EventBusInspectorContent({
 const TAB_HEADER_TEXT: Record<WorkspaceTab, { fa: string; en: string }> = {
   OVERVIEW: { fa: "نمای کلی سیستم", en: "OVERVIEW" },
   CHAT: { fa: "مرکز فرماندهی", en: "COMMAND CENTER" },
-  SHELL: { fa: "ترمینال شل / PTY", en: "AZARK SHELL / PTY" },
+  SHELL: { fa: "AZARK Code", en: "AZARK CODE" },
   DAG: { fa: "توپولوژی وظایف", en: "TASK TOPOLOGY" },
   GRAPH: { fa: "کاوشگر کد و حافظه", en: "EXPLORER" },
   MODELS: { fa: "مدل‌ها و ارائه‌دهندگان", en: "MODELS & PROVIDERS" },
@@ -438,14 +438,14 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
     return activeTab;
   }, [activeTab]);
 
-  // Open PTY Shell slide-over drawer automatically on legacy ?tab=SHELL deep links
+  // Open the AZARK Code drawer automatically on legacy ?tab=SHELL deep links
   useEffect(() => {
     if (activeTab !== "SHELL") return;
     const timer = window.setTimeout(() => setIsShellDrawerOpen(true), 0);
     return () => window.clearTimeout(timer);
   }, [activeTab]);
 
-  // Keyboard shortcut: Ctrl+` toggles the slide-over PTY Shell drawer; Escape closes it
+  // Keyboard shortcut: Ctrl+` toggles the AZARK Code drawer; Escape closes it
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key === "`") {
@@ -516,7 +516,7 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
     document.title = `AZARK OS — ${label}`;
   }, [activeWorkspace, locale]);
 
-  // Lazy-mount PTY Shell once on first open, then preserve live session when drawer is closed
+  // Lazy-mount AZARK Code once on first open, then preserve live session when drawer is closed
   useEffect(() => {
     if (!isShellDrawerOpen || hasMountedShellDrawer) return;
     const frame = window.requestAnimationFrame(() => setHasMountedShellDrawer(true));
@@ -666,6 +666,8 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
           onToggleDesktopInspector={() => setIsDesktopInspectorOpen((prev) => !prev)}
           onOpenMobileInspector={() => setIsMobileInspectorOpen(true)}
           onLogout={onLogout}
+          azarkCodeOpen={isShellDrawerOpen}
+          onToggleAzarkCode={() => setIsShellDrawerOpen((prev) => !prev)}
         />
         <Group
           orientation="horizontal"
@@ -677,11 +679,11 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
               <KeepAliveTabPane active={activeWorkspace === "CHAT"} activeTab={activeWorkspace}>
                 <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                   <ChatConsole />
-                  {/* Quick toggle pill for slide-over PTY Shell Drawer (Ctrl+`) */}
+                  {/* Quick toggle pill for the AZARK Code drawer (Ctrl+`) — primary entry lives in the top nav */}
                   <button
                     type="button"
                     onClick={() => setIsShellDrawerOpen((prev) => !prev)}
-                    title={locale === "fa" ? "باز کردن کشوی ترمینال PTY (Ctrl+`)" : "Toggle PTY Shell Drawer (Ctrl+`)"}
+                    title={locale === "fa" ? "AZARK Code — باز کردن ترمینال (Ctrl+`)" : "Toggle AZARK Code terminal (Ctrl+`)"}
                     className={cn(
                       "absolute bottom-3 start-3 z-30 inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[11px] backdrop-blur-md transition-colors cursor-pointer",
                       isShellDrawerOpen
@@ -690,7 +692,7 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                     )}
                   >
                     <Terminal className="h-3.5 w-3.5 text-[#34D399]" />
-                    <span>{locale === "fa" ? "ترمینال شل" : "Shell PTY"}</span>
+                    <span>AZARK Code</span>
                     <kbd className="hidden rounded border border-white/10 bg-[#0A0A0C] px-1 py-0.5 text-[9px] text-ink-muted sm:inline">
                       Ctrl+`
                     </kbd>
@@ -839,15 +841,16 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
           <section
             role="dialog"
             aria-modal={isShellDrawerOpen}
-            aria-label={locale === "fa" ? "کشوی ترمینال PTY آزارک" : "AZARK PTY Shell Drawer"}
+            aria-label="AZARK Code"
             className="relative z-10 flex h-full w-[min(94vw,1080px)] flex-col overflow-hidden border-s border-white/10 bg-[#0A0A0C] shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#121214] px-4 py-2 font-mono text-xs">
               <div className="flex items-center gap-2 text-[#EDEDEF]">
                 <Terminal className="h-3.5 w-3.5 text-[#34D399]" />
-                <span className="font-semibold">
-                  {locale === "fa" ? "ترمینال شل AZARK OS (PTY)" : "AZARK OS · PTY Shell Drawer"}
-                </span>
+                <span className="font-semibold">AZARK Code</span>
+                <kbd className="hidden rounded border border-white/10 bg-[#0A0A0C] px-1 py-0.5 text-[9px] text-ink-muted sm:inline">
+                  Ctrl+`
+                </kbd>
               </div>
               <button
                 type="button"
@@ -875,6 +878,7 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
         onToggleLocale={toggleLocale}
         onToggleInspector={() => setIsDesktopInspectorOpen((prev) => !prev)}
         onReconnectWs={reconnectNow}
+        onToggleAzarkCode={() => setIsShellDrawerOpen((prev) => !prev)}
       />
 
       <ApprovalInterceptorModal

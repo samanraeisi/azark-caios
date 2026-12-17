@@ -13,6 +13,11 @@ import {
   ShieldPlus,
   Sparkles,
 } from "lucide-react";
+import {
+  peekPendingPrompt,
+  sessionExpiredNotice,
+  subscribeSessionExpired,
+} from "@/lib/bff/authExpired";
 
 type GateState = "checking" | "setup" | "locked" | "unavailable" | "authenticated";
 type GateLocale = "fa" | "en";
@@ -49,6 +54,8 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
   const [copiedGenerated, setCopiedGenerated] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [hasPreservedPrompt, setHasPreservedPrompt] = useState(false);
 
   const isFa = locale === "fa";
 
@@ -85,6 +92,8 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
       const data = (await response.json().catch(() => ({}))) as SessionResponse;
       if (response.ok && data.authenticated) {
         setGateState("authenticated");
+        setSessionExpired(false);
+        setHasPreservedPrompt(false);
         setErrorMessage("");
         return;
       }
@@ -110,6 +119,24 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
     const timer = window.setTimeout(() => void checkSession(), 0);
     return () => window.clearTimeout(timer);
   }, [checkSession]);
+
+  // Mid-session owner expiry: any protected BFF 401 (centralized in
+  // bffFetch) transitions straight back to the locked gate with a calm
+  // notice. This never bypasses the BFF cookie check — unlocking still
+  // requires a successful POST /api/auth/login.
+  useEffect(
+    () =>
+      subscribeSessionExpired(() => {
+        setSessionExpired(true);
+        setHasPreservedPrompt(peekPendingPrompt() !== null);
+        setPassphrase("");
+        setConfirmPassphrase("");
+        setShowPassphrase(false);
+        setErrorMessage("");
+        setGateState("locked");
+      }),
+    []
+  );
 
   const policyChecks = useMemo(() => {
     const minLen = passphrase.length >= 16;
@@ -172,6 +199,8 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
       setPassphrase("");
       setConfirmPassphrase("");
       setShowPassphrase(false);
+      setSessionExpired(false);
+      setHasPreservedPrompt(false);
       setGateState("authenticated");
     } catch {
       setErrorMessage(
@@ -204,6 +233,8 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
       }
       setPassphrase("");
       setShowPassphrase(false);
+      setSessionExpired(false);
+      setHasPreservedPrompt(false);
       setGateState("authenticated");
     } catch {
       setErrorMessage(
@@ -224,6 +255,8 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
     if (!response.ok) throw new Error("Unable to clear the owner session.");
     setPassphrase("");
     setConfirmPassphrase("");
+    setSessionExpired(false);
+    setHasPreservedPrompt(false);
     setGateState("locked");
     setErrorMessage("");
   }, []);
@@ -460,6 +493,21 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
           </form>
         ) : (
           <form onSubmit={handleLogin} className="space-y-4">
+            {sessionExpired && (
+              <div
+                role="status"
+                className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm leading-6 text-amber-100"
+              >
+                <p>{sessionExpiredNotice(locale)}</p>
+                {hasPreservedPrompt && (
+                  <p className="text-xs text-amber-200/80">
+                    {isFa
+                      ? "متن پیام شما ذخیره شده است و پس از بازگشایی نشست، در کادر فرماندهی بازیابی می‌شود."
+                      : "Your unsent prompt was saved and will be restored in the command box after you unlock."}
+                  </p>
+                )}
+              </div>
+            )}
             <label htmlFor="owner-passphrase" className="block text-sm text-[#A1A1AA]">
               {isFa ? "عبارت عبور مالک" : "Owner passphrase"}
             </label>

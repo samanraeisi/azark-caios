@@ -19,6 +19,8 @@ from nexus.infrastructure.adapters.mcp_adapter import (
     McpServerRegistration,
 )
 
+from core.mcp.tool_pinning import ToolPinStore
+
 logger = logging.getLogger("AZARK.MCP.CodeIntelligence")
 _UNRESOLVED_VARIABLE = re.compile(r"\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*)")
 
@@ -180,8 +182,17 @@ def register_code_intelligence_mcps(
     adapter: McpNexusAdapter,
     *,
     workspace_root: Optional[str] = None,
+    pin_store: Optional[ToolPinStore] = None,
 ) -> List[str]:
-    """Registers installed code-intelligence MCP servers onto McpNexusAdapter."""
+    """Registers installed code-intelligence MCP servers onto McpNexusAdapter.
+
+    When ``pin_store`` is supplied it is attached to the adapter as
+    ``tool_pin_store`` and forwarded to declarative registration, where any
+    declared ``tool_definitions`` are SHA-256-pinned/verified fail-closed
+    before the server is registered.
+    """
+    if pin_store is not None:
+        adapter.tool_pin_store = pin_store  # type: ignore[attr-defined]
     registered: List[str] = []
     for builder in (build_codebase_memory_mcp_registration, build_ast_grep_mcp_registration):
         spec = builder(workspace_root=workspace_root)
@@ -194,7 +205,9 @@ def register_code_intelligence_mcps(
                 len(spec.allowed_tools),
                 spec.read_only,
             )
-    registered.extend(register_declarative_mcps(adapter, workspace_root=workspace_root))
+    registered.extend(
+        register_declarative_mcps(adapter, workspace_root=workspace_root, pin_store=pin_store)
+    )
     return registered
 
 
@@ -211,11 +224,20 @@ def register_declarative_mcps(
     *,
     config_path: Optional[str] = None,
     workspace_root: Optional[str] = None,
+    pin_store: Optional[ToolPinStore] = None,
 ) -> List[str]:
     """
     Loads additional plug-and-play MCP server definitions from core/mcp/mcp_servers.json
     (or AZARK_MCP_SERVERS_CONFIG) and registers them directly onto McpNexusAdapter.
+
+    When ``pin_store`` is supplied it is attached to the adapter as
+    ``tool_pin_store``; a server entry may also declare ``tool_definitions``
+    (name/description/inputSchema), which are pinned (TOFU) or verified
+    fail-closed BEFORE registration — a drifted definition raises
+    ``ToolPinMismatchError`` and the server is not registered.
     """
+    if pin_store is not None:
+        adapter.tool_pin_store = pin_store  # type: ignore[attr-defined]
     import json
 
     ws = _default_workspace_root(workspace_root)
@@ -289,6 +311,18 @@ def register_declarative_mcps(
             protocol_mode=str(item.get("protocol_mode") or "auto"),
             source_repo=item.get("source_repo"),
         )
+        if pin_store is not None and item.get("tool_definitions") is not None:
+            definitions = item["tool_definitions"]
+            if not isinstance(definitions, list) or not all(
+                isinstance(d, dict) for d in definitions
+            ):
+                raise ValueError(
+                    f"MCP server '{server_id}' tool_definitions must be a list of "
+                    "definition objects for hash pinning."
+                )
+            # Fail-closed: ToolPinMismatchError propagates and this server
+            # is never registered with a drifted (rug-pulled) definition.
+            pin_store.verify_tools(server_id, definitions)
         adapter.register_server(spec)
         tracked = getattr(adapter, '_declarative_server_ids', None)
         if not isinstance(tracked, set):
@@ -306,6 +340,7 @@ def reload_declarative_mcps(
     *,
     config_path: Optional[str] = None,
     workspace_root: Optional[str] = None,
+    pin_store: Optional[ToolPinStore] = None,
 ) -> dict[str, List[str]]:
     """
     Hot-reloads declarative MCP servers from core/mcp/mcp_servers.json without
@@ -321,6 +356,7 @@ def reload_declarative_mcps(
         adapter,
         config_path=config_path,
         workspace_root=workspace_root,
+        pin_store=pin_store,
     )
     loaded_set = set(loaded)
     removed = sorted(prev_ids - loaded_set)

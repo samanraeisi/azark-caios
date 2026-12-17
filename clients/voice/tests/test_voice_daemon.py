@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import sys
 import threading
+import types
 import wave
 from pathlib import Path
 
@@ -177,7 +178,7 @@ def test_silence_vad_segments_on_silence_and_caps_length():
 def test_config_defaults_and_env_overrides(monkeypatch):
     for name in (
         "AZARK_API_URL", "AZARK_SPEACHES_URL", "AZARK_API_KEY", "AZARK_WAKE_MODEL",
-        "AZARK_STT_MODEL", "AZARK_TTS_MODEL", "AZARK_TTS_VOICE",
+        "AZARK_WAKEWORD_FRAMEWORK", "AZARK_STT_MODEL", "AZARK_TTS_MODEL", "AZARK_TTS_VOICE",
     ):
         monkeypatch.delenv(name, raising=False)
     cfg = VoiceConfig.from_env()
@@ -185,19 +186,37 @@ def test_config_defaults_and_env_overrides(monkeypatch):
     assert cfg.speaches_url == "http://127.0.0.1:18000"
     assert cfg.api_key == ""
     assert cfg.wake_model == "hey_jarvis"
+    assert cfg.wakeword_framework == "onnx"
     assert cfg.stt_model == "Systran/faster-whisper-small"
     assert cfg.tts_model == "speaches-ai/Kokoro-82M-v1.0-ONNX-fp16"
     assert cfg.tts_voice == "af_heart"
 
     monkeypatch.setenv("AZARK_API_KEY", DUMMY_KEY)
     monkeypatch.setenv("AZARK_SPEACHES_URL", "http://127.0.0.1:18000")
+    monkeypatch.setenv("AZARK_WAKEWORD_FRAMEWORK", "tflite")
     cfg2 = VoiceConfig.from_env()
     assert cfg2.api_key == DUMMY_KEY
     assert cfg2.speaches_url == "http://127.0.0.1:18000"
+    assert cfg2.wakeword_framework == "tflite"
     assert daemon_mod.build_operator_payload("list mcp servers") == {
         "instruction": "list mcp servers",
         "session_id": "voice-daemon",
     }
+
+
+def test_wakeword_model_explicitly_uses_onnx_by_default(monkeypatch):
+    calls = []
+
+    class FakeModel:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(daemon_mod, "import_openwakeword", lambda: object())
+    monkeypatch.setitem(sys.modules, "openwakeword.model", types.SimpleNamespace(Model=FakeModel))
+
+    detector = daemon_mod.WakeWordDetector(VoiceConfig())
+    assert detector._load_model() is not None
+    assert calls == [{"wakeword_models": ["hey_jarvis"], "inference_framework": "onnx"}]
 
 
 # ---------------------------------------------------------------------------
@@ -230,7 +249,7 @@ def test_fast_path_response_is_spoken_cleanly():
 
 def test_process_audio_enforces_english_stt():
     daemon, http, played = make_daemon(FAST_PATH_PAYLOAD, stt_text="list mcp servers")
-    wav_bytes = pcm16_to_wav(b"\x00\x00" * 1600)
+    wav_bytes = pcm16_to_wav(b"\x10\x27" * 1600)
     result = daemon.process_audio(wav_bytes)
 
     stt_calls = [c for c in http.calls if "/v1/audio/transcriptions" in c["url"]]
@@ -242,6 +261,32 @@ def test_process_audio_enforces_english_stt():
     assert body[:4] == b"RIFF"
     assert result.instruction == "list mcp servers"
     assert len(played) >= 1
+
+
+@pytest.mark.parametrize("transcript", ["", "  \t\n", "...?!", "—"])
+def test_empty_or_punctuation_transcript_is_silently_ignored(transcript):
+    daemon, http, played = make_daemon(FAST_PATH_PAYLOAD, stt_text=transcript)
+    wav_bytes = pcm16_to_wav(b"\x10\x27" * 1600)
+
+    result = daemon.process_audio(wav_bytes)
+
+    assert result.instruction == ""
+    assert result.spoken_text == ""
+    assert http.speech_inputs() == []
+    assert http.operator_calls() == []
+    assert played == []
+
+
+def test_silent_audio_is_ignored_before_stt_tts_and_operator():
+    daemon, http, played = make_daemon(FAST_PATH_PAYLOAD, stt_text="list mcp servers")
+    wav_bytes = pcm16_to_wav(b"\x00\x00" * 1600)
+
+    result = daemon.process_audio(wav_bytes)
+
+    assert result.instruction == ""
+    assert result.spoken_text == ""
+    assert http.urls() == []
+    assert played == []
 
 
 # ---------------------------------------------------------------------------

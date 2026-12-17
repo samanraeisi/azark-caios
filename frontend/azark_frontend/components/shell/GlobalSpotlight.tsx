@@ -18,6 +18,7 @@ import {
   Route,
   Search,
   Sparkles,
+  Terminal,
   X,
 } from "lucide-react";
 import { bffFetch } from "@/lib/bff/clientFetch";
@@ -66,6 +67,7 @@ export interface GlobalSpotlightProps {
   onToggleLocale: () => void;
   onToggleInspector: () => void;
   onReconnectWs: () => void;
+  onToggleAzarkCode?: () => void;
 }
 
 // Module-level cache keeps subsequent Ctrl+K openings instant (0ms network wait)
@@ -215,6 +217,7 @@ export default function GlobalSpotlight({
   onToggleLocale,
   onToggleInspector,
   onReconnectWs,
+  onToggleAzarkCode,
 }: GlobalSpotlightProps) {
   const isFa = locale === "fa";
   const [query, setQuery] = useState("");
@@ -395,6 +398,22 @@ export default function GlobalSpotlight({
             closeSpotlight();
           },
         },
+        ...(onToggleAzarkCode
+          ? ([
+              {
+                id: "act-toggle-azark-code",
+                group: "ACTIONS",
+                title: isFa ? "باز کردن AZARK Code" : "Open AZARK Code",
+                subtitle: "AZARK Code terminal · Ctrl+`",
+                badge: "CODE",
+                icon: <Terminal className="h-3.5 w-3.5 text-[#34D399]" />,
+                onSelect: () => {
+                  onToggleAzarkCode();
+                  closeSpotlight();
+                },
+              },
+            ] as SpotlightResultItem[])
+          : []),
         {
           id: "act-toggle-inspector",
           group: "ACTIONS",
@@ -481,6 +500,7 @@ export default function GlobalSpotlight({
     navItems,
     onReconnectWs,
     onSelectTab,
+    onToggleAzarkCode,
     onToggleInspector,
     onToggleLocale,
     query,

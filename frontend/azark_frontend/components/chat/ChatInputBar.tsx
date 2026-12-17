@@ -16,6 +16,11 @@ import {
   type ProactiveCycleResponse,
   type ProactiveScenarioCard,
 } from "@/services/operatorApi";
+import {
+  clearPendingPrompt,
+  peekPendingPrompt,
+  preservePendingPrompt,
+} from "@/lib/bff/authExpired";
 
 interface ChatInputBarProps {
   onSend: (instruction: string) => Promise<void>;
@@ -81,6 +86,7 @@ const ChatInputBar = memo(function ChatInputBar({
 
   const lastIdsRef = useRef<string[]>([]);
   const mountedRef = useRef(true);
+  const isDispatchingRef = useRef(false);
 
   useEffect(() => {
     if (isEmptyState) setShowQuickCommands(true);
@@ -97,6 +103,26 @@ const ChatInputBar = memo(function ChatInputBar({
       mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  // Restore a prompt preserved across an owner-session expiry / re-login.
+  useEffect(() => {
+    const saved = peekPendingPrompt();
+    if (saved) {
+      setPrompt((prev) => prev || saved);
+    }
+  }, []);
+
+  // Persist the unsent draft continuously so a mid-session 401 (which
+  // unmounts this shell behind the login gate) never loses typed text.
+  // While a dispatch is in flight the empty-text clear is suppressed:
+  // ChatConsole re-preserves the attempted prompt itself on a 401.
+  useEffect(() => {
+    if (prompt) {
+      preservePendingPrompt(prompt);
+    } else if (!isDispatchingRef.current) {
+      clearPendingPrompt();
+    }
+  }, [prompt]);
 
   const cancelVoiceRecording = useCallback(() => {
     discardRecordingRef.current = true;
@@ -311,8 +337,21 @@ const ChatInputBar = memo(function ChatInputBar({
   const dispatchPrompt = async () => {
     if (!prompt.trim()) return;
     const text = prompt.trim();
+    // Drop the continuously-saved draft before dispatch; on a 401 the
+    // dispatcher re-preserves this exact text (see ChatConsole), and the
+    // finally block below restores it into the box for an instant resend.
+    clearPendingPrompt();
+    isDispatchingRef.current = true;
     setPrompt("");
-    await onSend(text);
+    try {
+      await onSend(text);
+    } finally {
+      const preserved = peekPendingPrompt();
+      isDispatchingRef.current = false;
+      if (preserved === text) {
+        setPrompt(text);
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {

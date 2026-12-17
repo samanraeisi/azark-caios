@@ -37,7 +37,7 @@ export async function DELETE(
     );
   } catch (err) {
     return NextResponse.json(
-      { error: sanitizeErrorMessage(err, "Failed to reach AZARK Shell backend.") },
+      { error: sanitizeErrorMessage(err, "Failed to reach AZARK Code backend.") },
       { status: 503 }
     );
   }

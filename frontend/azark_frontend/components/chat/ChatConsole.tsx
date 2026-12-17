@@ -34,6 +34,12 @@ import AzarkBrainStage from "./AzarkBrainStage";
 import { fetchVoiceStatus, type VoiceStatusResponse } from "@/services/voiceApi";
 import { voiceController } from "@/lib/voice/voiceController";
 import { InlineAlert } from "@/components/ui/primitives";
+import {
+  isOwnerAuthRequiredError,
+  notifySessionExpired,
+  preservePendingPrompt,
+  SESSION_EXPIRED_NOTICE_EN,
+} from "@/lib/bff/authExpired";
 
 const THREADS_STORAGE_KEY = "azark_chat_threads_v1";
 const HISTORY_THREAD_ID = "thread-operator-main";
@@ -421,7 +427,11 @@ export default function ChatConsole() {
         appendTaskMessage(targetThreadId, res.task, elapsed);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Task resume failed";
-        setErrorBanner(`Operator resume failed: ${msg}`);
+        setErrorBanner(
+          isOwnerAuthRequiredError(err)
+            ? SESSION_EXPIRED_NOTICE_EN
+            : `Operator resume failed: ${msg}`
+        );
       } finally {
         isSendingRef.current = false;
         setIsSending(false);
@@ -443,7 +453,11 @@ export default function ChatConsole() {
         appendTaskMessage(targetThreadId, res.task);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Task cancel failed";
-        setErrorBanner(`Operator cancel failed: ${msg}`);
+        setErrorBanner(
+          isOwnerAuthRequiredError(err)
+            ? SESSION_EXPIRED_NOTICE_EN
+            : `Operator cancel failed: ${msg}`
+        );
       } finally {
         isSendingRef.current = false;
         setIsSending(false);
@@ -468,7 +482,11 @@ export default function ChatConsole() {
         appendTaskMessage(targetThreadId, res.task, elapsed);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Task retry failed";
-        setErrorBanner(`Operator retry failed: ${msg}`);
+        setErrorBanner(
+          isOwnerAuthRequiredError(err)
+            ? SESSION_EXPIRED_NOTICE_EN
+            : `Operator retry failed: ${msg}`
+        );
       } finally {
         isSendingRef.current = false;
         setIsSending(false);
@@ -492,7 +510,11 @@ export default function ChatConsole() {
         appendTaskMessage(targetThreadId, res.task, elapsed);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "Boost escalation failed";
-        setErrorBanner(`Operator Boost 27B failed: ${msg}`);
+        setErrorBanner(
+          isOwnerAuthRequiredError(err)
+            ? SESSION_EXPIRED_NOTICE_EN
+            : `Operator Boost 27B failed: ${msg}`
+        );
       } finally {
         isSendingRef.current = false;
         setIsSending(false);
@@ -596,6 +618,7 @@ export default function ChatConsole() {
       setLiveSteps([initialStep]);
       setIsSending(true);
       setErrorBanner(null);
+      let sessionExpiredDuringDispatch = false;
       try {
         const currentThread = threadsRef.current.find((t) => t.id === targetThreadId);
         const recentHistory = (currentThread?.messages ?? [])
@@ -685,6 +708,23 @@ export default function ChatConsole() {
           }
         }
       } catch (err: unknown) {
+        if (isOwnerAuthRequiredError(err)) {
+          // Owner session expired mid-dispatch: preserve the attempted
+          // prompt for instant resend after unlock and show the calm
+          // re-authentication notice instead of a runtime diagnostic.
+          // bffFetch already notified the shell; re-notifying with the
+          // prompt guarantees it is stored before the gate locks.
+          sessionExpiredDuringDispatch = true;
+          preservePendingPrompt(trimmed);
+          notifySessionExpired({
+            prompt: trimmed,
+            message: err instanceof Error ? err.message : undefined,
+          });
+          setErrorBanner(
+            `${SESSION_EXPIRED_NOTICE_EN} Your prompt was saved and will be restored after you unlock.`
+          );
+          return;
+        }
         const msg = err instanceof Error ? err.message : "Network connection error";
         setErrorBanner(`Operator dispatch failed: ${msg}`);
         appendMessageToThread(targetThreadId, {
@@ -698,7 +738,9 @@ export default function ChatConsole() {
       } finally {
         isSendingRef.current = false;
         setIsSending(false);
-        const nextItem = queuedPromptsRef.current[0];
+        // Never auto-dispatch the next queued prompt into an expired
+        // session; queued drafts stay queued for after unlock.
+        const nextItem = sessionExpiredDuringDispatch ? undefined : queuedPromptsRef.current[0];
         if (nextItem) {
           setQueuedPrompts((prev) => prev.filter((q) => q.id !== nextItem.id));
           setTimeout(() => {

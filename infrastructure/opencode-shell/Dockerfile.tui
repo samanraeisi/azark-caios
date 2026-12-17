@@ -4,9 +4,11 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY upstream/ /src/
+COPY azark-logo.ts /src/packages/tui/src/logo.ts
 RUN bun install --frozen-lockfile
 
 WORKDIR /src/packages/cli
+ENV OPENCODE_CHANNEL=dev
 RUN bun run script/build.ts --single --skip-install --skip-web-ui \
  || bun run script/build.ts --single --skip-install
 
@@ -29,6 +31,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /usr/local/bin/azark-tui /usr/local/bin/azark-tui
 RUN ln -s /usr/local/bin/azark-tui /usr/local/bin/opencode
+
+ENV OPENCODE_DISABLE_AUTOUPDATE=1
 
 USER 1000:1000
 WORKDIR /workspace

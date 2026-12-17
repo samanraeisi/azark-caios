@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       return NextResponse.json(
-        { error: data?.detail || "Failed to load AZARK Shell status." },
+        { error: data?.detail || "Failed to load AZARK Code status." },
         { status: res.status }
       );
     }
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     );
   } catch (err) {
     return NextResponse.json(
-      { error: sanitizeErrorMessage(err, "AZARK Shell gateway unavailable.") },
+      { error: sanitizeErrorMessage(err, "AZARK Code gateway unavailable.") },
       { status: 503 }
     );
   }

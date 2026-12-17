@@ -1,0 +1,48 @@
+# AZARK OS — Ollama Edge-4GB systemd drop-in template (EXAMPLE — not active)
+#
+# Purpose: keep Ollama comfortably inside a 4 GB VRAM budget on edge/small
+# GPUs while still serving 32K-context models safely:
+#   * one loaded model at a time and one parallel slot (no KV-cache ×N
+#     multiplication from concurrent requests),
+#   * q8_0 KV cache (half the memory of the f16 default at near-lossless
+#     quality), which is what makes a 32K context fit next to the weights,
+#   * flash attention (lower attention memory + faster decode),
+#   * short keep-alive so an idle model frees VRAM within minutes instead
+#     of pinning the whole budget indefinitely.
+#
+# Install as a drop-in for the existing ollama.service (choose ONE home):
+#
+#   Per-user (no sudo) — only if Ollama runs as a --user service:
+#     mkdir -p ~/.config/systemd/user/ollama.service.d
+#     cp deploy/systemd/ollama-edge-4gb.conf.example \
+#        ~/.config/systemd/user/ollama.service.d/edge-4gb.conf
+#     systemctl --user daemon-reload
+#     systemctl --user restart ollama.service
+#
+#   System-wide (typical packaged Ollama):
+#     sudo mkdir -p /etc/systemd/system/ollama.service.d
+#     sudo cp deploy/systemd/ollama-edge-4gb.conf.example \
+#       /etc/systemd/system/ollama.service.d/edge-4gb.conf
+#     sudo systemctl daemon-reload
+#     sudo systemctl restart ollama.service
+#
+# Verify afterwards (read-only):
+#   systemctl [--user] show ollama.service -p Environment
+#   ollama ps
+#
+# Notes:
+#   * Do NOT add a bare "Environment=" reset line to this drop-in: for this
+#     list-type setting it would clear variables from the base unit. Each
+#     line below only appends/overrides its own variable.
+#   * If a future Ollama version rejects a variable it simply ignores it;
+#     `systemctl cat ollama.service` shows the merged result to audit.
+#   * This template only tunes Ollama's own footprint. Model choice still
+#     matters: a model whose weights alone exceed ~3 GB will not fit a 4 GB
+#     card regardless of KV-cache settings.
+
+[Service]
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
+Environment="OLLAMA_NUM_PARALLEL=1"
+Environment="OLLAMA_MAX_LOADED_MODELS=1"
+Environment="OLLAMA_KEEP_ALIVE=5m"

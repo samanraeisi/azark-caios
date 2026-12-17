@@ -13,6 +13,7 @@ import {
   Search,
   ShieldAlert,
   LogOut,
+  Terminal,
 } from "lucide-react";
 import type { PrimarySidebarItem, PrimarySidebarTab } from "@/components/shell/PrimarySidebar";
 import type { StreamConnectionStatus } from "@/context/AzarkStreamContext";
@@ -40,6 +41,9 @@ export interface TopNavBarProps {
   onToggleDesktopInspector: () => void;
   onOpenMobileInspector: () => void;
   onLogout: () => Promise<void>;
+  /** AZARK Code (PTY terminal drawer) primary-nav toggle. */
+  azarkCodeOpen?: boolean;
+  onToggleAzarkCode?: () => void;
 }
 
 export default function TopNavBar({
@@ -62,6 +66,8 @@ export default function TopNavBar({
   onToggleDesktopInspector,
   onOpenMobileInspector,
   onLogout,
+  azarkCodeOpen = false,
+  onToggleAzarkCode,
 }: TopNavBarProps) {
   const isFa = locale === "fa";
   const [approvalMenuOpen, setApprovalMenuOpen] = useState(false);
@@ -363,6 +369,34 @@ export default function TopNavBar({
               </React.Fragment>
             );
           })}
+          {onToggleAzarkCode && (
+            <>
+              <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-white/10" />
+              <button
+                type="button"
+                aria-pressed={azarkCodeOpen}
+                aria-label={isFa ? "AZARK Code (Ctrl+`)" : "AZARK Code (Ctrl+`)"}
+                onClick={onToggleAzarkCode}
+                title={
+                  isFa
+                    ? "AZARK Code — باز و بسته کردن ترمینال (Ctrl+`)"
+                    : "AZARK Code — Toggle terminal (Ctrl+`)"
+                }
+                className={cn(
+                  "relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 font-sans text-xs font-semibold transition-colors cursor-pointer",
+                  azarkCodeOpen
+                    ? "border-[#34D399]/55 bg-[#34D399]/16 text-[#34D399] shadow-[0_0_12px_rgba(52,211,153,0.16)]"
+                    : "border-[#34D399]/35 bg-[#34D399]/8 text-[#EDEDEF] hover:border-[#34D399]/55 hover:text-[#34D399]"
+                )}
+              >
+                <Terminal className="relative z-10 h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                <span className="relative z-10 whitespace-nowrap">AZARK Code</span>
+                <kbd className="relative z-10 hidden shrink-0 rounded border border-white/15 bg-[#0A0A0C] px-1 py-0.5 font-mono text-[9px] text-ink-muted md:inline">
+                  Ctrl+`
+                </kbd>
+              </button>
+            </>
+          )}
         </div>
       </nav>
     </header>
