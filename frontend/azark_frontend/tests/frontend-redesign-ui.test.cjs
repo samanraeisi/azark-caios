@@ -414,12 +414,12 @@ test("approve/rollback helpers post confirm:true through bffFetch", async () => 
   assert.equal(approved.status, "APPROVED");
   assert.match(calls[0].url, /\/api\/redesign\/runs\/run%201\/approve$/);
   assert.equal(calls[0].init.method, "POST");
-  assert.deepEqual(JSON.parse(calls[0].init.body), { confirm: true });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { confirm: true, reason: "Owner approved redesign package from AZARK console" });
 
   const rolledBack = await rollbackRedesignRun("run-1");
   assert.equal(rolledBack.status, "APPROVED");
   assert.match(calls[1].url, /\/api\/redesign\/runs\/run-1\/rollback$/);
-  assert.deepEqual(JSON.parse(calls[1].init.body), { confirm: true });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { confirm: true, reason: "Owner requested atomic rollback from AZARK console" });
 });
 
 test("client helpers surface degraded and backend error states cleanly", async () => {

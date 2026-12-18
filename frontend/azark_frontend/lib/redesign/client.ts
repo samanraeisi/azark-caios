@@ -516,18 +516,26 @@ export async function startRedesignRun(input: {
   return normalizeRedesignRun(payload);
 }
 
-export async function approveRedesignRun(runId: string): Promise<NormalizedRedesignRun> {
+export async function approveRedesignRun(
+  runId: string,
+  reason = "Owner approved redesign package from AZARK console"
+): Promise<NormalizedRedesignRun> {
+  const normalizedReason = reason.trim() || "Owner approved redesign package from AZARK console";
   const payload = await bffFetch<unknown>(
     `/api/redesign/runs/${encodeURIComponent(runId)}/approve`,
-    { method: "POST", body: JSON.stringify({ confirm: true }) }
+    { method: "POST", body: JSON.stringify({ confirm: true, reason: normalizedReason }) }
   );
   return normalizeRedesignRun(payload);
 }
 
-export async function rollbackRedesignRun(runId: string): Promise<NormalizedRedesignRun> {
+export async function rollbackRedesignRun(
+  runId: string,
+  reason = "Owner requested atomic rollback from AZARK console"
+): Promise<NormalizedRedesignRun> {
+  const normalizedReason = reason.trim() || "Owner requested atomic rollback from AZARK console";
   const payload = await bffFetch<unknown>(
     `/api/redesign/runs/${encodeURIComponent(runId)}/rollback`,
-    { method: "POST", body: JSON.stringify({ confirm: true }) }
+    { method: "POST", body: JSON.stringify({ confirm: true, reason: normalizedReason }) }
   );
   return normalizeRedesignRun(payload);
 }
