@@ -7,7 +7,11 @@ from typing import Any, AsyncGenerator, Dict, Iterable, Optional
 import httpx
 
 from core.llm.base import LLMProvider
-from core.llm.gpu_arbiter import GPULockTimeoutError, GPUResourceArbiter
+from core.llm.gpu_arbiter import (
+    GPULockTimeoutError,
+    Priority,
+    get_gpu_governor,
+)
 from core.llm.providers.contracts import InferenceRequest, InferenceResponse
 
 logger = logging.getLogger("AZARK.LLM.Ollama")
@@ -303,7 +307,6 @@ class OllamaProvider(LLMProvider):
         self.model = (model or default_fast_model()).strip()
         self.timeout = timeout
         self.keep_alive = os.getenv("AZARK_OLLAMA_KEEP_ALIVE", "60s")
-        self._gpu_arbiter = GPUResourceArbiter()
 
     async def health(self) -> Dict[str, Any]:
         try:
@@ -339,9 +342,10 @@ class OllamaProvider(LLMProvider):
 
         lock_wait = min(float(request.timeout), 60.0)
         try:
-            async with await self._gpu_arbiter.async_acquire(
-                owner="ollama_generate",
-                engine="ollama",
+            async with get_gpu_governor().acquire(
+                priority=Priority.P1_INTERACTIVE,
+                caller_id="ollama_generate",
+                backend_kind="ollama",
                 timeout_s=lock_wait,
             ):
                 async with httpx.AsyncClient(timeout=request.timeout, trust_env=False) as client:
@@ -372,9 +376,10 @@ class OllamaProvider(LLMProvider):
         model_name = str(payload.get("model") or self.model)
         lock_wait = min(float(self.timeout), 60.0)
         try:
-            async with await self._gpu_arbiter.async_acquire(
-                owner="ollama_structured_chat",
-                engine="ollama",
+            async with get_gpu_governor().acquire(
+                priority=Priority.P1_INTERACTIVE,
+                caller_id="ollama_structured_chat",
+                backend_kind="ollama",
                 timeout_s=lock_wait,
             ):
                 async with httpx.AsyncClient(timeout=self.timeout, trust_env=False) as client:
@@ -442,9 +447,10 @@ class OllamaProvider(LLMProvider):
 
         lock_wait = min(float(request.timeout), 60.0)
         try:
-            async with await self._gpu_arbiter.async_acquire(
-                owner="ollama_stream",
-                engine="ollama",
+            async with get_gpu_governor().acquire(
+                priority=Priority.P1_INTERACTIVE,
+                caller_id="ollama_stream",
+                backend_kind="ollama",
                 timeout_s=lock_wait,
             ):
                 async with httpx.AsyncClient(timeout=request.timeout, trust_env=False) as client:

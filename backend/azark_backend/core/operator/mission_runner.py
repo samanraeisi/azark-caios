@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
-from core.llm.gpu_arbiter import GPUResourceArbiter, evict_ollama_models_sync
+from core.llm.gpu_arbiter import (
+    Priority,
+    evict_ollama_models_sync,
+    get_gpu_governor,
+)
 from pydantic import BaseModel, Field
 
 from core.operator.execution_lock import AutonomousExecutionLock, AutonomousLockError
@@ -429,8 +433,12 @@ class AutonomousMissionRunner:
         if any(k in model_name.lower() for k in ("qwen3", "artemis", "9b", "deepseek")):
             payload["think"] = False
 
-        arbiter = GPUResourceArbiter()
-        with arbiter.acquire(owner="mission_runner_ollama", engine="ollama", timeout_s=60.0, evict_other=True):
+        with get_gpu_governor().sync_acquire(
+            priority=Priority.P2_MISSION,
+            caller_id="mission_runner_ollama",
+            backend_kind="ollama",
+            timeout_s=60.0,
+        ):
             with httpx.Client(trust_env=False, timeout=240.0) as cli:
                 res = cli.post(f"{OLLAMA_URL}/api/chat", json=payload)
                 if res.status_code == 400 and "think" in payload:

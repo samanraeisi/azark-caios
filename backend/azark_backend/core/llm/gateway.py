@@ -9,6 +9,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
+from core.llm.gpu_arbiter import (
+    Priority,
+    UnifiedGPUGovernor,
+    get_gpu_governor,
+)
 from core.llm.providers.airllm_provider import AirLLMProfileProvider, AirLLMProvider
 from core.security.privacy_gate import (
     EgressMode,
@@ -41,6 +46,7 @@ class UniversalLLMProvider(BaseLLMProvider):
         explicit_opt_in: bool = False,
         local_available: bool = True,
         remote_fallback: Optional[Callable[..., Any]] = None,
+        gpu_governor: Optional[UnifiedGPUGovernor] = None,
     ) -> None:
         self.engine = "airllm"
         self.profile = profile
@@ -52,6 +58,7 @@ class UniversalLLMProvider(BaseLLMProvider):
         self._explicit_opt_in = explicit_opt_in
         self._local_available = local_available
         self._remote_fallback = remote_fallback
+        self._gpu_governor = gpu_governor
         logger.info("UniversalLLMProvider initialized in strict AirLLM-only mode (profile=%s)", profile)
 
     async def generate(
@@ -65,6 +72,7 @@ class UniversalLLMProvider(BaseLLMProvider):
         mode: Optional[EgressMode] = None,
         explicit_opt_in: Optional[bool] = None,
         local_available: Optional[bool] = None,
+        gpu_priority: Optional[Priority] = None,
     ) -> str:
         gate = privacy_gate or self._privacy_gate
         target = target_provider or self._target_provider
@@ -94,11 +102,25 @@ class UniversalLLMProvider(BaseLLMProvider):
                 effective_system = redacted_parts[1]
 
         try:
-            raw = await self.llm.generate(
-                prompt=effective_prompt,
-                system_prompt=effective_system,
-                options=options,
+            governor = self._gpu_governor or get_gpu_governor()
+            target_lower = target.strip().lower()
+            backend_kind = (
+                "ollama"
+                if "ollama" in target_lower
+                else "airllm"
+                if "airllm" in target_lower
+                else self.engine
             )
+            async with governor.acquire(
+                priority=gpu_priority or Priority.P1_INTERACTIVE,
+                caller_id=f"gateway:{target}",
+                backend_kind=backend_kind,
+            ):
+                raw = await self.llm.generate(
+                    prompt=effective_prompt,
+                    system_prompt=effective_system,
+                    options=options,
+                )
         except Exception as exc:
             # Zero silent cloud fallback: a local runtime failure must never be
             # silently rerouted to a remote provider.

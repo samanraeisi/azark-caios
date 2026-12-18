@@ -8,19 +8,22 @@ process-group termination helpers so no request hangs or collides on the 4GB RTX
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
 import re
 import signal
 import subprocess
+import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Literal, Optional, cast
+from uuid import uuid4
 
 import httpx
 
@@ -259,6 +262,10 @@ class GPUResourceArbiter:
         poll_s: float = 0.2,
         evict_other: bool = True,
     ) -> GPULockLease:
+        active_lease = _get_reentrant_gpu_lease()
+        if active_lease is not None:
+            active_lease.handoff_sync(engine)
+            return _ReentrantGPULockLease(active_lease)
         deadline = time.monotonic() + max(0.0, float(timeout_s))
         while True:
             fd = self._try_open_and_lock()
@@ -279,6 +286,10 @@ class GPUResourceArbiter:
         poll_s: float = 0.2,
         evict_other: bool = True,
     ) -> GPULockLease:
+        active_lease = _get_reentrant_gpu_lease()
+        if active_lease is not None:
+            await active_lease.handoff_async(engine)
+            return _ReentrantGPULockLease(active_lease)
         deadline = time.monotonic() + max(0.0, float(timeout_s))
         while True:
             fd = self._try_open_and_lock()
@@ -338,7 +349,7 @@ class Priority(IntEnum):
     P3_BACKGROUND = 3  # idle sleep-time consolidation & nightly evolution (yields to P1/P2)
 
 
-class GPUAcquireTimeoutError(TimeoutError):
+class GPUAcquireTimeoutError(GPULockTimeoutError):
     """Raised when ``PriorityGPUArbiter.acquire`` cannot grant the GPU within ``timeout_s``."""
 
 
@@ -514,4 +525,629 @@ class PriorityGPUArbiter:
                     if r.caller_id == caller_id:
                         r.granted = False
                 self._try_grant_locked()
+
+
+BackendKind = Literal["ollama", "airllm", "training", "general"]
+_current_gpu_lease: contextvars.ContextVar[Optional["GPULease"]] = contextvars.ContextVar(
+    "azark_current_gpu_lease",
+    default=None,
+)
+
+
+@dataclass
+class _GovernorRequest:
+    priority: Priority
+    caller_id: str
+    order: int
+    task: Optional[asyncio.Task[Any]] = None
+    loop: Optional[asyncio.AbstractEventLoop] = None
+    granted: bool = False
+    preempted: bool = False
+
+
+class _ReentrantGPULockLease:
+    """Compatibility handle for legacy arbiter calls inside a governor lease."""
+
+    def __init__(self, lease: "GPULease"):
+        self._lease = lease
+        self.meta = lease._metadata()
+
+    def release(self) -> None:
+        return
+
+    def __enter__(self) -> "_ReentrantGPULockLease":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
+    async def __aenter__(self) -> "_ReentrantGPULockLease":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
+
+def _get_reentrant_gpu_lease() -> Optional["GPULease"]:
+    lease = _current_gpu_lease.get()
+    if lease is None or not lease.is_valid:
+        return None
+    if lease._execution_task is not None:
+        try:
+            return lease if asyncio.current_task() is lease._execution_task else None
+        except RuntimeError:
+            return None
+    return lease if lease._thread_id == threading.get_ident() else None
+
+
+@dataclass
+class GPULease:
+    """Typed, re-entrant lease for the single shared local GPU device."""
+
+    lease_id: str
+    priority: Priority
+    caller_id: str
+    backend_kind: BackendKind
+    pid: int
+    acquired_at: datetime
+    expires_at: datetime
+    _governor: "UnifiedGPUGovernor" = field(repr=False)
+    _request: _GovernorRequest = field(repr=False)
+    _fd: Optional[int] = field(repr=False)
+    _execution_task: Optional[asyncio.Task[Any]] = field(default=None, repr=False)
+    _thread_id: int = field(default_factory=threading.get_ident, repr=False)
+    _released: bool = field(default=False, repr=False)
+
+    @property
+    def is_valid(self) -> bool:
+        return not self._released and self._fd is not None
+
+    def _metadata(self) -> dict[str, Any]:
+        return {
+            "locked": True,
+            "lease_id": self.lease_id,
+            "priority": self.priority.value,
+            "caller_id": self.caller_id,
+            "pid": self.pid,
+            "acquired_at": self.acquired_at.isoformat(),
+            "expires_at": self.expires_at.isoformat(),
+            "backend_kind": self.backend_kind,
+            "owner": self.caller_id,
+            "engine": self.backend_kind,
+        }
+
+    def handoff_sync(self, backend_kind: str) -> None:
+        self._governor._handoff(self, backend_kind)
+
+    async def handoff_async(self, backend_kind: str) -> None:
+        await asyncio.to_thread(self._governor._handoff, self, backend_kind)
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        fd, self._fd = self._fd, None
+        self._governor._release_lease(self, fd)
+
+    def __enter__(self) -> "GPULease":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
+    async def __aenter__(self) -> "GPULease":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.release()
+
+
+class UnifiedGPUGovernor:
+    """Single-device priority scheduler with cross-process, crash-recoverable leases."""
+
+    _BACKEND_KINDS = frozenset({"ollama", "airllm", "training", "general"})
+
+    def __init__(
+        self,
+        lock_path: Optional[str | Path] = None,
+        *,
+        max_concurrency: int = 1,
+        lease_ttl_s: float = 300.0,
+        poll_s: float = 0.02,
+        handoff_handler: Optional[Callable[[str, str], None]] = None,
+    ) -> None:
+        if max_concurrency != 1:
+            raise ValueError("UnifiedGPUGovernor requires max_concurrency=1.")
+        if lease_ttl_s <= 0 or poll_s <= 0:
+            raise ValueError("lease_ttl_s and poll_s must be positive.")
+        configured_path = lock_path or os.getenv("AZARK_GPU_LOCK_PATH")
+        self.lock_path = Path(configured_path) if configured_path else DEFAULT_GPU_LOCK_PATH
+        self.max_concurrency = 1
+        self.lease_ttl_s = float(lease_ttl_s)
+        self.poll_s = float(poll_s)
+        self._handoff_handler = handoff_handler
+        self._condition = threading.Condition(threading.RLock())
+        self._queue: list[_GovernorRequest] = []
+        self._active_request: Optional[_GovernorRequest] = None
+        self._active_lease: Optional[GPULease] = None
+        self._order = 0
+        self._total_preemptions_or_yields = 0
+        self._stale_leases_recovered = 0
+        self._handoffs = 0
+
+    def _validate_backend_kind(self, backend_kind: str) -> BackendKind:
+        if backend_kind not in self._BACKEND_KINDS:
+            raise ValueError(f"Unsupported GPU backend kind: {backend_kind!r}")
+        return cast(BackendKind, backend_kind)
+
+    def _new_request(
+        self,
+        priority: Priority,
+        caller_id: str,
+        *,
+        async_request: bool,
+    ) -> _GovernorRequest:
+        if not caller_id.strip():
+            raise ValueError("caller_id must not be empty.")
+        if async_request:
+            task = asyncio.current_task()
+            loop = asyncio.get_running_loop()
+        else:
+            task = None
+            loop = None
+        with self._condition:
+            request = _GovernorRequest(
+                priority=Priority(priority),
+                caller_id=caller_id,
+                order=self._order,
+                task=task,
+                loop=loop,
+            )
+            self._order += 1
+            self._queue.append(request)
+            active = self._active_request
+            if (
+                active is not None
+                and active.priority == Priority.P3_BACKGROUND
+                and request.priority in (Priority.P1_INTERACTIVE, Priority.P2_MISSION)
+                and not active.preempted
+                and active.task is not None
+                and active.loop is not None
+            ):
+                active.preempted = True
+                self._total_preemptions_or_yields += 1
+                active.loop.call_soon_threadsafe(active.task.cancel)
+            self._grant_next_locked()
+            self._condition.notify_all()
+        return request
+
+    def _grant_next_locked(self) -> None:
+        if self._active_request is not None:
+            return
+        self._queue = [request for request in self._queue if not request.preempted]
+        if not self._queue:
+            return
+        request = min(self._queue, key=lambda item: (item.priority, item.order))
+        self._queue.remove(request)
+        request.granted = True
+        self._active_request = request
+
+    def _drop_request(
+        self,
+        request: _GovernorRequest,
+        lease: Optional[GPULease] = None,
+    ) -> None:
+        with self._condition:
+            self._queue = [item for item in self._queue if item is not request]
+            if self._active_request is request:
+                self._active_request = None
+            if lease is not None and self._active_lease is lease:
+                self._active_lease = None
+            self._grant_next_locked()
+            self._condition.notify_all()
+
+    async def _wait_for_slot_async(self, request: _GovernorRequest, deadline: float) -> None:
+        while True:
+            with self._condition:
+                if request.granted:
+                    return
+                if request.preempted:
+                    raise GPUAcquireTimeoutError(
+                        f"GPU request for {request.caller_id!r} was preempted."
+                    )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GPUAcquireTimeoutError(
+                    f"GPU not granted to {request.caller_id!r} at "
+                    f"{request.priority.name} within the requested timeout."
+                )
+            await asyncio.sleep(min(self.poll_s, remaining))
+
+    def _wait_for_slot_sync(self, request: _GovernorRequest, deadline: float) -> None:
+        with self._condition:
+            while not request.granted:
+                if request.preempted:
+                    raise GPUAcquireTimeoutError(
+                        f"GPU request for {request.caller_id!r} was preempted."
+                    )
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise GPUAcquireTimeoutError(
+                        f"GPU not granted to {request.caller_id!r} at "
+                        f"{request.priority.name} within the requested timeout."
+                    )
+                self._condition.wait(timeout=remaining)
+
+    @staticmethod
+    def _read_metadata_fd(fd: int) -> dict[str, Any]:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            raw = os.read(fd, 8192).decode("utf-8", errors="strict").strip()
+            value = json.loads(raw) if raw else {}
+            return value if isinstance(value, dict) else {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+
+    @staticmethod
+    def _pid_is_alive(pid: Any) -> bool:
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+            return False
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+        return True
+
+    @classmethod
+    def _metadata_is_stale(cls, metadata: dict[str, Any]) -> bool:
+        if not metadata.get("locked"):
+            return False
+        pid_alive = cls._pid_is_alive(metadata.get("pid"))
+        raw_expiry = metadata.get("expires_at")
+        expired = False
+        if isinstance(raw_expiry, str):
+            try:
+                expiry = datetime.fromisoformat(raw_expiry.replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                expired = datetime.now(timezone.utc) >= expiry
+            except ValueError:
+                expired = True
+        return not pid_alive or expired
+
+    def _lock_fd(self) -> int:
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        if _try_lock_exclusive(fd):
+            return fd
+        os.close(fd)
+        return -1
+
+    @staticmethod
+    def _write_fd(fd: int, metadata: dict[str, Any]) -> None:
+        encoded = (json.dumps(metadata, sort_keys=True) + "\n").encode("utf-8")
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, encoded)
+        os.fsync(fd)
+
+    def _default_handoff(self, previous: str, current: str) -> None:
+        if self._handoff_handler is not None:
+            self._handoff_handler(previous, current)
+        elif previous == "ollama" and current == "airllm":
+            evict_ollama_models_sync()
+        elif previous == "airllm" and current == "ollama":
+            terminate_stray_airllm_workers()
+
+    def _finalize_fd(
+        self,
+        fd: int,
+        request: _GovernorRequest,
+        backend_kind: BackendKind,
+    ) -> tuple[int, dict[str, Any]]:
+        previous = self._read_metadata_fd(fd)
+        if self._metadata_is_stale(previous):
+            with self._condition:
+                self._stale_leases_recovered += 1
+        previous_backend = str(
+            previous.get("backend_kind")
+            or previous.get("engine")
+            or previous.get("last_backend_kind")
+            or previous.get("last_engine")
+            or ""
+        ).lower()
+        try:
+            if previous_backend and previous_backend != backend_kind:
+                self._default_handoff(previous_backend, backend_kind)
+                with self._condition:
+                    self._handoffs += 1
+            now = datetime.now(timezone.utc)
+            lease_id = uuid4().hex
+            metadata = {
+                "locked": True,
+                "lease_id": lease_id,
+                "priority": request.priority.value,
+                "caller_id": request.caller_id,
+                "pid": os.getpid(),
+                "acquired_at": now.isoformat(),
+                "expires_at": (now + timedelta(seconds=self.lease_ttl_s)).isoformat(),
+                "backend_kind": backend_kind,
+                "owner": request.caller_id,
+                "engine": backend_kind,
+            }
+            self._write_fd(fd, metadata)
+            return fd, metadata
+        except Exception:
+            try:
+                _unlock(fd)
+            finally:
+                os.close(fd)
+            raise
+
+    def _acquire_file_sync(
+        self,
+        request: _GovernorRequest,
+        backend_kind: BackendKind,
+        deadline: float,
+    ) -> tuple[int, dict[str, Any]]:
+        while True:
+            fd = self._lock_fd()
+            if fd >= 0:
+                return self._finalize_fd(fd, request, backend_kind)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                holder = read_gpu_lock_holder(self.lock_path)
+                raise GPULockTimeoutError(
+                    f"Cross-process GPU lease unavailable for {request.caller_id!r}: {holder}"
+                )
+            time.sleep(min(self.poll_s, remaining))
+
+    async def _acquire_file_async(
+        self,
+        request: _GovernorRequest,
+        backend_kind: BackendKind,
+        deadline: float,
+    ) -> tuple[int, dict[str, Any]]:
+        while True:
+            fd = self._lock_fd()
+            if fd >= 0:
+                return self._finalize_fd(fd, request, backend_kind)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                holder = read_gpu_lock_holder(self.lock_path)
+                raise GPULockTimeoutError(
+                    f"Cross-process GPU lease unavailable for {request.caller_id!r}: {holder}"
+                )
+            await asyncio.sleep(min(self.poll_s, remaining))
+
+    def _make_lease(
+        self,
+        request: _GovernorRequest,
+        fd: int,
+        metadata: dict[str, Any],
+        backend_kind: BackendKind,
+    ) -> GPULease:
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:
+            task = None
+        acquired = datetime.fromisoformat(metadata["acquired_at"])
+        expires = datetime.fromisoformat(metadata["expires_at"])
+        lease = GPULease(
+            lease_id=metadata["lease_id"],
+            priority=request.priority,
+            caller_id=request.caller_id,
+            backend_kind=backend_kind,
+            pid=os.getpid(),
+            acquired_at=acquired,
+            expires_at=expires,
+            _governor=self,
+            _request=request,
+            _fd=fd,
+            _execution_task=task,
+        )
+        with self._condition:
+            self._active_lease = lease
+        return lease
+
+    def _handoff(self, lease: GPULease, backend_kind: str) -> None:
+        current = self._validate_backend_kind(backend_kind)
+        if not lease.is_valid:
+            raise GPULockTimeoutError("Cannot hand off an expired or released GPU lease.")
+        previous = lease.backend_kind
+        if previous == current:
+            return
+        self._default_handoff(previous, current)
+        lease.backend_kind = current
+        fd = lease._fd
+        if fd is None:
+            raise GPULockTimeoutError("GPU lease was released during backend handoff.")
+        try:
+            self._write_fd(fd, lease._metadata())
+        except Exception:
+            lease.backend_kind = previous
+            raise
+        with self._condition:
+            self._handoffs += 1
+
+    def _release_lease(self, lease: GPULease, fd: Optional[int]) -> None:
+        try:
+            if fd is not None:
+                metadata = {
+                    "locked": False,
+                    "last_lease_id": lease.lease_id,
+                    "last_backend_kind": lease.backend_kind,
+                    "last_engine": lease.backend_kind,
+                    "released_at": datetime.now(timezone.utc).isoformat(),
+                }
+                try:
+                    self._write_fd(fd, metadata)
+                except OSError:
+                    logger.exception("Could not write released GPU lease metadata.")
+                try:
+                    _unlock(fd)
+                finally:
+                    os.close(fd)
+        finally:
+            self._drop_request(lease._request, lease)
+
+    @asynccontextmanager
+    async def acquire(
+        self,
+        priority: Priority,
+        caller_id: str,
+        backend_kind: BackendKind,
+        *,
+        timeout_s: float = 30.0,
+    ):
+        backend = self._validate_backend_kind(backend_kind)
+        priority = Priority(priority)
+        reentrant = _get_reentrant_gpu_lease()
+        if reentrant is not None:
+            await reentrant.handoff_async(backend)
+            yield reentrant
+            return
+
+        request = self._new_request(priority, caller_id, async_request=True)
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        lease: Optional[GPULease] = None
+        fd: Optional[int] = None
+        token: Optional[contextvars.Token[Optional[GPULease]]] = None
+        try:
+            await self._wait_for_slot_async(request, deadline)
+            fd, metadata = await self._acquire_file_async(request, backend, deadline)
+            lease = self._make_lease(request, fd, metadata, backend)
+            token = _current_gpu_lease.set(lease)
+            try:
+                yield lease
+            finally:
+                _current_gpu_lease.reset(token)
+                fd = None
+                lease.release()
+        finally:
+            if fd is not None:
+                try:
+                    _unlock(fd)
+                finally:
+                    os.close(fd)
+            if lease is None:
+                self._drop_request(request)
+
+    @contextmanager
+    def sync_acquire(
+        self,
+        priority: Priority,
+        caller_id: str,
+        backend_kind: BackendKind,
+        *,
+        timeout_s: float = 30.0,
+    ):
+        backend = self._validate_backend_kind(backend_kind)
+        priority = Priority(priority)
+        reentrant = _get_reentrant_gpu_lease()
+        if reentrant is not None:
+            reentrant.handoff_sync(backend)
+            yield reentrant
+            return
+
+        request = self._new_request(priority, caller_id, async_request=False)
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        lease: Optional[GPULease] = None
+        fd: Optional[int] = None
+        token: Optional[contextvars.Token[Optional[GPULease]]] = None
+        try:
+            self._wait_for_slot_sync(request, deadline)
+            fd, metadata = self._acquire_file_sync(request, backend, deadline)
+            lease = self._make_lease(request, fd, metadata, backend)
+            token = _current_gpu_lease.set(lease)
+            try:
+                yield lease
+            finally:
+                _current_gpu_lease.reset(token)
+                fd = None
+                lease.release()
+        finally:
+            if fd is not None:
+                try:
+                    _unlock(fd)
+                finally:
+                    os.close(fd)
+            if lease is None:
+                self._drop_request(request)
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._condition:
+            depths = {priority.value: 0 for priority in Priority}
+            for request in self._queue:
+                depths[request.priority.value] += 1
+            lease = self._active_lease
+            active = None
+            if lease is not None and lease.is_valid:
+                active = {
+                    "lease_id": lease.lease_id,
+                    "priority": lease.priority.value,
+                    "caller_id": lease.caller_id,
+                    "backend_kind": lease.backend_kind,
+                    "pid": lease.pid,
+                }
+            return {
+                "active_lease": active,
+                "active_priority": (
+                    self._active_request.priority.value
+                    if self._active_request is not None
+                    else None
+                ),
+                "queue_depth_by_priority": depths,
+                "queue_depth": len(self._queue),
+                "total_preemptions_or_yields": self._total_preemptions_or_yields,
+                "stale_leases_recovered": self._stale_leases_recovered,
+                "handoffs": self._handoffs,
+            }
+
+
+_gpu_governor_lock = threading.Lock()
+_gpu_governor: Optional[UnifiedGPUGovernor] = None
+
+
+def get_gpu_governor() -> UnifiedGPUGovernor:
+    """Return the process-wide unified GPU governor."""
+    global _gpu_governor
+    with _gpu_governor_lock:
+        if _gpu_governor is None:
+            _gpu_governor = UnifiedGPUGovernor()
+        return _gpu_governor
+
+
+def set_gpu_governor(governor: Optional[UnifiedGPUGovernor]) -> None:
+    """Inject a governor for application wiring and deterministic test isolation."""
+    global _gpu_governor
+    with _gpu_governor_lock:
+        _gpu_governor = governor
+
+
+def reset_gpu_governor(governor: Optional[UnifiedGPUGovernor] = None) -> None:
+    """Reset the singleton, optionally replacing it with an injected governor."""
+    set_gpu_governor(governor)
+
+
+__all__ = [
+    "BackendKind",
+    "GPUAcquireTimeoutError",
+    "GPUResourceArbiter",
+    "GPULease",
+    "GPULockLease",
+    "GPULockTimeoutError",
+    "Priority",
+    "PriorityGPUArbiter",
+    "UnifiedGPUGovernor",
+    "evict_ollama_models_sync",
+    "get_gpu_governor",
+    "read_gpu_lock_holder",
+    "reset_gpu_governor",
+    "set_gpu_governor",
+]
 

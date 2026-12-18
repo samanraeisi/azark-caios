@@ -49,6 +49,10 @@ class V2DefenseRuntime:
         tool_pins_path: Optional[str | Path] = None,
         skill_registry: Any = None,
         env: Optional[Mapping[str, str]] = None,
+        bitemporal_store: Any = None,
+        bitemporal_mode: Optional[str] = None,
+        bitemporal_sqlite_path: Optional[str | Path] = None,
+        neo4j_driver: Any = None,
     ) -> None:
         self._env: Optional[Mapping[str, str]] = env
         self.workspace = (
@@ -72,13 +76,24 @@ class V2DefenseRuntime:
         )
 
         from core.memory.amemguard import ConsensusMemoryValidator
-        from core.memory.bitemporal_graph import BiTemporalGraphStore
+        from core.memory.bitemporal_graph import create_bitemporal_store
         from core.memory.retrieval_acl import RetrievalACL
 
         self.amemguard = ConsensusMemoryValidator()
         self.consensus_memory_validator = self.amemguard
         self.amem_guard = self.amemguard
-        self.bitemporal_store = BiTemporalGraphStore()
+        # Persistent bi-temporal store via the explicit factory. With the
+        # default (auto + no Neo4j/SQLite env) this honestly reports
+        # in_memory/persistent=False and performs no disk or network IO.
+        if bitemporal_store is not None:
+            self.bitemporal_store = bitemporal_store
+        else:
+            self.bitemporal_store = create_bitemporal_store(
+                bitemporal_mode,
+                neo4j_driver=neo4j_driver,
+                sqlite_path=bitemporal_sqlite_path,
+                env=self._env,
+            )
         self.bitemporal_graph_store = self.bitemporal_store
         self.retrieval_acl = RetrievalACL(
             amemguard=self.amemguard, bitemporal_store=self.bitemporal_store
@@ -227,6 +242,8 @@ class V2DefenseRuntime:
                     "bitemporal_enabled": True,
                     "amemguard_enabled": True,
                     "retrieval_acl_enabled": True,
+                    "backend_mode": getattr(self.bitemporal_store, "backend_mode", "in_memory"),
+                    "persistent": bool(getattr(self.bitemporal_store, "is_persistent", False)),
                 },
                 "skill_router": {
                     "enabled": True,
@@ -255,6 +272,10 @@ def get_v2_defense_runtime(
     tool_pins_path: Optional[str | Path] = None,
     skill_registry: Any = None,
     env: Optional[Mapping[str, str]] = None,
+    bitemporal_store: Any = None,
+    bitemporal_mode: Optional[str] = None,
+    bitemporal_sqlite_path: Optional[str | Path] = None,
+    neo4j_driver: Any = None,
 ) -> V2DefenseRuntime:
     """Return the singleton runtime, (re)building it when overrides are given."""
     global _DEFAULT_RUNTIME
@@ -263,6 +284,10 @@ def get_v2_defense_runtime(
         or tool_pins_path is not None
         or skill_registry is not None
         or env is not None
+        or bitemporal_store is not None
+        or bitemporal_mode is not None
+        or bitemporal_sqlite_path is not None
+        or neo4j_driver is not None
     )
     with _RUNTIME_LOCK:
         if _DEFAULT_RUNTIME is None or overrides_given:
@@ -271,6 +296,10 @@ def get_v2_defense_runtime(
                 tool_pins_path=tool_pins_path,
                 skill_registry=skill_registry,
                 env=env,
+                bitemporal_store=bitemporal_store,
+                bitemporal_mode=bitemporal_mode,
+                bitemporal_sqlite_path=bitemporal_sqlite_path,
+                neo4j_driver=neo4j_driver,
             )
         return _DEFAULT_RUNTIME
 

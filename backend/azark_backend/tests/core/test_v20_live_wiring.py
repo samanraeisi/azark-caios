@@ -56,6 +56,8 @@ def _expected_status(*, bwrap_available: bool) -> dict:
                 "bitemporal_enabled": True,
                 "amemguard_enabled": True,
                 "retrieval_acl_enabled": True,
+                "backend_mode": "in_memory",
+                "persistent": False,
             },
             "skill_router": {
                 "enabled": True,
@@ -215,6 +217,10 @@ def _endpoint_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "AZARK_MCP_PINNING_MODE",
         "AZARK_NIGHTLY_EVOLUTION_ENABLED",
         "AZARK_NIGHTLY_EVOLUTION_MODE",
+        "AZARK_BITEMPORAL_BACKEND",
+        "AZARK_BITEMPORAL_SQLITE_PATH",
+        "AZARK_NEO4J_URI",
+        "NEO4J_URI",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AZARK_VIEWER_KEY", VIEWER_KEY)
