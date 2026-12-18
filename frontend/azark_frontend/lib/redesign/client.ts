@@ -164,6 +164,10 @@ export function normalizeRedesignCatalog(payload: unknown): NormalizedRedesignCa
 
   const readiness = isRecord(payload.readiness) ? payload.readiness : payload;
   const designRaw =
+    readiness.design_md_present ??
+    readiness.designMdPresent ??
+    payload.design_md_present ??
+    payload.designMdPresent ??
     readiness.design_md ??
     readiness.designMd ??
     readiness.design ??
@@ -171,6 +175,10 @@ export function normalizeRedesignCatalog(payload: unknown): NormalizedRedesignCa
     payload.designDoc ??
     payload.design;
   const agentsRaw =
+    readiness.agents_md_present ??
+    readiness.agentsMdPresent ??
+    payload.agents_md_present ??
+    payload.agentsMdPresent ??
     readiness.agents_md ??
     readiness.agentsMd ??
     readiness.agents ??
@@ -201,8 +209,10 @@ export function normalizeRedesignCatalog(payload: unknown): NormalizedRedesignCa
       : null;
   const mcpTools = mcpSource
     ? stringList(mcpSource.tools ?? mcpSource.servers ?? mcpSource.tool_names)
-    : [];
-  const mcpReady = mcpSource ? (boolFrom(mcpSource.ready ?? mcpSource.available) ?? mcpTools.length > 0) : false;
+    : stringList(payload.mcp_servers ?? payload.mcpServers ?? readiness.mcp_servers ?? readiness.mcpServers);
+  const mcpReady = mcpSource
+    ? (boolFrom(mcpSource.ready ?? mcpSource.available) ?? mcpTools.length > 0)
+    : mcpTools.length > 0;
 
   const maxActiveRaw = numberFrom(payload.max_active_skills ?? payload.maxActiveSkills);
   const maxActiveSkills =
