@@ -15,7 +15,10 @@ import re
 import signal
 import subprocess
 import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import IntEnum
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -287,6 +290,8 @@ class GPUResourceArbiter:
                     f"GPU busy for >{timeout_s:.1f}s while waiting for {owner}/{engine}. Active holder: {holder}"
                 )
             await asyncio.sleep(poll_s)
+
+
 def check_gpu_power_health() -> Dict[str, Any]:
     """Reads live GPU pstate/power/mem-clock to detect HP Linux P5/17W/780MHz power-cap lock."""
     info: Dict[str, Any] = {
@@ -323,3 +328,190 @@ def check_gpu_power_health() -> Dict[str, Any]:
     except Exception as exc:
         info["reason"] = f"probe_unavailable:{exc}"
     return info
+
+
+class Priority(IntEnum):
+    """GPU scheduling priority. Lower numeric value = higher scheduling priority."""
+
+    P1_INTERACTIVE = 1  # live user chat & voice (highest)
+    P2_MISSION = 2  # durable mission worker & operator tasks
+    P3_BACKGROUND = 3  # idle sleep-time consolidation & nightly evolution (yields to P1/P2)
+
+
+class GPUAcquireTimeoutError(TimeoutError):
+    """Raised when ``PriorityGPUArbiter.acquire`` cannot grant the GPU within ``timeout_s``."""
+
+
+@dataclass
+class _PriorityRequest:
+    priority: Priority
+    caller_id: str
+    order: int
+    event: asyncio.Event = field(default_factory=asyncio.Event)
+    granted: bool = False
+    preempted: bool = False
+    task: Optional[asyncio.Task[Any]] = None
+
+
+class PriorityGPUArbiter:
+    """In-process async priority arbiter for the single 4 GB VRAM Ollama runtime.
+
+    Serializes GPU access (``max_concurrency=1``) and serves callers in priority
+    order. ``P3_BACKGROUND`` defers whenever ``P1_INTERACTIVE`` or ``P2_MISSION``
+    is active or queued, and is preempted if P1/P2 arrives while it holds the
+    slot. Telemetry snapshots are deterministic and safe for ``SleepGate`` /
+    diagnostics to inspect without touching the GPU.
+    """
+
+    def __init__(self, max_concurrency: int = 1):
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency must be >= 1")
+        self._max_concurrency = int(max_concurrency)
+        self._lock = asyncio.Lock()
+        # caller_id -> _PriorityRequest for currently granted (active) holders.
+        self._active: dict[str, _PriorityRequest] = {}
+        self._queue: list[_PriorityRequest] = []
+        self._counter = 0
+        self._total_preemptions_or_yields = 0
+
+    # ------------------------------------------------------------------ telemetry
+    @property
+    def max_concurrency(self) -> int:
+        return self._max_concurrency
+
+    @property
+    def active_priority(self) -> Optional[Priority]:
+        """Highest-priority active caller (lowest numeric value), or None."""
+        if not self._active:
+            return None
+        return min(req.priority for req in self._active.values())
+
+    @property
+    def queue_depth_by_priority(self) -> dict[Priority, int]:
+        depths = {p: 0 for p in Priority}
+        for req in self._queue:
+            depths[req.priority] += 1
+        return depths
+
+    @property
+    def total_preemptions_or_yields(self) -> int:
+        """Count of times a lower-priority holder yielded to a higher-priority one."""
+        return self._total_preemptions_or_yields
+
+    def snapshot(self) -> dict[str, Any]:
+        """Deterministic telemetry snapshot for SleepGate / diagnostics."""
+        return {
+            "max_concurrency": self._max_concurrency,
+            "active_priority": self.active_priority.value if self.active_priority is not None else None,
+            "active_callers": {cid: req.priority.value for cid, req in self._active.items()},
+            "queue_depth_by_priority": {p.value: v for p, v in self.queue_depth_by_priority.items()},
+            "queue_depth": len(self._queue),
+            "total_preemptions_or_yields": self._total_preemptions_or_yields,
+        }
+
+    # ------------------------------------------------------------------ grant logic
+    def _highest_priority_waiting(self) -> Optional[_PriorityRequest]:
+        """Next request to grant, honoring priority and the P3 deferral rule."""
+        if len(self._active) >= self._max_concurrency:
+            return None
+        p1p2_active = any(
+            req.priority in (Priority.P1_INTERACTIVE, Priority.P2_MISSION)
+            for req in self._active.values()
+        )
+        best: Optional[_PriorityRequest] = None
+        for req in self._queue:
+            # P3 defers while any P1/P2 is active or queued ahead.
+            if req.priority == Priority.P3_BACKGROUND and p1p2_active:
+                continue
+            if best is None or (req.priority, req.order) < (best.priority, best.order):
+                best = req
+        return best
+
+    def _grant_locked(self, req: _PriorityRequest) -> None:
+        # Remove from the wait queue so a released caller cannot be re-granted
+        # ahead of other waiters.
+        self._queue = [r for r in self._queue if r is not req]
+        req.granted = True
+        self._active[req.caller_id] = req
+        req.event.set()
+
+    def _revoke_locked(self, caller_id: str) -> None:
+        self._active.pop(caller_id, None)
+
+    def _preempt_p3_locked(self) -> None:
+        """Preempt one active P3_BACKGROUND holder so a P1/P2 caller can take the slot."""
+        for caller_id, active_req in list(self._active.items()):
+            if active_req.priority == Priority.P3_BACKGROUND:
+                self._revoke_locked(caller_id)
+                active_req.preempted = True
+                if active_req.task is not None and not active_req.task.done():
+                    active_req.task.cancel()
+                self._total_preemptions_or_yields += 1
+                break
+
+    def _try_grant_locked(self) -> None:
+        while len(self._active) < self._max_concurrency:
+            req = self._highest_priority_waiting()
+            if req is None:
+                return
+            self._grant_locked(req)
+
+    # ------------------------------------------------------------------ public API
+    @asynccontextmanager
+    async def acquire(
+        self,
+        priority: Priority,
+        caller_id: str,
+        timeout_s: float = 30.0,
+    ):
+        """Async context manager granting serialized GPU access by priority.
+
+        Usage::
+
+            async with arbiter.acquire(Priority.P1_INTERACTIVE, caller_id="chat-1"):
+                # run inference on the 4 GB VRAM runtime
+                ...
+        """
+        priority = Priority(priority)
+        req = _PriorityRequest(
+            priority=priority, caller_id=caller_id, order=self._counter
+        )
+        self._counter += 1
+        req.task = asyncio.current_task()
+
+        async with self._lock:
+            self._queue.append(req)
+            # A P1/P2 caller preempts an active P3_BACKGROUND holder.
+            if req.priority in (Priority.P1_INTERACTIVE, Priority.P2_MISSION):
+                self._preempt_p3_locked()
+            self._try_grant_locked()
+
+        try:
+            await asyncio.wait_for(req.event.wait(), timeout=max(0.0, float(timeout_s)))
+        except asyncio.TimeoutError as exc:
+            async with self._lock:
+                if not req.granted:
+                    self._queue = [r for r in self._queue if r is not req]
+                    self._try_grant_locked()
+            raise GPUAcquireTimeoutError(
+                f"GPU not granted to {caller_id!r} at {priority.name} within {timeout_s}s"
+            ) from exc
+
+        if req.preempted:
+            async with self._lock:
+                self._revoke_locked(caller_id)
+                self._try_grant_locked()
+            raise GPUAcquireTimeoutError(
+                f"GPU slot for {caller_id!r} at {priority.name} was preempted by higher priority"
+            )
+
+        try:
+            yield
+        finally:
+            async with self._lock:
+                self._revoke_locked(caller_id)
+                for r in self._queue:
+                    if r.caller_id == caller_id:
+                        r.granted = False
+                self._try_grant_locked()
+

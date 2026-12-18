@@ -64,8 +64,11 @@ _load_dotenv_if_present()
 
 import asyncio
 from collections import deque
+import inspect
+from datetime import datetime, timezone
 import json
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -500,6 +503,763 @@ def _query_docker_dbs() -> str:
         return ", ".join(names) if names else "None running"
     except Exception:
         return "Docker daemon offline"
+
+
+# ---------------------------------------------------------------------------
+# v2.0 operations surface: systemd-aware lifecycle, status matrix, doctor,
+# defense/mission/nightly/skills/memory/code subcommands. All probes go
+# through _run_process / shutil.which so offline tests can mock every host
+# interaction; nothing here executes without an explicit lifecycle command.
+# ---------------------------------------------------------------------------
+
+SYSTEMD_USER_SERVICES = (
+    "azark-backend.service",
+    "azark-frontend.service",
+    "azark-worker.service",
+    "azark-kiwix.service",
+)
+SYSTEMD_TIMER_UNITS = ("azark-nightly.timer",)
+SYSTEMD_ALL_UNITS = SYSTEMD_USER_SERVICES + SYSTEMD_TIMER_UNITS
+BATTERY_PAUSE_UNITS = ("azark-worker.service", "azark-kiwix.service", "azark-nightly.timer")
+DOCKER_DB_SERVICES = ("postgres", "qdrant", "neo4j", "speaches")
+ARTEMIS_4B_MODEL = "azark-4b-artemis-textonly:latest"
+
+
+def _run_process(argv: List[str], timeout: Optional[float] = 10) -> subprocess.CompletedProcess:
+    return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+
+
+def _safe_run(argv: List[str], timeout: Optional[float] = 10) -> subprocess.CompletedProcess:
+    try:
+        return _run_process(argv, timeout=timeout)
+    except Exception:
+        return subprocess.CompletedProcess(list(argv), 127, stdout="", stderr="unavailable")
+
+
+def detect_systemd_user(*, platform_name: Optional[str] = None, runner=None, which=None) -> bool:
+    """True only on Linux hosts with a reachable ``systemctl --user``.
+
+    Windows and non-systemd hosts return False so callers keep the portable
+    subprocess fallback. ``runner``/``which`` are injectable for offline tests.
+    """
+    name = platform_name or sys.platform
+    if "win" in name or os.name == "nt" or not name.startswith("linux"):
+        return False
+    which_fn = which or shutil.which
+    if not which_fn("systemctl"):
+        return False
+    run = runner or _run_process
+    try:
+        probe = run(["systemctl", "--user", "is-system-running"], timeout=5)
+    except Exception:
+        return False
+    state = (getattr(probe, "stdout", "") or "").strip()
+    return bool(getattr(probe, "returncode", 1) == 0 or state in {"running", "degraded"})
+
+
+def build_systemctl_argv(action: str, units: Sequence[str]) -> List[str]:
+    return ["systemctl", "--user", action, *units]
+
+
+def build_docker_compose_argv(action: str, services: Sequence[str] = DOCKER_DB_SERVICES) -> List[str]:
+    argv = ["docker", "compose", "-f", str(BACKEND_DIR / "docker-compose.yml"), action]
+    if action == "up":
+        argv.append("-d")
+    return [*argv, *services]
+
+
+def battery_save_commands() -> List[List[str]]:
+    """Pause heavy services + Docker DBs (battery-friendly quiesce)."""
+    return [
+        build_systemctl_argv("stop", BATTERY_PAUSE_UNITS),
+        build_docker_compose_argv("stop"),
+    ]
+
+
+def resume_commands() -> List[List[str]]:
+    """Bring heavy services + Docker DBs back after a battery pause."""
+    return [
+        build_systemctl_argv("start", BATTERY_PAUSE_UNITS),
+        build_docker_compose_argv("up"),
+    ]
+
+
+def lifecycle_commands(action: str, *, include_docker: bool = False) -> List[List[str]]:
+    """Pure command generation for up/down/restart (systemd delegation)."""
+    if action == "up":
+        commands = [build_systemctl_argv("start", SYSTEMD_ALL_UNITS)]
+    elif action == "down":
+        commands = [build_systemctl_argv("stop", SYSTEMD_ALL_UNITS)]
+    elif action == "restart":
+        commands = [build_systemctl_argv("restart", SYSTEMD_USER_SERVICES)]
+    else:
+        raise ValueError(f"Unknown lifecycle action: {action!r}")
+    if include_docker:
+        commands.append(build_docker_compose_argv("stop" if action == "down" else "up"))
+    return commands
+
+
+def _run_lifecycle_commands(commands: Sequence[Sequence[str]]) -> int:
+    for argv in commands:
+        result = _safe_run(list(argv), timeout=30)
+        if getattr(result, "returncode", 1) != 0:
+            detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
+            print(f"{C_YELLOW}[AZARK] command failed ({' '.join(argv)}): {detail}{C_RESET}")
+            return 1
+    return 0
+
+
+def lifecycle_up(*, background: bool = False) -> int:
+    if detect_systemd_user():
+        code = _run_lifecycle_commands(lifecycle_commands("up"))
+        if code == 0:
+            print(f"{C_GREEN}[✓] AZARK user services started via systemd.{C_RESET}")
+        return code
+    return run_fullstack_stack(background=background)
+
+
+def lifecycle_down(*, include_docker: bool = False) -> int:
+    if detect_systemd_user():
+        code = _run_lifecycle_commands(lifecycle_commands("down", include_docker=include_docker))
+        if code == 0:
+            print(f"{C_GREEN}[✓] AZARK user services stopped via systemd.{C_RESET}")
+        return code
+    res = _stop_stack_detailed(include_docker=include_docker)
+    detail = f" ({', '.join(res['stopped'])})" if res["stopped"] else ""
+    if res["survivors"] or res["open_ports"]:
+        print(f"{C_RED}[✖] Incomplete stop{detail}. Surviving PIDs={res['survivors']} Open ports={res['open_ports']}{C_RESET}")
+        return 1
+    print(f"{C_GREEN}[✓] AZARK stack stopped cleanly{detail}.{C_RESET}")
+    return 0
+
+
+def lifecycle_restart(*, background: bool = False) -> int:
+    if detect_systemd_user():
+        code = _run_lifecycle_commands(lifecycle_commands("restart"))
+        if code == 0:
+            print(f"{C_GREEN}[✓] AZARK user services restarted via systemd.{C_RESET}")
+        return code
+    _stop_stack_processes()
+    time.sleep(0.4)
+    return run_fullstack_stack(background=background)
+
+
+def lifecycle_battery_save() -> int:
+    """Pause heavy services + Docker DBs without killing tracked PIDs blindly."""
+    if detect_systemd_user():
+        code = _run_lifecycle_commands(battery_save_commands())
+        if code == 0:
+            print(f"{C_GREEN}[✓] Battery-save: heavy services + Docker DBs paused.{C_RESET}")
+        return code
+    code = _run_lifecycle_commands(battery_save_commands()[1:])
+    print(f"{C_YELLOW}[AZARK] systemd unavailable; applied Docker battery pause only.{C_RESET}")
+    return code
+
+
+def lifecycle_resume() -> int:
+    if detect_systemd_user():
+        code = _run_lifecycle_commands(resume_commands())
+        if code == 0:
+            print(f"{C_GREEN}[✓] Resumed heavy services + Docker DBs.{C_RESET}")
+        return code
+    code = _run_lifecycle_commands(resume_commands()[1:])
+    print(f"{C_YELLOW}[AZARK] systemd unavailable; applied Docker resume only.{C_RESET}")
+    return code
+
+
+def _systemctl_show(unit: str) -> Dict[str, Any]:
+    result = _safe_run(
+        ["systemctl", "--user", "show", unit, "--property=ActiveState,SubState,MainPID,LoadState"],
+        timeout=5,
+    )
+    fields: Dict[str, str] = {}
+    for line in (getattr(result, "stdout", "") or "").splitlines():
+        key, _, value = line.partition("=")
+        if key:
+            fields[key.strip()] = value.strip()
+    main_pid = fields.get("MainPID", "0")
+    return {
+        "unit": unit,
+        "state": fields.get("ActiveState") or "unknown",
+        "sub_state": fields.get("SubState") or "",
+        "load_state": fields.get("LoadState") or "",
+        "main_pid": int(main_pid) if str(main_pid).isdigit() and int(main_pid) > 0 else None,
+    }
+
+
+def _docker_running_names() -> List[str]:
+    if not shutil.which("docker"):
+        return []
+    result = _safe_run(["docker", "ps", "--format", "{{.Names}}"], timeout=5)
+    if getattr(result, "returncode", 1) != 0:
+        return []
+    return [line.strip() for line in (getattr(result, "stdout", "") or "").splitlines() if line.strip()]
+
+
+def _gpu_payload() -> Dict[str, Any]:
+    result = _safe_run(
+        ["nvidia-smi", "--query-gpu=name,memory.used,memory.total", "--format=csv,noheader,nounits"],
+        timeout=5,
+    )
+    out = (getattr(result, "stdout", "") or "").strip()
+    if getattr(result, "returncode", 1) == 0 and out:
+        parts = [p.strip() for p in out.splitlines()[0].split(",")]
+        if len(parts) == 3:
+            def _mib(value: str) -> Optional[int]:
+                digits = re.sub(r"[^0-9]", "", value)
+                return int(digits) if digits else None
+
+            return {
+                "available": True,
+                "name": parts[0],
+                "used_mib": _mib(parts[1]),
+                "total_mib": _mib(parts[2]),
+                "raw": out,
+            }
+    return {"available": False, "name": None, "used_mib": None, "total_mib": None, "raw": out or "Unavailable"}
+
+
+def _ollama_payload() -> Dict[str, Any]:
+    available = shutil.which("ollama") is not None
+    models: List[str] = []
+    running: List[str] = []
+    if available:
+        listed = _safe_run(["ollama", "list"], timeout=5)
+        for line in (getattr(listed, "stdout", "") or "").splitlines()[1:]:
+            tokens = line.split()
+            if tokens:
+                models.append(tokens[0])
+        ps = _safe_run(["ollama", "ps"], timeout=5)
+        for line in (getattr(ps, "stdout", "") or "").splitlines()[1:]:
+            tokens = line.split()
+            if tokens:
+                running.append(tokens[0])
+    lowered = [m.lower() for m in models]
+    return {
+        "available": available,
+        "reachable": bool(_is_port_open("127.0.0.1", 11434)),
+        "models": models,
+        "running_models": running,
+        "has_artemis_4b": ARTEMIS_4B_MODEL in models,
+        "active_4b": any("4b" in m for m in lowered),
+        "active_2b": any("2b" in m for m in lowered),
+        "active_fast_2b": any("2b" in m for m in lowered),
+    }
+
+
+def _v2_defense_status() -> Dict[str, Any]:
+    """Lazy-imported v2.0 defense status (single source of truth)."""
+    from core.runtime.v2_wiring import get_v2_defense_status
+
+    return get_v2_defense_status()
+
+
+def collect_status_payload() -> Dict[str, Any]:
+    """Full status payload: systemd services/timer, Docker, Ollama/GPU, defenses."""
+    systemd = detect_systemd_user()
+    services: Dict[str, Any] = {}
+    if systemd:
+        for unit in SYSTEMD_ALL_UNITS:
+            services[unit] = _systemctl_show(unit)
+    else:
+        port_by_unit = {
+            "azark-backend.service": 8000,
+            "azark-frontend.service": 3000,
+            "azark-kiwix.service": 8090,
+        }
+        for unit in SYSTEMD_ALL_UNITS:
+            port = port_by_unit.get(unit)
+            if port is None:
+                services[unit] = {"unit": unit, "state": "unknown", "main_pid": None}
+                continue
+            live = _get_port_pids(port)
+            services[unit] = {
+                "unit": unit,
+                "state": "active" if live else "inactive",
+                "main_pid": live[0] if live else None,
+            }
+    try:
+        defense = _v2_defense_status()
+    except Exception as exc:
+        defense = {"version": "2.0.0-mit", "defenses": {}, "error": str(exc)}
+    return {
+        "status": "ok",
+        "systemd_user": systemd,
+        "services": services,
+        "docker": {"available": shutil.which("docker") is not None, "running": _docker_running_names()},
+        "gpu": _gpu_payload(),
+        "ollama": _ollama_payload(),
+        "defense_status": defense,
+        "defenses": defense.get("defenses", {}),
+    }
+
+
+def print_status_payload(payload: Dict[str, Any]) -> None:
+    print(f"\n{C_BOLD}=== AZARK OS STATUS (systemd-user={payload.get('systemd_user')}) ==={C_RESET}")
+    for unit, info in (payload.get("services") or {}).items():
+        pid = (info or {}).get("main_pid")
+        suffix = f" [PID {pid}]" if pid else ""
+        print(f"• {C_BOLD}{unit}:{C_RESET} {(info or {}).get('state', 'unknown')}{suffix}")
+    docker = payload.get("docker") or {}
+    print(f"• {C_BOLD}Docker DBs:{C_RESET} {', '.join(docker.get('running') or []) or 'None running'}")
+    gpu = payload.get("gpu") or {}
+    print(f"• {C_BOLD}GPU / VRAM:{C_RESET} {gpu.get('raw') or 'Unavailable'}")
+    ollama = payload.get("ollama") or {}
+    print(
+        f"• {C_BOLD}Ollama models:{C_RESET} running={ollama.get('running_models') or []} "
+        f"4b={ollama.get('active_4b')} 2b={ollama.get('active_2b')} artemis4b={ollama.get('has_artemis_4b')}"
+    )
+    print(f"{C_BOLD}=== v2.0 Defense Matrix ==={C_RESET}")
+    for pillar, detail in sorted((payload.get("defenses") or {}).items()):
+        print(f"• {C_BOLD}{pillar}:{C_RESET} {detail}")
+    print()
+
+
+def _free_ram_bytes() -> Optional[int]:
+    meminfo = Path("/proc/meminfo")
+    try:
+        if meminfo.is_file():
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemAvailable:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        return int(parts[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    try:
+        if hasattr(os, "sysconf") and "SC_PAGE_SIZE" in os.sysconf_names and "SC_AVPHYS_PAGES" in os.sysconf_names:  # type: ignore[attr-defined]
+            return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_AVPHYS_PAGES"))  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    return None
+
+
+def _mcp_pins_path() -> Path:
+    override = (os.getenv("AZARK_MCP_TOOL_PINS_PATH") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    from core.mcp.tool_pinning import default_tool_pins_path
+
+    return default_tool_pins_path()
+
+
+def _mcp_pin_store():
+    from core.mcp.tool_pinning import ToolPinStore
+
+    return ToolPinStore(path=_mcp_pins_path(), tofu=True)
+
+
+def _doctor_check(check_id: str, label: str, status: str, detail: str, hint: str = "") -> Dict[str, Any]:
+    return {"id": check_id, "label": label, "status": status, "detail": detail, "hint": hint}
+
+
+def collect_doctor_payload() -> Dict[str, Any]:
+    """Offline-safe doctor checks with actionable fix hints."""
+    checks: List[Dict[str, Any]] = []
+
+    bwrap = shutil.which("bwrap")
+    checks.append(
+        _doctor_check(
+            "bwrap", "bubblewrap sandbox", "PASS" if bwrap else "FAIL",
+            f"bwrap at {bwrap}" if bwrap else "bwrap not found in PATH",
+            "" if bwrap else "Install bubblewrap: dnf install bubblewrap (Fedora) or apt install bubblewrap.",
+        )
+    )
+
+    expected_env = {
+        "OLLAMA_FLASH_ATTENTION": "1",
+        "OLLAMA_KV_CACHE_TYPE": "q8_0",
+        "OLLAMA_NUM_PARALLEL": "1",
+    }
+    env_ok = True
+    env_details = []
+    for key, expected in expected_env.items():
+        actual = (os.getenv(key) or "").strip()
+        ok = actual == expected or (key == "OLLAMA_FLASH_ATTENTION" and actual.lower() in {"1", "true", "yes"})
+        env_ok = env_ok and ok
+        env_details.append(f"{key}={actual or '<unset>'} (expected {expected})")
+    checks.append(
+        _doctor_check(
+            "ollama_env", "Ollama VRAM environment", "PASS" if env_ok else "WARN",
+            "; ".join(env_details),
+            "" if env_ok else "Set OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_NUM_PARALLEL=1 for the 4 GB profile.",
+        )
+    )
+
+    ollama = _ollama_payload()
+    model_ok = ARTEMIS_4B_MODEL in ollama["models"]
+    checks.append(
+        _doctor_check(
+            "artemis_4b_model", "Artemis 4B text model", "PASS" if model_ok else "WARN",
+            f"{ARTEMIS_4B_MODEL} present" if model_ok else f"{ARTEMIS_4B_MODEL} not in `ollama list`",
+            "" if model_ok else "Pull/build the 4B text-only model in Ollama, then re-run `azark doctor`.",
+        )
+    )
+
+    pins_path = _mcp_pins_path()
+    try:
+        if not pins_path.is_file():
+            checks.append(_doctor_check("mcp_pins", "MCP pin store", "WARN", "no pin file yet (TOFU pins on first verified use)", "Pins are created on first verified MCP tool observation."))
+        else:
+            store = _mcp_pin_store()
+            count = sum(len(tools) for tools in store.list_pins().values())
+            checks.append(_doctor_check("mcp_pins", "MCP pin store", "PASS", f"{count} pinned tool(s) at {pins_path}"))
+    except Exception as exc:
+        checks.append(_doctor_check("mcp_pins", "MCP pin store", "FAIL", f"pin store unreadable/corrupt: {exc}", "Quarantine the corrupt pin file, then explicitly re-pin tools with `azark defense repin`."))
+
+    tailscale_bin = shutil.which("tailscale")
+    if not tailscale_bin:
+        checks.append(_doctor_check("tailscale", "Tailscale readiness", "WARN", "tailscale not found in PATH", "Install Tailscale if remote loopback-only access is desired (optional)."))
+    else:
+        ts = _safe_run(["tailscale", "status", "--json"], timeout=5)
+        ts_ok = getattr(ts, "returncode", 1) == 0
+        checks.append(_doctor_check("tailscale", "Tailscale readiness", "PASS" if ts_ok else "WARN", "tailscale status OK" if ts_ok else "tailscale present but not logged in/ready", "" if ts_ok else "Run `tailscale up` to authenticate."))
+
+    try:
+        usage = shutil.disk_usage(str(ROOT_DIR))
+        free_pct = (usage.free / usage.total * 100) if usage.total else 0.0
+        checks.append(_doctor_check("disk", "Disk space", "PASS" if free_pct >= 10 else "WARN", f"{free_pct:.1f}% free at repo root", "" if free_pct >= 10 else "Free at least 10% disk space (models/containers grow quickly)."))
+    except Exception as exc:
+        checks.append(_doctor_check("disk", "Disk space", "SKIP", f"disk probe unavailable: {exc}"))
+
+    free_ram = _free_ram_bytes()
+    checks.append(
+        _doctor_check(
+            "ram", "Free RAM", "PASS" if free_ram is not None else "SKIP",
+            f"{free_ram // (1024 * 1024)} MiB available" if free_ram is not None else "free RAM unavailable on this platform",
+            "" if free_ram is not None else "On constrained hosts, prefer the 2B fast model and close heavy apps.",
+        )
+    )
+
+    statuses = [c["status"] for c in checks]
+    overall = "FAIL" if "FAIL" in statuses else ("WARN" if "WARN" in statuses or "SKIP" in statuses else "PASS")
+    return {"overall": overall, "checks": checks}
+
+
+def print_doctor_payload(payload: Dict[str, Any]) -> None:
+    print(f"\n{C_BOLD}=== AZARK DOCTOR ({payload.get('overall')}) ==={C_RESET}")
+    for item in payload.get("checks") or []:
+        color = C_GREEN if item["status"] == "PASS" else (C_RED if item["status"] == "FAIL" else C_YELLOW)
+        print(f"• {color}[{item['status']}] {item['label']}:{C_RESET} {item['detail']}")
+        if item.get("hint"):
+            print(f"    hint: {item['hint']}")
+    print()
+
+
+def _list_mcp_pins() -> Dict[str, Any]:
+    try:
+        store = _mcp_pin_store()
+        grouped = store.list_pins()
+    except Exception as exc:
+        return {"count": 0, "pins": {}, "error": str(exc)}
+    pins: Dict[str, Dict[str, str]] = {}
+    count = 0
+    for server, tools in grouped.items():
+        pins[str(server)] = {}
+        for tool, record in tools.items():
+            digest = str(getattr(record, "digest", "") or "")
+            pins[str(server)][str(tool)] = (digest[:12] + "…") if digest else ""
+            count += 1
+    return {"count": count, "pins": pins}
+
+
+def collect_defense_payload() -> Dict[str, Any]:
+    status = _v2_defense_status()
+    defenses = status.get("defenses") or {}
+    return {
+        "version": status.get("version"),
+        "defenses": defenses,
+        "ifc_policy_gate": defenses.get("ifc_policy_gate"),
+        "flowsh_sandbox": defenses.get("flowsh_sandbox"),
+        "privacy_gate": defenses.get("privacy_gate"),
+        "living_memory": defenses.get("living_memory"),
+        "mcp_hash_pinning": defenses.get("mcp_hash_pinning"),
+        "mcp_pins": _list_mcp_pins(),
+    }
+
+
+def _apply_repin(store: Any, server: str, tool: str, digest: str) -> None:
+    from core.mcp.tool_pinning import ToolPinRecord
+
+    record = ToolPinRecord(
+        server_name=server,
+        tool_name=tool,
+        digest=digest,
+        pinned_at=datetime.now(timezone.utc).isoformat(),
+        last_verified_at=datetime.now(timezone.utc).isoformat(),
+    )
+    store._pins[(server, tool)] = record  # explicit owner repin path
+    store._save_locked()
+
+
+def cmd_defense(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+
+    if sub == "status":
+        payload = collect_defense_payload()
+        if json_mode:
+            print(json.dumps(payload, indent=2, default=str))
+        else:
+            print(f"\n{C_BOLD}=== AZARK DEFENSE STATUS ==={C_RESET}")
+            for key in ("ifc_policy_gate", "flowsh_sandbox", "privacy_gate", "living_memory", "mcp_hash_pinning"):
+                print(f"• {C_BOLD}{key}:{C_RESET} {payload.get(key)}")
+            pins = payload.get("mcp_pins") or {}
+            print(f"• {C_BOLD}mcp_pins:{C_RESET} count={pins.get('count')} pins={pins.get('pins')}")
+            print()
+        return 0
+
+    if sub == "mcp-pins":
+        payload = {"mcp_hash_pinning": collect_defense_payload()["mcp_hash_pinning"], "mcp_pins": _list_mcp_pins()}
+        if json_mode:
+            print(json.dumps(payload, indent=2, default=str))
+        else:
+            print(f"MCP pins: {payload['mcp_pins']}")
+        return 0
+
+    if sub == "repin":
+        positional = [a for a in rest[1:] if not a.startswith("--")]
+        if len(positional) < 2:
+            print("usage: azark defense repin <server> <tool> --yes [--digest <sha256>]", file=sys.stderr)
+            return 2
+        if "--yes" not in rest:
+            print(f"{C_RED}[✖] Refusing repin without explicit owner confirmation (--yes).{C_RESET}", file=sys.stderr)
+            return 2
+        server, tool = positional[0], positional[1]
+        digest = ""
+        if "--digest" in rest:
+            pos = rest.index("--digest")
+            if pos + 1 < len(rest):
+                digest = rest[pos + 1].strip().lower()
+        if digest and not re.fullmatch(r"[0-9a-f]{64}", digest):
+            print(f"{C_RED}[✖] --digest must be a 64-char SHA-256 hex string.{C_RESET}", file=sys.stderr)
+            return 2
+        store = _mcp_pin_store()
+        if digest:
+            _apply_repin(store, server, tool, digest)
+            message = f"Repinned {server}.{tool} to sha256 {digest[:12]}… (explicit owner repin)."
+        else:
+            removed = bool(store.remove_pin(server, tool))
+            message = (
+                f"Cleared pin for {server}.{tool}; next verified observation will re-pin (TOFU)."
+                if removed
+                else f"No pin existed for {server}.{tool}; nothing changed."
+            )
+        if json_mode:
+            print(json.dumps({"server": server, "tool": tool, "message": message}, indent=2))
+        else:
+            print(f"{C_GREEN}[✓] {message}{C_RESET}")
+        return 0
+
+    print(f"Unknown defense subcommand: {sub}", file=sys.stderr)
+    return 2
+
+
+def _mission_worker():
+    from core.operator.mission_worker import MissionWorker
+
+    queue_path = (os.getenv("AZARK_MISSION_QUEUE_PATH") or "").strip()
+    return MissionWorker(queue_path=queue_path) if queue_path else MissionWorker()
+
+
+def cmd_mission(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "list"
+    try:
+        worker = _mission_worker()
+    except Exception as exc:
+        print(f"{C_RED}[✖] Mission queue unavailable: {exc}{C_RESET}", file=sys.stderr)
+        return 1
+
+    if sub == "list":
+        tasks = [
+            {
+                "id": t.id,
+                "state": t.state,
+                "goal": t.spec.goal,
+                "target_file": t.spec.target_file,
+                "attempts": t.attempts,
+            }
+            for t in worker.list_tasks()
+        ]
+        payload: Dict[str, Any] = {"count": len(tasks), "tasks": tasks}
+    elif sub == "status":
+        payload = dict(worker.status())
+    elif sub == "enqueue":
+        tail = rest[1:]
+        target = "core/operator/example.py"
+        if "--target" in tail:
+            pos = tail.index("--target")
+            if pos + 1 < len(tail):
+                target = tail[pos + 1]
+            tail = [*tail[:pos], *tail[pos + 2:]]
+        goal = " ".join(tail).strip()
+        if not goal:
+            print("usage: azark mission enqueue [--target <path>] <goal>", file=sys.stderr)
+            return 2
+        from core.operator.mission_runner import MissionSpec
+
+        record = worker.enqueue(MissionSpec(goal=goal, target_file=target))
+        payload = {"id": record.id, "state": record.state, "goal": record.spec.goal, "target_file": record.spec.target_file}
+    else:
+        print(f"Unknown mission subcommand: {sub}", file=sys.stderr)
+        return 2
+
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    elif sub == "list":
+        if not payload["tasks"]:
+            print("No queued missions.")
+        for task in payload["tasks"]:
+            print(f"• {task['id']} [{task['state']}] {task['goal']} -> {task['target_file']}")
+    else:
+        print(json.dumps(payload, indent=2, default=str))
+    return 0
+
+
+def _nightly_preview(sleep_gate: Any = None) -> Dict[str, Any]:
+    gate = sleep_gate
+    if gate is None:
+        from core.evolution.sleep_gate import SleepGate
+
+        gate = SleepGate()
+    decision = gate.evaluate()
+    enabled = str(os.getenv("AZARK_NIGHTLY_EVOLUTION_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
+    return {
+        "dry_run": True,
+        "enabled": enabled,
+        "mode": "dry_run",
+        "sleep_gate": {
+            "ready": True,
+            "allowed": bool(getattr(decision, "allowed", False)),
+            "reasons": list(getattr(decision, "reasons", []) or []),
+        },
+    }
+
+
+def cmd_nightly(args: List[str], *, sleep_gate: Any = None) -> int:
+    json_mode = "--json" in args
+    dry_run = "--dry-run" in args
+    payload = _nightly_preview(sleep_gate)
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    else:
+        gate = payload["sleep_gate"]
+        print(f"\n{C_BOLD}=== AZARK NIGHTLY (dry-run) ==={C_RESET}")
+        print(f"• Enabled (env): {payload['enabled']}  Mode: {payload['mode']}")
+        print(f"• SleepGate allowed: {gate['allowed']}")
+        for reason in gate["reasons"]:
+            print(f"  - {reason}")
+        print()
+    if not dry_run and not payload["enabled"]:
+        print("Refusing to execute nightly evolution: set AZARK_NIGHTLY_EVOLUTION_ENABLED=1 (or use --dry-run).", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _default_skill_registry():
+    from core.skills.loader import get_default_skill_registry
+
+    return get_default_skill_registry()
+
+
+def cmd_skills(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "list"
+    registry = _default_skill_registry()
+
+    if sub == "list":
+        skills = [
+            {
+                "name": s.name,
+                "phase": getattr(s, "phase", "general"),
+                "conflict_group": getattr(s, "conflict_group", ""),
+                "priority": s.priority,
+                "tiers": list(s.tiers),
+            }
+            for s in registry.list_skills()
+        ]
+        payload: Dict[str, Any] = {"count": len(skills), "max_active": 3, "skills": skills}
+    elif sub == "compile":
+        from core.skills.skill_compiler import SkillRouter
+
+        query = " ".join(rest[1:]).strip()
+        compiled = SkillRouter(registry, max_active=3).compile(query)
+        payload = {
+            "cache_key": compiled.cache_key,
+            "skill_names": list(compiled.skill_names),
+            "dropped_skills": list(compiled.dropped_skills),
+            "max_active": compiled.max_active,
+            "prompt_preview": compiled.prompt[:800],
+        }
+    else:
+        print(f"Unknown skills subcommand: {sub}", file=sys.stderr)
+        return 2
+
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    elif sub == "list":
+        for skill in payload["skills"]:
+            print(f"• {skill['name']} [phase={skill['phase']} group={skill['conflict_group'] or '-'} priority={skill['priority']}]")
+    else:
+        print(f"Compiled meta-skill: {payload['skill_names']} cache={payload['cache_key'][:16]}…")
+    return 0
+
+
+def cmd_memory(args: List[str]) -> int:
+    json_mode = "--json" in args
+    try:
+        defense = _v2_defense_status()
+        living = ((defense.get("defenses") or {}).get("living_memory") or {})
+    except Exception as exc:
+        living = {"error": str(exc)}
+    payload = {
+        "living_memory": living,
+        "bitemporal_enabled": bool(living.get("bitemporal_enabled", True)) if isinstance(living, dict) else True,
+        "amemguard_enabled": True,
+        "retrieval_acl_enabled": True,
+    }
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    else:
+        print(f"Living memory: {payload}")
+    return 0
+
+
+def build_code_command(project_dir: Optional[str] = None) -> List[str]:
+    project = str(Path(project_dir).expanduser().resolve()) if project_dir else str(Path.cwd())
+    compose_file = BACKEND_DIR / "docker-compose.yml"
+    try:
+        compose_text = compose_file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        compose_text = ""
+    if shutil.which("docker") and "azark-code:" in compose_text:
+        return ["docker", "compose", "-f", str(compose_file), "run", "--rm", "azark-code", project]
+    opencode_bin = shutil.which("opencode")
+    if opencode_bin:
+        return [opencode_bin, project]
+    return ["opencode", project]
+
+
+def cmd_code(args: List[str]) -> int:
+    positional = [a for a in args if not a.startswith("-")]
+    project_dir = positional[0] if positional else None
+    argv = build_code_command(project_dir)
+    if "--dry-run" in args or "--print-command" in args or "--json" in args:
+        if "--json" in args:
+            print(json.dumps({"command": argv}, indent=2))
+        else:
+            print(" ".join(shlex.quote(part) for part in argv))
+        return 0
+    binary = argv[0]
+    if shutil.which(binary) is None and not Path(binary).exists():
+        print(f"{C_RED}[✖] AZARK Code launcher not found ({binary}). Install Docker or the opencode TUI.{C_RESET}", file=sys.stderr)
+        return 127
+    result = _run_process(argv, timeout=None)
+    return int(getattr(result, "returncode", 1) or 0)
 
 
 def _api_request(
@@ -1334,6 +2094,113 @@ def run_fullstack_stack(background: bool = False) -> int:
         time.sleep(1.0)
 
 
+_CLEAN_REPLY_FALLBACK = (
+    "I received your request, but no readable reply text was returned. "
+    "Use `route <prompt>` (or `--raw <prompt>`) to inspect the raw routing payload."
+)
+
+
+def _extract_human_reply(output: Any) -> str:
+    """Extract a clean human reply; never dump internal routing JSON by default."""
+    if output is None:
+        return _CLEAN_REPLY_FALLBACK
+    if isinstance(output, str):
+        return output.strip() or _CLEAN_REPLY_FALLBACK
+    if isinstance(output, dict):
+        for key in ("response", "summary", "message", "text", "content", "answer"):
+            value = output.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, dict):
+                nested = _extract_human_reply(value)
+                if nested != _CLEAN_REPLY_FALLBACK:
+                    return nested
+        nested_output = output.get("output")
+        if isinstance(nested_output, (str, dict)):
+            nested = _extract_human_reply(nested_output)
+            if nested != _CLEAN_REPLY_FALLBACK:
+                return nested
+        results = output.get("results")
+        if isinstance(results, list) and results:
+            nested = _extract_human_reply(results[0])
+            if nested != _CLEAN_REPLY_FALLBACK:
+                return nested
+        error = output.get("error")
+        if error:
+            return f"Error: {error}"
+        return _CLEAN_REPLY_FALLBACK
+    if isinstance(output, list) and output:
+        return _extract_human_reply(output[0])
+    text = str(output).strip()
+    return text or _CLEAN_REPLY_FALLBACK
+
+
+def _iter_closables(root: Any, *, max_depth: int = 3) -> List[Any]:
+    """Collect close/aclose/shutdown callables reachable from a gateway graph."""
+    seen: Set[int] = set()
+    stack: List[Tuple[Any, int]] = [(root, 0)]
+    closables: List[Any] = []
+    while stack:
+        obj, depth = stack.pop()
+        if id(obj) in seen or depth > max_depth:
+            continue
+        seen.add(id(obj))
+        if obj is None or isinstance(obj, (str, bytes, int, float, bool, Path, type)):
+            continue
+        for name in ("close", "aclose", "shutdown", "disconnect", "terminate"):
+            attr = getattr(obj, name, None)
+            if callable(attr):
+                closables.append(attr)
+                break
+        if depth >= max_depth:
+            continue
+        children: List[Any] = []
+        if isinstance(obj, dict):
+            children = list(obj.values())
+        elif isinstance(obj, (list, tuple, set, frozenset)):
+            children = list(obj)
+        else:
+            try:
+                children = list(vars(obj).values())  # type: ignore[arg-type]
+            except TypeError:
+                children = []
+        for child in reversed(children):
+            stack.append((child, depth + 1))
+    return closables
+
+
+async def _close_async_resources(root: Any) -> None:
+    """Close subprocess transports/clients while the loop is still running.
+
+    Closing transports first prevents ``BaseSubprocessTransport.__del__``
+    from touching an already-closed event loop during interpreter shutdown.
+    """
+    if root is None:
+        return
+    for close in _iter_closables(root):
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await asyncio.wait_for(result, timeout=2.0)
+        except Exception:
+            continue
+
+
+async def _run_cli_coro(coro: Any, cli_obj: Any = None) -> None:
+    """Run a CLI coroutine, cancel stragglers, then close transports cleanly."""
+    try:
+        await coro
+    finally:
+        current = asyncio.current_task()
+        pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        root = getattr(cli_obj, "gateway", cli_obj) if cli_obj is not None else None
+        await _close_async_resources(root)
+
+
 class AzarkCLI:
     def __init__(self) -> None:
         os.environ.setdefault("COLUMNS", str(max(110, shutil.get_terminal_size((120, 30)).columns)))
@@ -1369,6 +2236,15 @@ class AzarkCLI:
                 "boost",
                 "net",
                 "ci",
+                "doctor",
+                "defense",
+                "mission",
+                "nightly",
+                "skills",
+                "memory",
+                "code",
+                "route ",
+                "--raw ",
                 "clear",
                 "help",
                 "exit",
@@ -1483,8 +2359,13 @@ class AzarkCLI:
         print(f"{C_MAGENTA}-------------------------------{C_RESET}")
         print(f"{C_GRAY}Completed in {duration:.2f}s{C_RESET}\n")
 
-    async def execute_instruction(self, instruction: str) -> None:
-        """Sends instruction through NexusGateway and renders formatted response."""
+    async def execute_instruction(self, instruction: str, *, raw: bool = False) -> None:
+        """Sends instruction through NexusGateway and renders a clean reply.
+
+        ``raw=True`` (REPL ``route <prompt>`` / ``--raw <prompt>``) prints the
+        full routing payload as JSON for inspection; the default conversational
+        path never dumps internal routing structures.
+        """
         if instruction.startswith("/op "):
             await self.execute_operator_task(instruction[4:].strip())
             return
@@ -1495,21 +2376,21 @@ class AzarkCLI:
             res = await self.gateway.submit(normalized, context_data={"client": "azark_cli"})
             duration = time.time() - start_time
 
+            if raw:
+                print(json.dumps(res, indent=2, default=str))
+                return
+
             print(f"\n{C_CYAN}{C_BOLD}--- AZARK HERMES CORE RESPONSE ---{C_RESET}")
-            results = res.get("results", [])
+            results = res.get("results", []) if isinstance(res, dict) else []
             if results:
                 first_res = results[0]
-                output = first_res.get("output", {})
-                if isinstance(output, dict):
-                    reply = output.get("response") or output.get("summary") or output.get("message") or output.get("error") or json.dumps(output, indent=2)
-                else:
-                    reply = str(output)
-                print(reply.strip())
+                output = first_res.get("output", {}) if isinstance(first_res, dict) else first_res
+                print(_extract_human_reply(output))
             else:
-                print(f"{C_YELLOW}No explicit task output returned.{C_RESET}")
+                print(_extract_human_reply(res))
 
             print(f"{C_CYAN}-----------------------------------{C_RESET}")
-            print(f"{C_GRAY}Execution completed in {duration:.2f}s | Status: {res.get('status')}{C_RESET}\n")
+            print(f"{C_GRAY}Execution completed in {duration:.2f}s | Status: {res.get('status') if isinstance(res, dict) else 'unknown'}{C_RESET}\n")
 
         except Exception as e:
             print(f"\n{C_RED}[ERROR] Execution failed: {str(e)}{C_RESET}\n")
@@ -1549,20 +2430,70 @@ class AzarkCLI:
                     cmd_health()
                     continue
 
+                if cmd_lower == "route":
+                    raw_prompt = prompt_line[len(parts[0]):].strip()
+                    if not raw_prompt:
+                        print("Usage: route <prompt>  (inspect raw RAHC routing JSON)")
+                        continue
+                    await self.execute_instruction(raw_prompt, raw=True)
+                    continue
+
+                if cmd_lower == "--raw":
+                    raw_prompt = prompt_line[len(parts[0]):].strip()
+                    if not raw_prompt:
+                        print("Usage: --raw <prompt>  (inspect raw RAHC routing JSON)")
+                        continue
+                    await self.execute_instruction(raw_prompt, raw=True)
+                    continue
+
                 if cmd_lower in ("up", "serve", "start"):
-                    run_fullstack_stack(background=True)
+                    if "--resume" in parts:
+                        lifecycle_resume()
+                    else:
+                        lifecycle_up(background=True)
                     continue
 
                 if cmd_lower in ("down", "stop"):
-                    stopped = _stop_stack_processes()
-                    detail = f" ({', '.join(stopped)})" if stopped else ""
-                    print(f"{C_YELLOW}[AZARK]{C_RESET} Backend, Frontend and Kiwix stopped{detail}.\n")
+                    if "--battery-save" in parts:
+                        lifecycle_battery_save()
+                    else:
+                        lifecycle_down(include_docker=("--all" in parts or "--docker" in parts))
                     continue
 
                 if cmd_lower == "restart":
-                    _stop_stack_processes()
-                    time.sleep(0.4)
-                    run_fullstack_stack(background=True)
+                    lifecycle_restart(background=True)
+                    continue
+
+                if cmd_lower == "doctor":
+                    payload = collect_doctor_payload()
+                    if "--json" in parts:
+                        print(json.dumps(payload, indent=2, default=str))
+                    else:
+                        print_doctor_payload(payload)
+                    continue
+
+                if cmd_lower == "defense":
+                    cmd_defense(parts[1:])
+                    continue
+
+                if cmd_lower == "mission":
+                    cmd_mission(parts[1:])
+                    continue
+
+                if cmd_lower == "nightly":
+                    cmd_nightly(parts[1:])
+                    continue
+
+                if cmd_lower == "skills":
+                    cmd_skills(parts[1:])
+                    continue
+
+                if cmd_lower == "memory":
+                    cmd_memory(parts[1:])
+                    continue
+
+                if cmd_lower == "code":
+                    cmd_code(parts[1:])
                     continue
 
                 if cmd_lower == "logs":
@@ -1603,6 +2534,13 @@ class AzarkCLI:
                         f"  tasks | boost <task_id>    List Operator tasks or escalate to 27B Boost\n"
                         f"  net [status|<profile>]     Inspect or set Sentinel network override\n"
                         f"  ci [--quick] [--no-push]   Run Sentinel CI verification gate\n"
+                        "  doctor [--json]            Host diagnostics (bwrap/Ollama/pins/disk/RAM)\n"
+                        "  defense [status|mcp-pins|repin <server> <tool>]\n"
+                        "  mission [list|status|enqueue]  Durable mission queue\n"
+                        "  nightly [--dry-run] [--json]   SleepGate nightly preview\n"
+                        "  skills [list|compile] | memory status\n"
+                        "  code [--dry-run]           Open AZARK Code TUI container\n"
+                        "  route <prompt> | --raw <p> Inspect raw RAHC routing JSON\n"
                         f"  /op <task>                 Run bounded RoadMapOperator task\n"
                         f"  clear | exit               Clear screen or quit CLI\n"
                     )
@@ -1635,10 +2573,21 @@ def _print_cli_help() -> None:
         "  tasks                      List recent RoadMapOperator tasks\n"
         "  boost <task_id>            Escalate a task to Operator Boost (Qwen3.8-27B)\n"
         "  net [status|<prof>|reset]  Inspect or override Sentinel network egress profile\n"
-        "  ci [--quick] [--no-push]   Run Sentinel CI verification gate\n\n"
+        "  ci [--quick] [--no-push]   Run Sentinel CI verification gate\n"
+        "  doctor [--json]            Diagnostics: bwrap, Ollama 4GB env/model, MCP pins, Tailscale, disk/RAM\n"
+        "  defense [status|mcp-pins|repin <server> <tool> --yes [--digest <sha256>]] [--json]\n"
+        "  mission [list|status|enqueue [--target <path>] <goal>] [--json]\n"
+        "  nightly [--dry-run] [--json] SleepGate-gated nightly evolution preview/execution guard\n"
+        "  skills [list|compile <query>] [--json]  Meta-Skill router (max 3 active, conflict groups)\n"
+        "  memory [status] [--json]   Bi-temporal living memory + retrieval ACL status\n"
+        "  code [--dry-run]           Open/connect AZARK Code TUI container\n"
+        "  down --battery-save        Pause heavy services + Docker DBs (systemd-aware)\n"
+        "  up --resume                Resume heavy services + Docker DBs after battery-save\n\n"
         "Interactive / One-Shot AI:\n"
         "  azark                      Start interactive Hermes & Operator REPL\n"
-        "  azark \"<instruction>\"      Execute a single Persian/English instruction\n"
+        "  azark \"<instruction>\"      Execute a single Persian/English instruction (clean reply)\n"
+        "  azark route <prompt>       Execute and print raw RAHC routing JSON\n"
+        "  azark --raw \"<instruction>\" Execute and print raw RAHC routing JSON\n"
         "  exit | quit                Exit immediately\n"
     )
 
@@ -1656,30 +2605,68 @@ def main() -> None:
 
     # Fast service & control commands (zero heavy ML import)
     if cmd in ("up", "serve", "start"):
+        if "--resume" in args[1:]:
+            sys.exit(lifecycle_resume())
         bg = any(flag in args[1:] for flag in ("-d", "--bg", "--daemon"))
-        sys.exit(run_fullstack_stack(background=bg))
+        sys.exit(lifecycle_up(background=bg))
+
+    if cmd == "battery-save":
+        sys.exit(lifecycle_battery_save())
+
+    if cmd == "resume":
+        sys.exit(lifecycle_resume())
 
     if cmd in ("down", "stop"):
+        if "--battery-save" in args[1:]:
+            sys.exit(lifecycle_battery_save())
         inc_docker = any(flag in args[1:] for flag in ("--all", "-a", "--docker"))
-        res = _stop_stack_detailed(include_docker=inc_docker)
-        detail = f" ({', '.join(res['stopped'])})" if res["stopped"] else " (none running)"
-        if res["survivors"] or res["open_ports"]:
-            print(f"{C_RED}[✖] Incomplete stop{detail}. Surviving PIDs={res['survivors']} Open ports={res['open_ports']}{C_RESET}")
-            sys.exit(1)
-        print(f"{C_GREEN}[✓] AZARK stack stopped cleanly{detail}.{C_RESET}")
-        if not inc_docker:
-            print(f"{C_GRAY}    Tip: Docker DBs stay up for fast restarts; use `azark down --all` to stop Docker containers too.{C_RESET}")
-        sys.exit(0)
+        sys.exit(lifecycle_down(include_docker=inc_docker))
 
     if cmd == "restart":
-        _stop_stack_processes()
-        time.sleep(0.4)
         bg = any(flag in args[1:] for flag in ("-d", "--bg", "--daemon"))
-        sys.exit(run_fullstack_stack(background=bg))
+        sys.exit(lifecycle_restart(background=bg))
 
     if cmd == "status":
-        print_fast_status()
+        payload = collect_status_payload()
+        if "--json" in args[1:]:
+            print(json.dumps(payload, indent=2, default=str))
+        else:
+            print_status_payload(payload)
         sys.exit(0)
+
+    if cmd == "doctor":
+        payload = collect_doctor_payload()
+        if "--json" in args[1:]:
+            print(json.dumps(payload, indent=2, default=str))
+        else:
+            print_doctor_payload(payload)
+        sys.exit(1 if payload.get("overall") == "FAIL" else 0)
+
+    if cmd == "defense":
+        sys.exit(cmd_defense(args[1:]))
+
+    if cmd == "mission":
+        sys.exit(cmd_mission(args[1:]))
+
+    if cmd == "nightly":
+        sys.exit(cmd_nightly(args[1:]))
+
+    if cmd == "skills":
+        sys.exit(cmd_skills(args[1:]))
+
+    if cmd == "memory":
+        sys.exit(cmd_memory(args[1:]))
+
+    if cmd == "code":
+        sys.exit(cmd_code(args[1:]))
+
+    if cmd == "route":
+        prompt = " ".join(args[1:]).strip()
+        if not prompt:
+            print("Usage: azark route <prompt>", file=sys.stderr)
+            sys.exit(2)
+        args = ["--raw", prompt]
+        cmd = "--raw"
 
     if cmd == "logs":
         sys.exit(handle_logs_command(args[1:]))
@@ -1711,24 +2698,14 @@ def main() -> None:
     if cmd in ("hw", "hardware"):
         sys.exit(cmd_hardware(args[1:]))
 
-    async def _run_clean(coro: Any) -> None:
-        try:
-            await coro
-        finally:
-            current = asyncio.current_task()
-            pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-
     cli = AzarkCLI()
     try:
         if not args or cmd == "cli":
-            asyncio.run(_run_clean(cli.repl()))
+            asyncio.run(_run_cli_coro(cli.repl(), cli))
         else:
-            instruction = " ".join(args)
-            asyncio.run(_run_clean(cli.execute_instruction(instruction)))
+            raw_mode = "--raw" in args
+            instruction = " ".join(a for a in args if a != "--raw")
+            asyncio.run(_run_cli_coro(cli.execute_instruction(instruction, raw=raw_mode), cli))
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
 

@@ -22,7 +22,7 @@ FAST_MODEL_FALLBACKS = (
     "qwen3.5:2b",
     "qwen3:1.7b",
     "qwen2.5:3b",
-    "qwen2.5-coder:3b",
+    "azark-4b-artemis-textonly:latest",
     "granite4.2:3b",
 )
 FAST_MODEL_ALIASES = frozenset(
@@ -35,6 +35,74 @@ def default_fast_model() -> str:
         os.getenv("AZARK_FAST_MODEL", "").strip()
         or DEFAULT_FAST_MODEL
     )
+
+
+# Edge 4 GB VRAM model profiles (Apache-2.0, overridable via env).
+EDGE_4B_MODEL_ENV = "AZARK_EDGE_4B_MODEL"
+FAST_MODEL_ENV = "AZARK_FAST_MODEL"
+DEFAULT_EDGE_4B_MODEL = "azark-4b-artemis-textonly:latest"
+DEFAULT_FAST_MODEL_FALLBACK = "qwen3:1.7b"
+
+# 4 GB VRAM context caps. Hybrid-attention Qwen3.5-4B / Qwen3.5-2B / Artemis
+# models safely address up to 32K; full-GQA / unknown models use a tighter cap.
+EDGE_4B_NUM_CTX_CAP = 32768
+EDGE_FULL_GQA_NUM_CTX_CAP = 4096
+
+
+def resolve_edge_4b_model() -> str:
+    """Canonical primary 4B agentic/coding model (Apache-2.0), overridable via env."""
+    return os.getenv(EDGE_4B_MODEL_ENV, "").strip() or DEFAULT_EDGE_4B_MODEL
+
+
+def resolve_fast_model() -> str:
+    """Canonical fast routing model, overridable via env (qwen3:1.7b fallback)."""
+    return os.getenv(FAST_MODEL_ENV, "").strip() or DEFAULT_FAST_MODEL_FALLBACK
+
+
+def build_ollama_edge_options(
+    model_name: str,
+    *,
+    structured_json: bool = False,
+    num_ctx: Optional[int] = None,
+    temperature: float = 0.3,
+    seed: Optional[int] = None,
+) -> dict[str, Any]:
+    """Build 4 GB VRAM-safe Ollama options for edge models.
+
+    Caps ``num_ctx`` for 4 GB VRAM (up to 32768 for hybrid-attention Qwen3.5-4B
+    / Qwen3.5-2B models; tighter for full-GQA models) and disables the thinking
+    preamble when ``structured_json=True`` so constrained JSON tool-call schemas
+    are never corrupted by reasoning output.
+    """
+    model_lower = (model_name or "").strip().lower()
+    is_qwen3_family = is_qwen3_family_model(model_name)
+    is_small_edge = (
+        "artemis" in model_lower
+        or "qwen3.5" in model_lower
+        or "qwen3:1.7b" in model_lower
+        or "qwen3:2b" in model_lower
+        or "qwen3.5:2b" in model_lower
+        or "4b" in model_lower
+        or "2b" in model_lower
+    )
+
+    if num_ctx is None:
+        num_ctx = EDGE_4B_NUM_CTX_CAP if (is_qwen3_family and is_small_edge) else EDGE_FULL_GQA_NUM_CTX_CAP
+    num_ctx = max(256, min(int(num_ctx), EDGE_4B_NUM_CTX_CAP))
+
+    options: dict[str, Any] = {
+        "num_ctx": num_ctx,
+        "temperature": float(temperature),
+    }
+    if seed is not None:
+        options["seed"] = int(seed)
+
+    if structured_json:
+        # Disable reasoning preambles so strict JSON tool-call schemas are intact.
+        options["think"] = False
+        options.setdefault("num_predict", 512)
+
+    return options
 
 
 def normalize_ollama_host(host: Optional[str] = None) -> str:
