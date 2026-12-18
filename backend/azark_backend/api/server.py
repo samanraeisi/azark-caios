@@ -43,6 +43,7 @@ from api.v1.autonomous_router import router as autonomous_router
 from api.v1.hardware_router import router as hardware_router
 from api.v1.memory_router import router as memory_router
 from api.v1.system_router import router as system_router
+from api.v1.redesign_router import router as redesign_router
 from api.v1.distillation_router import router as distillation_router
 from api.v1.distillation_lifecycle_router import router as distillation_lifecycle_router
 from core.distillation.harvester import TeacherHarvester
@@ -288,6 +289,7 @@ def create_app() -> FastAPI:
     app.include_router(kiwix_router)
     app.include_router(playbooks_router)
     app.include_router(system_router)
+    app.include_router(redesign_router)
 
     @app.get(
         "/api/v1/status",

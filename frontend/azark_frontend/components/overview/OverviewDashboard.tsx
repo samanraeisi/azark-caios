@@ -39,6 +39,7 @@ import { NetworkAuditEvent, NetworkProfileType } from "@/types/security";
 import { useAzarkStreamControl, useAzarkTelemetry } from "@/context/AzarkStreamContext";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { ActionButton, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
+import FrontendRedesignStudio from "@/components/redesign/FrontendRedesignStudio";
 import { DataStateBadge } from "@/components/ui/DataStateBadge";
 import {
   cancelOperatorTask,
@@ -607,6 +608,8 @@ export default function OverviewDashboard({
       </header>
 
       {error && <InlineAlert message={error} onRetry={() => void loadSnapshot(true)} />}
+
+      <FrontendRedesignStudio />
 
       {/* Command-First Mission Composer (JARVIS Execution Entry Point) */}
       <section className="rounded-xl border border-white/10 bg-[#121214] p-3">
