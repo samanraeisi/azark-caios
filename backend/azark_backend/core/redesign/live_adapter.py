@@ -46,7 +46,7 @@ from .models import (
     WcagViolation,
 )
 from .pipeline import REQUIRED_SKILLS, lint_design_document
-from .worktree_manager import WorktreeHandle, WorktreeManager, _MARKER_NAME
+from .worktree_manager import _MARKER_NAME, WorktreeHandle, WorktreeManager
 
 logger = logging.getLogger("AZARK.Reddesign.LiveAdapter")
 
@@ -268,7 +268,17 @@ class LiveWorktreeRedesignAdapter:
         skill_registry: Any = None,
         design_document: str | Path | None = None,
         owner_authorizer: Callable[[str], bool] | None = None,
+        llm_edit_fn: Callable[[dict[str, Any]], Any] | None = None,
+        screenshot_capture_fn: Callable[[Path, Path], Any] | None = None,
+        ollama_base_url: str | None = None,
+        edge_model: str | None = None,
+        dry_run: bool = True,
     ) -> None:
+        self._llm_edit_fn = llm_edit_fn
+        self._screenshot_capture_fn = screenshot_capture_fn
+        self._ollama_base_url = ollama_base_url
+        self._edge_model = edge_model
+        self._default_dry_run = bool(dry_run)
         self.repo_root = resolve_repo_root(repo_root)
         self.worktree_root = resolve_worktree_root(worktree_root)
         if shutil.which("git") is None:
@@ -371,9 +381,405 @@ class LiveWorktreeRedesignAdapter:
 
     # -- execution -------------------------------------------------------------------
 
-    def run(self, task: RedesignTaskSpec) -> RedesignRun:
+    # -- live local-model editing -------------------------------------------------
+
+    def _edge_model_name(self) -> str:
+        if self._edge_model:
+            return str(self._edge_model)
+        try:
+            from core.llm.providers.ollama import resolve_edge_4b_model
+
+            return resolve_edge_4b_model()
+        except Exception:
+            return "azark-4b-artemis-textonly:latest"
+
+    def _default_llm_edit(self, prompt_payload: dict[str, Any]) -> Any:
+        """Default local Ollama edit call (GPU-governor mediated, offline tests inject instead)."""
+        import contextlib
+        import urllib.request
+
+        from core.llm.providers.ollama import (
+            build_ollama_edge_options,
+            normalize_ollama_host,
+            strip_think_blocks,
+        )
+
+        model = self._edge_model_name()
+        base = normalize_ollama_host(self._ollama_base_url)
+        body = {
+            "model": model,
+            "prompt": str(prompt_payload.get("prompt") or ""),
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "options": build_ollama_edge_options(model, structured_json=True),
+        }
+        governor_ctx: Any = contextlib.nullcontext()
+        try:
+            from core.llm.gpu_arbiter import Priority, get_gpu_governor
+
+            governor_ctx = get_gpu_governor().sync_acquire(
+                Priority.P2_MISSION,
+                caller_id="redesign-live-editor",
+                backend_kind="ollama",
+                timeout_s=30.0,
+            )
+        except Exception:
+            governor_ctx = contextlib.nullcontext()
+        request = urllib.request.Request(
+            f"{base}/api/generate",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with governor_ctx, urllib.request.urlopen(request, timeout=120) as response:
+            raw = json.loads(response.read().decode("utf-8", errors="replace"))
+        text = str(raw.get("response") or "") if isinstance(raw, dict) else ""
+        return json.loads(strip_think_blocks(text))
+
+    def _call_llm_edit(self, prompt_payload: dict[str, Any]) -> Any:
+        if self._llm_edit_fn is not None:
+            return self._llm_edit_fn(prompt_payload)
+        return self._default_llm_edit(prompt_payload)
+
+    @staticmethod
+    def _parse_llm_edits(raw: Any) -> tuple[str, list[dict[str, Any]]]:
+        data: Any = raw
+        if isinstance(data, str):
+            text = re.sub(r"</?think\b[^>]*>", "", data, flags=re.IGNORECASE).strip()
+            data = json.loads(text)
+        if isinstance(data, dict) and "edits" not in data and isinstance(data.get("response"), str):
+            return LiveWorktreeRedesignAdapter._parse_llm_edits(data["response"])
+        if not isinstance(data, dict):
+            raise ValueError("Local-model response is not a JSON object.")
+        edits_raw = data.get("edits")
+        if not isinstance(edits_raw, list):
+            raise ValueError("Local-model response has no edits list.")
+        edits: list[dict[str, Any]] = []
+        for item in edits_raw:
+            if not isinstance(item, dict):
+                raise ValueError("Local-model edit entry is not an object.")
+            path = str(item.get("path") or "").strip()
+            search = item.get("search")
+            replace = item.get("replace")
+            if not path:
+                raise ValueError("Local-model edit has an empty path.")
+            if not isinstance(search, str) or not search:
+                raise ValueError("Local-model edit has an empty search snippet.")
+            if not isinstance(replace, str):
+                raise ValueError("Local-model edit replace value must be a string.")
+            edits.append(
+                {
+                    "path": path,
+                    "search": search,
+                    "replace": replace,
+                    "rationale": str(item.get("rationale") or ""),
+                }
+            )
+        return str(data.get("summary") or ""), edits
+
+    @staticmethod
+    def _logic_from_props(props: dict[str, str]) -> dict[str, str]:
+        logic: dict[str, str] = {}
+        for name, signature in props.items():
+            leaf = name.rsplit(":", 1)[-1]
+            if re.fullmatch(r"use[A-Z]\w*", leaf):
+                logic[name] = signature
+        return logic
+
+    def _validate_edit_target(
+        self, raw_path: str, *, slice_rel: str, frontend_root: Path
+    ) -> Path:
+        normalized = str(raw_path or "").strip().replace("\\", "/")
+        windows = PureWindowsPath(normalized)
+        posix = PurePosixPath(normalized)
+        if (
+            not normalized
+            or windows.is_absolute()
+            or windows.drive
+            or posix.is_absolute()
+            or normalized.startswith(("\\\\", "//", "~"))
+        ):
+            raise LiveAdapterSliceNotFound(f"Edit path escapes the target slice: {raw_path!r}")
+        parts = [part for part in normalized.split("/") if part]
+        if any(part in {".", ".."} for part in parts):
+            raise LiveAdapterSliceNotFound(f"Edit path escapes the target slice: {raw_path!r}")
+        if normalized != slice_rel and not normalized.startswith(slice_rel + "/"):
+            raise LiveAdapterSliceNotFound(f"Edit path is outside the target slice: {raw_path!r}")
+        if any(part in {"api", "bff", "auth"} for part in parts):
+            raise LiveAdapterSliceNotFound(f"Edit path targets a protected auth/BFF area: {raw_path!r}")
+        suffix = Path(normalized).suffix.lower()
+        if suffix not in {".ts", ".tsx", ".css"}:
+            raise ValueError(f"Edit path has an unsupported file type: {raw_path!r}")
+        target = (frontend_root / normalized).resolve()
+        slice_root = (frontend_root / slice_rel).resolve()
+        if not target.is_relative_to(slice_root):
+            raise LiveAdapterSliceNotFound(f"Edit path escapes the target slice: {raw_path!r}")
+        if not target.is_file():
+            raise ValueError(f"Edit target does not exist inside the slice: {raw_path!r}")
+        return target
+
+    def _capture_git_diff(self, worktree_path: Path) -> tuple[str, list[str], dict[str, int]]:
+        diff_result = _run_git(["-C", str(worktree_path), "diff", "--no-color"], timeout=60)
+        diff_text = diff_result.stdout or ""
+        names_result = _run_git(["-C", str(worktree_path), "diff", "--name-only"], timeout=60)
+        changed = [line.strip() for line in (names_result.stdout or "").splitlines() if line.strip()]
+        stats_result = _run_git(["-C", str(worktree_path), "diff", "--numstat"], timeout=60)
+        insertions = 0
+        deletions = 0
+        for line in (stats_result.stdout or "").splitlines():
+            parts = line.split("\t")
+            if len(parts) < 3:
+                continue
+            if parts[0].isdigit():
+                insertions += int(parts[0])
+            if parts[1].isdigit():
+                deletions += int(parts[1])
+        return diff_text, changed, {
+            "files": len(changed),
+            "insertions": insertions,
+            "deletions": deletions,
+        }
+
+    def _capture_screenshots(
+        self, handle: WorktreeHandle, slice_dir: Path
+    ) -> tuple[str | None, str | None, str]:
+        if self._screenshot_capture_fn is None:
+            return None, None, "static_diff_only"
+        if (os.getenv("AZARK_REDESIGN_CAPTURE_SCREENSHOTS") or "").strip() != "1":
+            return None, None, "static_diff_only"
+        try:
+            result = self._screenshot_capture_fn(handle.worktree_path, slice_dir)
+        except Exception as exc:
+            logger.warning("Screenshot capture failed (%s); static diff only.", exc)
+            return None, None, "static_diff_only"
+        before_url: Any = None
+        after_url: Any = None
+        if isinstance(result, dict):
+            before_url = result.get("before_image_url") or result.get("before_url") or result.get("before")
+            after_url = result.get("after_image_url") or result.get("after_url") or result.get("after")
+        elif isinstance(result, (tuple, list)) and len(result) >= 2:
+            before_url, after_url = result[0], result[1]
+        before_text = str(before_url) if before_url else None
+        after_text = str(after_url) if after_url else None
+        if before_text or after_text:
+            return before_text, after_text, "screenshot"
+        return None, None, "static_diff_only"
+
+    def _apply_live_edits(
+        self,
+        *,
+        run: RedesignRun,
+        task: RedesignTaskSpec,
+        handle: WorktreeHandle,
+        frontend_root: Path,
+        slice_dir: Path,
+        slice_rel: str,
+        inventory: list[str],
+        props_snapshot: dict[str, str],
+        logic_snapshot: dict[str, str],
+        design_text: str,
+    ) -> tuple[bool, str]:
+        """Apply bounded local-model edits with contract verification (max 3 tries)."""
+        model_name = self._edge_model_name()
+        # Compact design-token context (frontmatter + token-bearing lines).
+        token_lines = [
+            line
+            for line in design_text.splitlines()
+            if any(key in line.lower() for key in ("oklch", "contrast", "wcag", "spacing", "font", "rtl"))
+        ][:30]
+        design_tokens = "\n".join(token_lines)[:3000]
+        file_payloads: list[dict[str, Any]] = []
+        budget = 24000
+        for rel in inventory:
+            if not rel.endswith((".tsx", ".ts", ".css")):
+                continue
+            file_path = frontend_root / rel
+            try:
+                content = file_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            piece = content[:4000]
+            if budget <= 0:
+                break
+            piece = piece[:budget]
+            budget -= len(piece)
+            file_payloads.append({"path": rel, "content": piece})
+
+        originals: dict[Path, str] = {}
+
+        def _revert() -> None:
+            for path, text in originals.items():
+                try:
+                    path.write_text(text, encoding="utf-8")
+                except OSError:
+                    pass
+            if originals:
+                rel_paths = [
+                    str(p.relative_to(handle.worktree_path)) for p in originals
+                ]
+                _run_git(
+                    ["-C", str(handle.worktree_path), "checkout", "--", *rel_paths],
+                    timeout=60,
+                )
+
+        feedback = ""
+        for attempt in range(1, 4):
+            self._tool(
+                run,
+                "slice.llm_edit",
+                {"model": model_name, "attempt": attempt, "target_slice": slice_rel},
+            )
+            prompt = (
+                "You are editing one frontend slice inside an isolated git worktree. "
+                f"Goal: {task.proposal}\n"
+                "Design tokens (OKLCH/WCAG/RTL):\n"
+                f"{design_tokens}\n"
+                "Compiled phase skills (max 3 active): "
+                f"{json.dumps(run.compiled_skills, sort_keys=True)}\n"
+                f"Slice files (paths are relative to the frontend root):\n"
+                f"{json.dumps(file_payloads, ensure_ascii=False)}\n"
+                + (f"Previous attempt failed: {feedback}\n" if feedback else "")
+                + "Return strict JSON only: "
+                '{"summary": "...", "edits": [{"path": "components/overview/File.tsx", '
+                '"search": "exact old snippet", "replace": "new snippet", "rationale": "..."}]}. '
+                "Paths MUST stay inside the target slice. Preserve every Props interface and hook signature exactly."
+            )
+            payload = {
+                "prompt": prompt,
+                "goal": task.proposal,
+                "target_slice": slice_rel,
+                "model": model_name,
+                "design_tokens": design_tokens,
+                "skills": run.compiled_skills,
+                "files": file_payloads,
+                "attempt": attempt,
+            }
+            try:
+                raw_response = self._call_llm_edit(payload)
+                summary, edits = self._parse_llm_edits(raw_response)
+            except Exception as exc:
+                feedback = f"{type(exc).__name__}: {exc}"
+                if attempt >= 3:
+                    run.discovery["props_contracts_preserved"] = False
+                    return False, f"Local-model edit call failed after 3 attempts: {feedback}"
+                continue
+
+            if not edits:
+                run.discovery["props_contracts_preserved"] = False
+                return False, "Local model returned no edits."
+
+            # Fail-closed pre-validation: confinement first (immediate block on escape).
+            validated: list[tuple[Path, str, str, str]] = []
+            failure: str | None = None
+            escape = False
+            for edit in edits:
+                try:
+                    target = self._validate_edit_target(
+                        edit["path"], slice_rel=slice_rel, frontend_root=frontend_root
+                    )
+                except LiveAdapterSliceNotFound as exc:
+                    escape = True
+                    failure = str(exc)
+                    break
+                except ValueError as exc:
+                    failure = str(exc)
+                    break
+                validated.append((target, edit["search"], edit["replace"], edit["path"]))
+            if escape:
+                run.discovery["props_contracts_preserved"] = False
+                return False, failure or "Edit escaped the target slice."
+            if failure:
+                feedback = failure
+                if attempt >= 3:
+                    run.discovery["props_contracts_preserved"] = False
+                    return False, failure
+                continue
+
+            # Apply with exact-match verification; revert the attempt on any mismatch.
+            applied: list[Path] = []
+            attempt_failure: str | None = None
+            for target, search, replace, _rel in validated:
+                content = target.read_text(encoding="utf-8", errors="ignore")
+                if target not in originals:
+                    originals[target] = content
+                if content.count(search) != 1:
+                    attempt_failure = (
+                        f"Search snippet must match exactly once in {_rel}"
+                    )
+                    break
+                target.write_text(content.replace(search, replace, 1), encoding="utf-8")
+                applied.append(target)
+            if attempt_failure:
+                _revert()
+                feedback = attempt_failure
+                if attempt >= 3:
+                    run.discovery["props_contracts_preserved"] = False
+                    return False, attempt_failure
+                continue
+
+            new_props = _extract_props_snapshot(slice_dir, slice_rel)
+            new_logic = self._logic_from_props(new_props)
+            preserved = _contract_hash(new_props, new_logic) == run.locked_props_sha256
+            persian_regression = False
+            if slice_rel.startswith("components/chat"):
+                for target in applied:
+                    before_text = originals.get(target, "")
+                    after_text = target.read_text(encoding="utf-8", errors="ignore")
+                    if not _PERSIAN_RE.search(before_text) and _PERSIAN_RE.search(after_text):
+                        persian_regression = True
+                        break
+            if not preserved or persian_regression:
+                _revert()
+                feedback = (
+                    "Locked Props/Hook contract changed after edits."
+                    if not preserved
+                    else "Persian-script regression introduced into a chat slice."
+                )
+                run.discovery["props_contracts_preserved"] = False
+                run.discovery["llm_summary"] = summary
+                if attempt >= 3:
+                    return False, feedback
+                continue
+
+            # Verified success: capture the real diff + honest preview metadata.
+            run.discovery["props_contracts_preserved"] = True
+            run.discovery["llm_summary"] = summary
+            diff_text, changed_files, diff_stats = self._capture_git_diff(handle.worktree_path)
+            if not diff_text.strip():
+                _revert()
+                feedback = "Local-model edits produced an empty diff."
+                if attempt >= 3:
+                    run.discovery["props_contracts_preserved"] = False
+                    return False, feedback
+                continue
+            run.diff_sha256 = hashlib.sha256(diff_text.encode("utf-8")).hexdigest()
+            preview = diff_text[:24000]
+            if len(diff_text) > 24000:
+                preview += "\n... [diff truncated]"
+            before_url, after_url, capture_mode = self._capture_screenshots(handle, slice_dir)
+            run.discovery.update(
+                {
+                    "mode": "live_edit",
+                    "model_used": model_name,
+                    "changed_files": changed_files,
+                    "diff_preview": preview,
+                    "diff_stats": diff_stats,
+                    "before_image_url": before_url,
+                    "after_image_url": after_url,
+                    "capture_mode": capture_mode,
+                    "iterations_used_attempts": attempt,
+                }
+            )
+            self._delta(run, "diff_hash", run.diff_sha256)
+            return True, ""
+        run.discovery["props_contracts_preserved"] = False
+        return False, feedback or "Live edits failed verification."
+
+    def run(self, task: RedesignTaskSpec, *, dry_run: bool | None = None) -> RedesignRun:
         from uuid import uuid4
 
+        effective_dry_run = self._default_dry_run if dry_run is None else bool(dry_run)
         run = RedesignRun(run_id=uuid4().hex, task=task)
         self._save(run)
         handle: WorktreeHandle | None = None
@@ -425,11 +831,7 @@ class LiveWorktreeRedesignAdapter:
                 elif path.suffix == ".css":
                     css_files.append(rel)
             props_snapshot = _extract_props_snapshot(slice_dir, slice_rel)
-            logic_snapshot = {
-                name: signature
-                for name, signature in props_snapshot.items()
-                if ":use" in name.split(":")[-1]
-            }
+            logic_snapshot = self._logic_from_props(props_snapshot)
             design_present = self.design_document.is_file()
             agents_present = (
                 handle.worktree_path / "frontend" / "azark_frontend" / "AGENTS.md"
@@ -472,14 +874,44 @@ class LiveWorktreeRedesignAdapter:
             run.discovery["raw_tool_params"] = {
                 "target_slice": slice_rel,
                 "goal": task.proposal,
-                "dry_run": True,
+                "dry_run": effective_dry_run,
                 "compiled_skills": run.compiled_skills,
                 "props_contract_hash": run.locked_props_sha256,
             }
+            run.discovery["mode"] = "dry_run" if effective_dry_run else "live_edit"
+            if effective_dry_run:
+                run.discovery["props_contracts_preserved"] = True
 
-            self._step(run, RedesignStage.SLICE_REDESIGN, "Write the deterministic dry-run redesign blueprint.")
-            self._tool(run, "slice.blueprint", {"target_slice": slice_rel, "dry_run": True})
-            blueprint_lines = [
+            blueprint = ""
+            diff_text = ""
+            if not effective_dry_run:
+                self._step(run, RedesignStage.SLICE_REDESIGN, "Apply bounded local-model edits inside the isolated worktree.")
+                design_text_for_prompt = ""
+                try:
+                    design_text_for_prompt = self.design_document.read_text(
+                        encoding="utf-8", errors="ignore"
+                    )
+                except OSError:
+                    design_text_for_prompt = ""
+                live_ok, live_reason = self._apply_live_edits(
+                    run=run,
+                    task=task,
+                    handle=handle,
+                    frontend_root=frontend_root,
+                    slice_dir=slice_dir,
+                    slice_rel=slice_rel,
+                    inventory=inventory,
+                    props_snapshot=props_snapshot,
+                    logic_snapshot=logic_snapshot,
+                    design_text=design_text_for_prompt,
+                )
+                if not live_ok:
+                    return self._blocked(run, live_reason)
+                blueprint = str(run.discovery.get("diff_preview") or "")
+            else:
+                self._step(run, RedesignStage.SLICE_REDESIGN, "Write the deterministic dry-run redesign blueprint.")
+                self._tool(run, "slice.blueprint", {"target_slice": slice_rel, "dry_run": True})
+                blueprint_lines = [
                 "# Frontend Redesign Blueprint (dry-run)",
                 "",
                 f"Target slice: {slice_rel}",
@@ -501,21 +933,36 @@ class LiveWorktreeRedesignAdapter:
                 "- Apply presentation-only changes inside the isolated worktree.",
                 "- Preserve public props and hook contracts exactly.",
                 "- Verify with the bounded static checks before owner review.",
-            ]
-            blueprint = "\n".join(blueprint_lines) + "\n"
-            blueprint_rel = f"{slice_rel}/.azark-redesign-blueprint.md"
-            (slice_dir / ".azark-redesign-blueprint.md").write_text(blueprint, encoding="utf-8")
-            diff_text = (
-                f"diff --git a/frontend/azark_frontend/{blueprint_rel} "
-                f"b/frontend/azark_frontend/{blueprint_rel}\n"
-                "--- /dev/null\n"
-                f"+++ b/frontend/azark_frontend/{blueprint_rel}\n"
-                + "".join(f"+{line}\n" for line in blueprint.splitlines())
-                + "\n"
-            )
-            run.diff_sha256 = hashlib.sha256(diff_text.encode("utf-8")).hexdigest()
-            run.single_writer_trace.append(blueprint_rel)
-            self._delta(run, "diff_hash", run.diff_sha256)
+                ]
+                blueprint = "\n".join(blueprint_lines) + "\n"
+                blueprint_rel = f"{slice_rel}/.azark-redesign-blueprint.md"
+                (slice_dir / ".azark-redesign-blueprint.md").write_text(blueprint, encoding="utf-8")
+                diff_text = (
+                    f"diff --git a/frontend/azark_frontend/{blueprint_rel} "
+                    f"b/frontend/azark_frontend/{blueprint_rel}\n"
+                    "--- /dev/null\n"
+                    f"+++ b/frontend/azark_frontend/{blueprint_rel}\n"
+                    + "".join(f"+{line}\n" for line in blueprint.splitlines())
+                    + "\n"
+                )
+                run.diff_sha256 = hashlib.sha256(diff_text.encode("utf-8")).hexdigest()
+                run.single_writer_trace.append(blueprint_rel)
+                self._delta(run, "diff_hash", run.diff_sha256)
+                run.discovery.update(
+                    {
+                        "model_used": None,
+                        "changed_files": [f"frontend/azark_frontend/{blueprint_rel}"],
+                        "diff_preview": diff_text[:24000],
+                        "diff_stats": {
+                            "files": 1,
+                            "insertions": len(blueprint.splitlines()),
+                            "deletions": 0,
+                        },
+                        "before_image_url": None,
+                        "after_image_url": None,
+                        "capture_mode": "static_diff_only",
+                    }
+                )
 
             self._step(run, RedesignStage.VERIFICATION, "Run bounded static verification (offline-safe).")
             self._tool(run, "verify.static", {"target_slice": slice_rel})

@@ -11,7 +11,7 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ runId: string; action: string }> }
 ) {
-  const guard = guardBffRequest(request, { tier: "OPERATOR" });
+  const guard = guardBffRequest(request, { tier: "ADMIN" });
   if (!guard.ok) return guard.response;
 
   try {

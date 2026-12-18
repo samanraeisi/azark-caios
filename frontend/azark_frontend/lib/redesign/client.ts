@@ -50,6 +50,17 @@ export interface RedesignPreview {
   before: string | null;
   after: string | null;
   summary: string | null;
+  beforeArtifactId: string | null;
+  afterArtifactId: string | null;
+  beforeImageUrl: string | null;
+  afterImageUrl: string | null;
+  captureMode: string | null;
+}
+
+export interface RedesignDiffStats {
+  files: number;
+  insertions: number;
+  deletions: number;
 }
 
 export interface NormalizedRedesignRun {
@@ -63,6 +74,11 @@ export interface NormalizedRedesignRun {
   iterationsUsed: number | null;
   iterationsMax: number;
   preview: RedesignPreview | null;
+  mode: "dry_run" | "live_edit";
+  modelUsed: string | null;
+  changedFiles: string[];
+  diffPreview: string | null;
+  diffStats: RedesignDiffStats | null;
   toolParams: unknown;
   dryRun: boolean;
   isolatedWorktree: boolean;
@@ -136,6 +152,32 @@ function numberFrom(value: unknown): number | null {
     return numberFrom(value.count) ?? numberFrom(value.violations) ?? numberFrom(value.value);
   }
   return null;
+}
+
+function rawText(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function normalizeDiffStats(value: unknown): RedesignDiffStats | null {
+  if (!isRecord(value)) return null;
+  const files = numberFrom(value.files ?? value.file_count ?? value.fileCount);
+  const insertions = numberFrom(value.insertions ?? value.insertions_count ?? value.additions);
+  const deletions = numberFrom(value.deletions ?? value.deletions_count ?? value.removals);
+  if (
+    files === null ||
+    insertions === null ||
+    deletions === null ||
+    files < 0 ||
+    insertions < 0 ||
+    deletions < 0
+  ) {
+    return null;
+  }
+  return {
+    files: Math.floor(files),
+    insertions: Math.floor(insertions),
+    deletions: Math.floor(deletions),
+  };
 }
 
 function stringList(value: unknown): string[] {
@@ -277,18 +319,57 @@ export function buildRedesignTimeline(events: RedesignEvent[]): RedesignTimeline
 }
 
 function normalizePreview(source: JsonRecord): RedesignPreview | null {
-  const preview = isRecord(source.preview) ? source.preview : null;
+  const preview = isRecord(source.before_after_preview)
+    ? source.before_after_preview
+    : isRecord(source.beforeAfterPreview)
+      ? source.beforeAfterPreview
+      : isRecord(source.preview)
+        ? source.preview
+        : null;
   const before =
     firstText(source, ["before", "preview_before", "before_preview"]) ??
-    (preview ? firstText(preview, ["before", "before_preview"]) : null);
+    (preview
+      ? firstText(preview, ["before", "before_preview", "before_artifact_id", "beforeArtifactId"])
+      : null);
   const after =
     firstText(source, ["after", "preview_after", "after_preview"]) ??
-    (preview ? firstText(preview, ["after", "after_preview"]) : null);
+    (preview
+      ? firstText(preview, ["after", "after_preview", "after_artifact_id", "afterArtifactId"])
+      : null);
   const summary =
     firstText(source, ["preview_summary", "summary"]) ??
     (preview ? firstText(preview, ["summary"]) : null);
-  if (!before && !after && !summary) return null;
-  return { before, after, summary };
+  const beforeArtifactId =
+    (preview ? firstText(preview, ["before_artifact_id", "beforeArtifactId"]) : null) ?? before;
+  const afterArtifactId =
+    (preview ? firstText(preview, ["after_artifact_id", "afterArtifactId"]) : null) ?? after;
+  const beforeImageUrl = preview
+    ? firstText(preview, ["before_image_url", "beforeImageUrl"])
+    : null;
+  const afterImageUrl = preview
+    ? firstText(preview, ["after_image_url", "afterImageUrl"])
+    : null;
+  const captureMode = preview ? firstText(preview, ["capture_mode", "captureMode"]) : null;
+  if (
+    !before &&
+    !after &&
+    !summary &&
+    !beforeImageUrl &&
+    !afterImageUrl &&
+    !captureMode
+  ) {
+    return null;
+  }
+  return {
+    before,
+    after,
+    summary,
+    beforeArtifactId,
+    afterArtifactId,
+    beforeImageUrl,
+    afterImageUrl,
+    captureMode,
+  };
 }
 
 export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
@@ -303,6 +384,11 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
     iterationsUsed: null,
     iterationsMax: 3,
     preview: null,
+    mode: "dry_run",
+    modelUsed: null,
+    changedFiles: [],
+    diffPreview: null,
+    diffStats: null,
     toolParams: null,
     dryRun: true,
     isolatedWorktree: true,
@@ -335,6 +421,16 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
   const iterationsMaxRaw = numberFrom(
     merged.iterations_max ?? merged.iterationsMax ?? merged.max_iterations
   );
+  const dryRun = boolFrom(merged.dry_run ?? merged.dryRun) ?? true;
+  const modeRaw = firstText(merged, ["mode", "execution_mode", "executionMode"])?.toLowerCase();
+  const mode =
+    modeRaw === "live_edit" || modeRaw === "live-edit"
+      ? "live_edit"
+      : modeRaw === "dry_run" || modeRaw === "dry-run"
+        ? "dry_run"
+        : dryRun
+          ? "dry_run"
+          : "live_edit";
 
   return {
     runId:
@@ -354,7 +450,9 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
       merged.wcag_violations ?? merged.wcagViolations ?? merged.wcag ?? merged.violations
     ),
     propsContractLocked: boolFrom(
-      merged.props_contract_locked ??
+      merged.props_contracts_preserved ??
+        merged.propsContractsPreserved ??
+        merged.props_contract_locked ??
         merged.propsContractLocked ??
         merged.contract_locked ??
         merged.props_contract
@@ -365,10 +463,14 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
     iterationsMax:
       iterationsMaxRaw !== null && iterationsMaxRaw >= 1 ? Math.floor(iterationsMaxRaw) : 3,
     preview: normalizePreview(merged),
+    mode,
+    modelUsed: firstText(merged, ["model_used", "modelUsed"]),
+    changedFiles: stringList(merged.changed_files ?? merged.changedFiles),
+    diffPreview: rawText(merged.diff_preview ?? merged.diffPreview),
+    diffStats: normalizeDiffStats(merged.diff_stats ?? merged.diffStats),
     toolParams:
       merged.tool_params ?? merged.toolParameters ?? merged.raw_tool_params ?? merged.toolParams ?? null,
-    dryRun:
-      boolFrom(merged.dry_run ?? merged.dryRun) ?? true,
+    dryRun,
     isolatedWorktree:
       boolFrom(merged.isolated_worktree ?? merged.isolatedWorktree) ?? true,
     events: eventsSource.map(normalizeRedesignEvent),
@@ -400,8 +502,12 @@ export async function fetchRedesignRuns(): Promise<NormalizedRedesignRun[]> {
 export async function startRedesignRun(input: {
   targetSlice: string;
   goal?: string;
+  dryRun?: boolean;
 }): Promise<NormalizedRedesignRun> {
-  const body: Record<string, unknown> = { target_slice: input.targetSlice };
+  const body: Record<string, unknown> = {
+    target_slice: input.targetSlice,
+    dry_run: input.dryRun ?? true,
+  };
   if (input.goal?.trim()) body.goal = input.goal.trim();
   const payload = await bffFetch<unknown>("/api/redesign/runs", {
     method: "POST",

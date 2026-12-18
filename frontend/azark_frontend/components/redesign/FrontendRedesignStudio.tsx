@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { cn } from "@/lib/ui/cn";
 import {
   approveRedesignRun,
@@ -38,14 +40,36 @@ const TERMINAL_STATUSES = new Set([
   "CANCELLED",
 ]);
 
+const PERSIAN_STAGE_LABELS: Record<string, string> = {
+  RUN_STARTED: "شروع اجرا",
+  STEP_STARTED: "شروع مرحله",
+  TOOL_CALL_START: "شروع فراخوانی ابزار",
+  TOOL_CALL_RESULT: "نتیجهٔ ابزار",
+  STATE_DELTA: "به‌روزرسانی وضعیت",
+  PREVIEW_READY: "پیش‌نمایش آماده است",
+  HITL_REVIEW_READY: "آمادهٔ بازبینی",
+  RUN_COMPLETED: "پایان اجرا",
+};
+
+function safePreviewImageUrl(value: string | null): string | null {
+  if (!value || /[\u0000-\u0020\\]/.test(value)) return null;
+  if (/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value)) {
+    return value;
+  }
+  if (value.startsWith("/api/") && !value.startsWith("//")) return value;
+  return null;
+}
+
 function ReadinessChip({
   label,
   ready,
   detail,
+  title,
 }: {
-  label: string;
+  label: React.ReactNode;
   ready: boolean | null;
   detail: string;
+  title?: string;
 }) {
   return (
     <span
@@ -55,7 +79,7 @@ function ReadinessChip({
           ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
           : "border-amber-400/25 bg-amber-400/10 text-amber-200"
       )}
-      title={detail}
+      title={title ?? detail}
     >
       <span aria-hidden="true">{ready ? "OK" : "—"}</span>
       {label}: {detail}
@@ -67,9 +91,149 @@ export default function FrontendRedesignStudio({
   defaultTargetSlice = "components/overview",
   pollIntervalMs = 3000,
 }: FrontendRedesignStudioProps) {
+  const { locale } = useAzarkLocale();
+  const isFa = locale === "fa";
+  const copy = isFa
+    ? {
+        title: "استودیوی بازطراحی فرانت‌اند",
+        subtitle: "آذرک · اجرای ایزوله با تأیید مالک",
+        dryBadge: "پیش‌نمایش امن",
+        liveBadge: "ویرایش واقعی",
+        loadingReadiness: "در حال بارگذاری آمادگی…",
+        catalogUnavailable: "فهرست آمادگی در دسترس نیست (وضعیت محدود)",
+        present: "موجود",
+        missing: "ناموجود",
+        phaseSkills: "مهارت‌های فازی",
+        phaseSkillDetail: (count: number, max: number) => `${count} بارگذاری‌شده · حداکثر ${max} فعال`,
+        mcpStack: "پشته",
+        mcpUnavailable: "آماده نیست",
+        mcpToolCount: (count: number) => `${count} ابزار`,
+        readiness: "آمادگی بازطراحی",
+        executionMode: "حالت اجرا",
+        dryMode: "پیش‌نمایش امن",
+        liveMode: "ویرایش واقعی",
+        liveHint: "ویرایش فقط در محیط ایزوله انجام می‌شود؛ شاخهٔ اصلی هرگز تغییر نمی‌کند.",
+        targetSlice: "برش هدف",
+        goal: "هدف بازطراحی (اختیاری)",
+        goalPlaceholder: "هدف کوتاه این برش را بنویسید",
+        launch: "بازطراحی فرانت‌اند (یک‌کلیک)",
+        starting: "در حال شروع…",
+        started: (target: string) => `اجرای بازطراحی برای ${target} آغاز شد.`,
+        launchFailed: "شروع اجرای بازطراحی ناموفق بود.",
+        approved: "بستهٔ بازطراحی تأیید شد.",
+        approveFailed: "تأیید ناموفق بود.",
+        rolledBack: "بازگشت به وضعیت پاک با موفقیت انجام شد.",
+        rollbackFailed: "بازگشت ناموفق بود.",
+        run: "اجرا",
+        stage: (number: number) => `مرحلهٔ ${number} از ۸`,
+        stages: "مراحل بازطراحی",
+        recentEvents: "رویدادهای اخیر مراحل",
+        reviewTitle: "بازبینی انسانی سطح ۲ — نیازمند تأیید مالک",
+        liveEdit: "ویرایش واقعی",
+        dryRun: "پیش‌نمایش امن",
+        locked: "قفل‌شده",
+        broken: "شکسته",
+        unknown: "نامشخص",
+        wcagViolations: (count: number | null) =>
+          count === null ? "تعداد تخلف نامشخص" : `${count} تخلف`,
+        branch: "شاخه",
+        iterations: "تکرارها",
+        maxIterations: "(حداکثر ۳)",
+        changedFiles: "فایل‌های تغییرکرده",
+        unifiedDiff: "تفاوت یکپارچهٔ کد",
+        fileCount: (count: number) => `${count} فایل`,
+        noDiff: "تفاوت یکپارچه‌ای ارائه نشده است.",
+        changedFilesLabel: "فایل‌های تغییرکرده",
+        visualPreview: "پیش‌نمایش تصویری قبل / بعد",
+        before: "قبل",
+        after: "بعد",
+        beforeFrame: "پیش‌نمایش قبل از بازطراحی",
+        afterFrame: "پیش‌نمایش بعد از بازطراحی",
+        notCaptured: "ثبت نشده",
+        staticDiff: "فقط تفاوت ایستا — برای تصویر زنده، ثبت با Playwright را فعال کنید",
+        captureMode: "حالت ثبت:",
+        noScreenshot: "تصویر زنده‌ای ثبت نشده است.",
+        beforeArtifact: "شناسهٔ اثر قبل",
+        afterArtifact: "شناسهٔ اثر بعد",
+        rawParams: "پارامترهای خام ابزار",
+        approve: "تأیید بسته",
+        approving: "در حال تأیید…",
+        rollback: "بازگشت اتمیک (Rollback)",
+        rollingBack: "در حال بازگشت…",
+        json: "JSON",
+      }
+    : {
+        title: "Frontend Redesign Studio",
+        subtitle: "1-click · isolated execution · owner approval",
+        dryBadge: "dry-run · blueprint",
+        liveBadge: "live edit",
+        loadingReadiness: "Loading readiness…",
+        catalogUnavailable: "Catalog unavailable (degraded)",
+        present: "present",
+        missing: "missing",
+        phaseSkills: "Phase skills",
+        phaseSkillDetail: (count: number, max: number) => `${count} loaded · max ${max} active`,
+        mcpStack: "MCP stack",
+        mcpUnavailable: "not ready",
+        mcpToolCount: (count: number) => `${count} tool(s)`,
+        readiness: "Redesign readiness",
+        executionMode: "Execution mode",
+        dryMode: "Dry-Run (Blueprint)",
+        liveMode: "Live Edit (Artemis-4B)",
+        liveHint: "Edits run only in an isolated Git worktree; main is never modified.",
+        targetSlice: "Target slice",
+        goal: "Redesign goal (optional)",
+        goalPlaceholder: "Short goal for this redesign slice",
+        launch: "Redesign Frontend (1-Click)",
+        starting: "Starting…",
+        started: (target: string) => `Redesign run started for ${target}.`,
+        launchFailed: "Failed to start redesign run.",
+        approved: "Redesign package approved.",
+        approveFailed: "Approval failed.",
+        rolledBack: "Rollback completed to a clean state.",
+        rollbackFailed: "Rollback failed.",
+        run: "Run",
+        stage: (number: number) => `Stage ${number} of 8`,
+        stages: "Redesign stages",
+        recentEvents: "Recent stage events",
+        reviewTitle: "Level-2 HITL Review — Owner Approval Required",
+        liveEdit: "Live Edit",
+        dryRun: "Dry-Run",
+        locked: "Locked",
+        broken: "Broken",
+        unknown: "Unknown",
+        wcagViolations: (count: number | null) =>
+          count === null ? "unknown violations" : `${count} violation(s)`,
+        branch: "Branch",
+        iterations: "Iterations",
+        maxIterations: "(max 3)",
+        changedFiles: "Changed files",
+        unifiedDiff: "Unified Diff",
+        fileCount: (count: number) => `${count} file(s)`,
+        noDiff: "No unified diff was supplied.",
+        changedFilesLabel: "Changed files",
+        visualPreview: "Before / After Visual Preview",
+        before: "Before",
+        after: "After",
+        beforeFrame: "Before redesign preview",
+        afterFrame: "After redesign preview",
+        notCaptured: "Not captured",
+        staticDiff: "Static diff only — enable Playwright capture for live screenshots",
+        captureMode: "Capture mode:",
+        noScreenshot: "No live screenshot captured.",
+        beforeArtifact: "Before artifact",
+        afterArtifact: "After artifact",
+        rawParams: "Raw tool parameters",
+        approve: "Approve Package",
+        approving: "Approving…",
+        rollback: "Atomic Rollback",
+        rollingBack: "Rolling back…",
+        json: "JSON",
+      };
   const [catalog, setCatalog] = useState<NormalizedRedesignCatalog | null>(null);
   const [targetSlice, setTargetSlice] = useState(defaultTargetSlice);
   const [goal, setGoal] = useState("");
+  const [dryRun, setDryRun] = useState(true);
   const [run, setRun] = useState<NormalizedRedesignRun | null>(null);
   const [busy, setBusy] = useState<"launch" | "approve" | "rollback" | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -91,10 +255,10 @@ export default function FrontendRedesignStudio({
       });
       setNotice({
         tone: "error",
-        text: err instanceof Error ? err.message : "Redesign catalog unavailable.",
+        text: err instanceof Error ? err.message : copy.catalogUnavailable,
       });
     }
-  }, []);
+  }, [copy.catalogUnavailable]);
 
   const loadLatestRun = useCallback(async () => {
     try {
@@ -132,14 +296,18 @@ export default function FrontendRedesignStudio({
     setBusy("launch");
     setNotice(null);
     try {
-      const next = await startRedesignRun({ targetSlice: target, goal: goal.trim() || undefined });
+      const next = await startRedesignRun({
+        targetSlice: target,
+        goal: goal.trim() || undefined,
+        dryRun,
+      });
       runIdRef.current = next.runId;
       setRun(next);
-      setNotice({ tone: "success", text: `Redesign run started for ${target}.` });
+      setNotice({ tone: "success", text: copy.started(target) });
     } catch (err) {
       setNotice({
         tone: "error",
-        text: err instanceof Error ? err.message : "Failed to start redesign run.",
+        text: err instanceof Error ? err.message : copy.launchFailed,
       });
     } finally {
       setBusy(null);
@@ -154,11 +322,11 @@ export default function FrontendRedesignStudio({
       const next = await approveRedesignRun(run.runId);
       runIdRef.current = next.runId || run.runId;
       setRun(next);
-      setNotice({ tone: "success", text: "Redesign package approved." });
+      setNotice({ tone: "success", text: copy.approved });
     } catch (err) {
       setNotice({
         tone: "error",
-        text: err instanceof Error ? err.message : "Approval failed.",
+        text: err instanceof Error ? err.message : copy.approveFailed,
       });
     } finally {
       setBusy(null);
@@ -173,11 +341,11 @@ export default function FrontendRedesignStudio({
       const next = await rollbackRedesignRun(run.runId);
       runIdRef.current = next.runId || run.runId;
       setRun(next);
-      setNotice({ tone: "success", text: "Rollback completed to a clean state." });
+      setNotice({ tone: "success", text: copy.rolledBack });
     } catch (err) {
       setNotice({
         tone: "error",
-        text: err instanceof Error ? err.message : "Rollback failed.",
+        text: err instanceof Error ? err.message : copy.rollbackFailed,
       });
     } finally {
       setBusy(null);
@@ -187,67 +355,150 @@ export default function FrontendRedesignStudio({
   const timeline = run ? buildRedesignTimeline(run.events) : [];
   const reachedStage = timeline.filter((stage) => stage.status === "complete").length;
   const pendingApproval = isPendingOwnerApproval(run);
+  const preview = run?.preview ?? null;
+  const beforeImage = safePreviewImageUrl(preview?.beforeImageUrl ?? null);
+  const afterImage = safePreviewImageUrl(preview?.afterImageUrl ?? null);
+  const beforeArtifact = preview?.beforeArtifactId ?? preview?.before ?? copy.notCaptured;
+  const afterArtifact = preview?.afterArtifactId ?? preview?.after ?? copy.notCaptured;
 
   return (
     <section
       aria-labelledby="redesign-studio-title"
       aria-live="polite"
+      dir={isFa ? "rtl" : "ltr"}
       className="rounded-xl border border-white/10 bg-[#121214] p-3 text-ink-primary"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Palette className="h-4 w-4 text-emerald-300" aria-hidden="true" />
           <h2 id="redesign-studio-title" className="text-sm font-semibold">
-            Frontend Redesign Studio
+            {copy.title}
           </h2>
           <span className="rounded-full border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[9px] text-cyan-200">
-            dry-run · isolated worktree
+            {dryRun ? (
+              isFa ? (
+                <>{copy.dryBadge} (<bdi dir="ltr">Dry-Run</bdi>)</>
+              ) : (
+                copy.dryBadge
+              )
+            ) : (
+              <>
+                {copy.liveBadge} · <bdi dir="ltr" className="font-mono">worktree</bdi>{" "}
+                {isFa ? "ایزوله" : "isolated"}
+              </>
+            )}
           </span>
         </div>
-        <span className="inline-flex items-center gap-1 font-mono text-[10px] text-ink-muted">
+        <span className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
           <Sparkles className="h-3 w-3" aria-hidden="true" />
-          1-click · owner-gated
+          {copy.subtitle}
         </span>
       </div>
 
       {/* Readiness strip */}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Redesign readiness">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label={copy.readiness}>
         {!catalog ? (
           <span role="status" className="font-mono text-[10px] text-ink-muted">
-            Loading readiness…
+            {copy.loadingReadiness}
           </span>
         ) : catalog.hasError ? (
           <span className="inline-flex items-center gap-1 font-mono text-[10px] text-amber-300">
             <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-            Catalog unavailable (degraded)
+            {copy.catalogUnavailable}
           </span>
         ) : (
           <>
-            <ReadinessChip label="DESIGN.md" ready={catalog.designMdPresent} detail={catalog.designMdPresent ? "present" : "missing"} />
-            <ReadinessChip label="AGENTS.md" ready={catalog.agentsMdPresent} detail={catalog.agentsMdPresent ? "present" : "missing"} />
             <ReadinessChip
-              label="Phase skills"
-              ready={catalog.skills.length > 0}
-              detail={`${catalog.skills.length} loaded · max ${catalog.maxActiveSkills} active`}
+              label={<bdi dir="ltr" className="font-mono">DESIGN.md</bdi>}
+              ready={catalog.designMdPresent}
+              detail={catalog.designMdPresent ? copy.present : copy.missing}
             />
             <ReadinessChip
-              label="MCP stack"
+              label={<bdi dir="ltr" className="font-mono">AGENTS.md</bdi>}
+              ready={catalog.agentsMdPresent}
+              detail={catalog.agentsMdPresent ? copy.present : copy.missing}
+            />
+            <ReadinessChip
+              label={copy.phaseSkills}
+              ready={catalog.skills.length > 0}
+              detail={copy.phaseSkillDetail(catalog.skills.length, catalog.maxActiveSkills)}
+            />
+            <ReadinessChip
+              label={isFa ? <>پشته <bdi dir="ltr" className="font-mono">MCP</bdi></> : copy.mcpStack}
               ready={catalog.mcpReady}
-              detail={catalog.mcpReady ? `${catalog.mcpTools.length} tool(s)` : "not ready"}
+              detail={catalog.mcpReady ? copy.mcpToolCount(catalog.mcpTools.length) : copy.mcpUnavailable}
             />
           </>
         )}
       </div>
 
       {/* 1-click launcher */}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+          {copy.executionMode}
+        </span>
+        <div
+          role="group"
+          aria-label={copy.executionMode}
+          className="inline-flex rounded-full border border-white/10 bg-black/30 p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={dryRun}
+            onClick={() => setDryRun(true)}
+            className={cn(
+              "rounded-full px-3 py-1 font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300",
+              dryRun ? "bg-cyan-300 text-black" : "text-ink-muted hover:text-ink-primary"
+            )}
+          >
+            {isFa ? (
+              <>{copy.dryMode} (<bdi dir="ltr">Dry-Run</bdi>)</>
+            ) : (
+              copy.dryMode
+            )}
+          </button>
+          <button
+            type="button"
+            aria-pressed={!dryRun}
+            onClick={() => setDryRun(false)}
+            className={cn(
+              "rounded-full px-3 py-1 font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300",
+              !dryRun ? "bg-emerald-300 text-black" : "text-ink-muted hover:text-ink-primary"
+            )}
+          >
+            {isFa ? (
+              <>{copy.liveMode} (<bdi dir="ltr">Artemis-4B</bdi>)</>
+            ) : (
+              copy.liveMode
+            )}
+          </button>
+        </div>
+        {!dryRun && (
+          <p className="text-[11px] text-emerald-100/80">
+            {isFa ? (
+              <>
+                ویرایش فقط در <bdi dir="ltr" className="font-mono">Git worktree</bdi> ایزوله انجام می‌شود؛
+                شاخهٔ <bdi dir="ltr" className="font-mono">main</bdi> هرگز تغییر نمی‌کند.
+              </>
+            ) : (
+              copy.liveHint
+            )}
+          </p>
+        )}
+      </div>
       <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-end">
         <div className="min-w-0 flex-1">
           <label htmlFor="redesign-target-slice" className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-            Target slice
+            {isFa ? (
+              <>برش هدف (<bdi dir="ltr">Target Slice</bdi>)</>
+            ) : (
+              copy.targetSlice
+            )}
           </label>
           <input
             id="redesign-target-slice"
             type="text"
+            dir="ltr"
             value={targetSlice}
             onChange={(event) => setTargetSlice(event.target.value)}
             placeholder="components/overview"
@@ -256,14 +507,14 @@ export default function FrontendRedesignStudio({
         </div>
         <div className="min-w-0 flex-1">
           <label htmlFor="redesign-goal" className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-            Redesign goal (optional)
+            {copy.goal}
           </label>
           <input
             id="redesign-goal"
             type="text"
             value={goal}
             onChange={(event) => setGoal(event.target.value)}
-            placeholder="Short goal for this redesign slice"
+            placeholder={copy.goalPlaceholder}
             className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-emerald-400/60 focus:outline-none"
           />
         </div>
@@ -274,7 +525,7 @@ export default function FrontendRedesignStudio({
           className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-400/90 px-3.5 font-mono text-xs font-semibold text-black transition-colors hover:bg-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
-          {busy === "launch" ? "Starting…" : "Redesign Frontend (1-Click)"}
+          {busy === "launch" ? copy.starting : copy.launch}
         </button>
       </div>
 
@@ -297,13 +548,16 @@ export default function FrontendRedesignStudio({
         <div className="mt-3 rounded-lg border border-white/[0.07] bg-black/20 p-2.5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-ink-primary">
-              Run {run.runId || "—"} · {run.status}
+              {copy.run}{" "}
+              <bdi dir="ltr" className="font-mono">
+                {run.runId || "—"} · {run.status}
+              </bdi>
             </h3>
             <span className="font-mono text-[10px] text-ink-muted">
-              Stage {Math.min(reachedStage + (runIsLive ? 1 : 0), 8)} of 8
+              {copy.stage(Math.min(reachedStage + (runIsLive ? 1 : 0), 8))}
             </span>
           </div>
-          <ol className="grid gap-1 sm:grid-cols-2 xl:grid-cols-4" aria-label="Redesign stages">
+          <ol className="grid gap-1 sm:grid-cols-2 xl:grid-cols-4" aria-label={copy.stages}>
             {timeline.map((stage) => (
               <li
                 key={stage.type}
@@ -321,22 +575,24 @@ export default function FrontendRedesignStudio({
                 ) : (
                   <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
                 )}
-                <span className="truncate">{stage.label}</span>
+                <span className="truncate">
+                  {isFa ? PERSIAN_STAGE_LABELS[stage.type] ?? "رویداد" : stage.label}
+                </span>
               </li>
             ))}
           </ol>
           {run.events.length > 0 && (
-            <ul className="mt-2 space-y-0.5 font-mono text-[10px] text-ink-muted" aria-label="Recent stage events">
+            <ul className="mt-2 space-y-0.5 font-mono text-[10px] text-ink-muted" aria-label={copy.recentEvents}>
               {run.events.slice(-6).map((event, index) => (
                 <li key={`${event.type}-${index}`} className="truncate">
-                  <span className="text-ink-primary">{event.type}</span>
-                  {event.message ? ` — ${event.message}` : ""}
-                  {event.timestamp ? ` · ${event.timestamp}` : ""}
+                  <bdi dir="ltr" className="text-ink-primary">{event.type}</bdi>
+                  {event.message ? <span dir="auto"> — {event.message}</span> : ""}
+                  {event.timestamp ? <bdi dir="ltr"> · {event.timestamp}</bdi> : ""}
                 </li>
               ))}
             </ul>
           )}
-          {run.error && <p className="mt-2 text-xs text-red-200">{run.error}</p>}
+          {run.error && <p dir="auto" className="mt-2 text-xs text-red-200">{run.error}</p>}
         </div>
       )}
 
@@ -346,72 +602,216 @@ export default function FrontendRedesignStudio({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id="redesign-hitl-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-100">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              Level-2 HITL Review — Owner Approval Required
+              {copy.reviewTitle}
             </h3>
-            <span
-              className={cn(
-                "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
-                run.wcagViolations === 0
-                  ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
-                  : "border-amber-400/30 bg-amber-400/10 text-amber-200"
-              )}
-            >
-              WCAG 2.2 AA: {run.wcagViolations === null ? "unknown" : `${run.wcagViolations} violation(s)`}
-            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <span
+                className={cn(
+                  "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
+                  run.mode === "live_edit"
+                    ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                    : "border-cyan-400/30 bg-cyan-400/10 text-cyan-200"
+                )}
+              >
+                {run.mode === "live_edit" ? (
+                  <>
+                    {copy.liveEdit}
+                    {run.modelUsed && (
+                      <bdi dir="ltr" className="ml-1 font-mono">· {run.modelUsed}</bdi>
+                    )}
+                  </>
+                ) : (
+                  copy.dryRun
+                )}
+              </span>
+              <span
+                className={cn(
+                  "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
+                  run.propsContractLocked === true
+                    ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                    : run.propsContractLocked === false
+                      ? "border-red-400/30 bg-red-400/10 text-red-200"
+                      : "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                )}
+              >
+                {isFa ? "قرارداد " : ""}
+                <bdi dir="ltr" className="font-mono">{isFa ? "Props" : "Props contract"}</bdi>
+                {isFa ? ": " : ": "}
+                {run.propsContractLocked === null
+                  ? copy.unknown
+                  : run.propsContractLocked
+                    ? copy.locked
+                    : copy.broken}
+              </span>
+              <span
+                className={cn(
+                  "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
+                  run.wcagViolations === 0
+                    ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                    : "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                )}
+              >
+                <bdi dir="ltr" className="font-mono">WCAG 2.2 AA</bdi>:{" "}
+                {copy.wcagViolations(run.wcagViolations)}
+              </span>
+            </div>
           </div>
 
           <dl className="mt-2 grid gap-1.5 font-mono text-[11px] sm:grid-cols-2">
             <div className="flex items-center gap-1.5">
               <GitBranch className="h-3 w-3 text-ink-muted" aria-hidden="true" />
-              <dt className="text-ink-muted">Branch</dt>
-              <dd className="truncate text-ink-primary">{run.branch ?? "—"}</dd>
+              <dt className="text-ink-muted">{copy.branch}</dt>
+              <dd dir="ltr" className="truncate font-mono text-ink-primary">{run.branch ?? "—"}</dd>
             </div>
             <div className="flex items-center gap-1.5">
-              <span className="text-ink-muted">diff_hash</span>
-              <dd className="truncate text-ink-primary" title={run.diffHash ?? undefined}>
+              <span className="text-ink-muted">
+                {isFa ? "هش " : ""}
+                <bdi dir="ltr" className="font-mono">diff_hash</bdi>
+              </span>
+              <dd dir="ltr" className="truncate font-mono text-ink-primary" title={run.diffHash ?? undefined}>
                 {run.diffHash ?? "—"}
               </dd>
             </div>
             <div>
-              <dt className="inline text-ink-muted">Props contract: </dt>
+              <dt className="inline text-ink-muted">{copy.iterations}: </dt>
               <dd className="inline text-ink-primary">
-                {run.propsContractLocked === null
-                  ? "Unknown"
-                  : run.propsContractLocked
-                    ? "Locked"
-                    : "Not locked"}
+                <bdi dir="ltr" className="font-mono">
+                  {run.iterationsUsed ?? "—"} / {run.iterationsMax}
+                </bdi>
+                {" "}{copy.maxIterations}
               </dd>
             </div>
             <div>
-              <dt className="inline text-ink-muted">Iterations: </dt>
-              <dd className="inline text-ink-primary">
-                {run.iterationsUsed ?? "—"} / {run.iterationsMax} (max 3)
+              <dt className="inline text-ink-muted">{copy.changedFiles}: </dt>
+              <dd dir="ltr" className="inline font-mono text-ink-primary">
+                {run.changedFiles.length} · +{run.diffStats?.insertions ?? "—"} / -{run.diffStats?.deletions ?? "—"}
               </dd>
             </div>
           </dl>
 
-          {run.preview && (
-            <div className="mt-2 grid gap-2 sm:grid-cols-2" aria-label="Before and after preview summary">
-              <div className="rounded-md border border-white/[0.07] bg-black/25 p-2">
-                <p className="mb-1 font-mono text-[9px] uppercase tracking-wider text-ink-muted">Before</p>
-                <p className="text-[11px] leading-4 text-ink-primary">{run.preview.before ?? "—"}</p>
-              </div>
-              <div className="rounded-md border border-white/[0.07] bg-black/25 p-2">
-                <p className="mb-1 font-mono text-[9px] uppercase tracking-wider text-ink-muted">After</p>
-                <p className="text-[11px] leading-4 text-ink-primary">{run.preview.after ?? "—"}</p>
-              </div>
-              {run.preview.summary && (
-                <p className="text-[11px] leading-4 text-ink-muted sm:col-span-2">{run.preview.summary}</p>
+          <details className="mt-2 rounded-md border border-white/[0.07] bg-black/25">
+            <summary className="cursor-pointer px-2.5 py-2 font-mono text-[11px] text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
+              {isFa ? (
+                <>تفاوت یکپارچهٔ <bdi dir="ltr">Diff</bdi></>
+              ) : (
+                copy.unifiedDiff
               )}
-            </div>
+              {run.diffStats && (
+                <bdi dir="ltr" className="ml-2 text-ink-muted">
+                  {copy.fileCount(run.diffStats.files)} · +{run.diffStats.insertions} / -{run.diffStats.deletions}
+                </bdi>
+              )}
+            </summary>
+            {run.changedFiles.length > 0 && (
+              <ul className="flex flex-wrap gap-1.5 px-2.5 pb-2" aria-label={copy.changedFilesLabel} dir="ltr">
+                {run.changedFiles.map((file) => (
+                  <li
+                    key={file}
+                    className="max-w-full truncate rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                  >
+                    {file}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {run.diffPreview ? (
+              <pre
+                dir="ltr"
+                className="max-h-80 overflow-auto border-t border-white/[0.07] p-2.5 font-mono text-[10px] leading-5 text-ink-primary"
+                aria-label={isFa ? "تفاوت یکپارچهٔ کد" : "Unified code diff"}
+              >
+                {run.diffPreview.split("\n").map((line, index) => {
+                  const isHeader = line.startsWith("+++") || line.startsWith("---");
+                  const lineClass = isHeader
+                    ? "text-ink-muted"
+                    : line.startsWith("+")
+                      ? "bg-emerald-400/[0.08] text-emerald-200"
+                      : line.startsWith("-")
+                        ? "bg-rose-400/[0.08] text-rose-200"
+                        : "text-ink-primary";
+                  return (
+                    <span key={index} className={cn("block min-w-max", lineClass)}>
+                      {line || " "}
+                    </span>
+                  );
+                })}
+              </pre>
+            ) : (
+              <p className="px-2.5 pb-2.5 text-[11px] text-ink-muted">{copy.noDiff}</p>
+            )}
+          </details>
+
+          {preview && (
+            <section className="mt-2" aria-label={copy.visualPreview}>
+              <h4 className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                {copy.visualPreview}
+              </h4>
+              {beforeImage || afterImage ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {[
+                    {
+                      label: copy.before,
+                      alt: copy.beforeFrame,
+                      src: beforeImage,
+                      artifact: beforeArtifact,
+                    },
+                    {
+                      label: copy.after,
+                      alt: copy.afterFrame,
+                      src: afterImage,
+                      artifact: afterArtifact,
+                    },
+                  ].map((frame) => (
+                    <div
+                      key={frame.label}
+                      className="overflow-hidden rounded-md border border-white/[0.07] bg-black/25"
+                    >
+                      <p className="px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-ink-muted">
+                        {frame.label}
+                      </p>
+                      {frame.src ? (
+                        <Image
+                          src={frame.src}
+                          alt={frame.alt}
+                          width={720}
+                          height={405}
+                          unoptimized
+                          className="aspect-video w-full object-contain"
+                        />
+                      ) : (
+                        <p dir="ltr" className="px-2 pb-2 font-mono text-[10px] text-ink-muted">{frame.artifact}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-md border border-white/[0.07] bg-black/25 px-2.5 py-2">
+                  <p className="text-[11px] text-ink-muted">
+                    {preview.captureMode === "static_diff_only"
+                      ? copy.staticDiff
+                      : preview.captureMode
+                        ? <>{copy.captureMode} <bdi dir="ltr" className="font-mono">{preview.captureMode}</bdi></>
+                        : copy.noScreenshot}
+                  </p>
+                  <div className="mt-1 grid gap-1 text-[10px] text-ink-muted sm:grid-cols-2">
+                    <p>{copy.beforeArtifact}: <bdi dir="ltr" className="font-mono">{beforeArtifact}</bdi></p>
+                    <p>{copy.afterArtifact}: <bdi dir="ltr" className="font-mono">{afterArtifact}</bdi></p>
+                  </div>
+                </div>
+              )}
+              {preview.summary && (
+                <p dir="auto" className="mt-1.5 text-[11px] leading-4 text-ink-muted">{preview.summary}</p>
+              )}
+            </section>
           )}
 
           {run.toolParams !== null && run.toolParams !== undefined && (
             <details className="mt-2">
               <summary className="cursor-pointer font-mono text-[11px] text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
-                Raw tool parameters (JSON)
+                {copy.rawParams}{" "}
+                (<bdi dir="ltr">{copy.json}</bdi>)
               </summary>
-              <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-white/[0.07] bg-black/40 p-2 font-mono text-[10px] leading-4 text-ink-primary">
+              <pre dir="ltr" className="mt-1 max-h-48 overflow-auto rounded-md border border-white/[0.07] bg-black/40 p-2 font-mono text-[10px] leading-4 text-ink-primary">
                 {JSON.stringify(run.toolParams, null, 2)}
               </pre>
             </details>
@@ -425,7 +825,7 @@ export default function FrontendRedesignStudio({
               className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-400/90 px-3.5 font-mono text-xs font-semibold text-black transition-colors hover:bg-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              {busy === "approve" ? "Approving…" : "Approve Package"}
+              {busy === "approve" ? copy.approving : copy.approve}
             </button>
             <button
               type="button"
@@ -434,7 +834,7 @@ export default function FrontendRedesignStudio({
               className="inline-flex h-9 items-center gap-2 rounded-lg border border-red-400/40 bg-red-400/10 px-3.5 font-mono text-xs font-semibold text-red-100 transition-colors hover:bg-red-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-              {busy === "rollback" ? "Rolling back…" : "Atomic Rollback"}
+              {busy === "rollback" ? copy.rollingBack : copy.rollback}
             </button>
           </div>
         </div>

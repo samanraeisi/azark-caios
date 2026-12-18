@@ -157,3 +157,23 @@ test("defense card is mounted only in the System security workspace", () => {
     /V2DefenseStatusCard/
   );
 });
+
+test("defense status card wires bilingual locale labels and pillar descriptions", () => {
+  const card = fs.readFileSync(
+    path.join(projectRoot, "components/system/V2DefenseStatusCard.tsx"),
+    "utf8"
+  );
+  assert.match(card, /useAzarkLocale/);
+  assert.match(card, /locale === "fa"/);
+  assert.match(card, /فعال/);
+  assert.match(card, /اجرای آزمایشی/);
+  assert.match(card, /در دسترس نیست/);
+  assert.match(card, /پایدار روی/);
+  assert.match(card, /mcp_hash_pinning/);
+  assert.match(card, /privacy_gate/);
+  assert.match(card, /ifc_policy_gate/);
+  assert.match(card, /flowsh_sandbox/);
+  assert.match(card, /living_memory/);
+  assert.match(card, /skill_router/);
+  assert.match(card, /nightly_evolution/);
+});

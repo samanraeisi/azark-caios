@@ -63,7 +63,7 @@ class RedesignStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target_slice: str = Field(min_length=1, max_length=240)
-    goal: str = Field(min_length=1, max_length=12000)
+    goal: str = Field(default="", max_length=12000)
     dry_run: StrictBool = True
 
     @field_validator("target_slice")
@@ -108,10 +108,8 @@ class RedesignStartRequest(BaseModel):
 
     @field_validator("goal")
     @classmethod
-    def goal_must_not_be_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("goal must not be blank.")
-        return value.strip()
+    def goal_trimmed(cls, value: str) -> str:
+        return (value or "").strip()
 
 
 class OwnerApprovalRequest(BaseModel):
@@ -145,12 +143,19 @@ def _get_api_state(request: Request) -> RedesignAPIState:
     return state
 
 
+DEFAULT_REDESIGN_GOAL = (
+    "Refine visual hierarchy, OKLCH design tokens, spacing, and WCAG 2.2 AA "
+    "contrast while preserving all Props and Hook contracts."
+)
+
+
 def _default_live_task_builder(body: RedesignStartRequest) -> RedesignTaskSpec:
+    goal = body.goal.strip() or DEFAULT_REDESIGN_GOAL
     return RedesignTaskSpec(
         domain_slice=body.target_slice,
-        proposal=body.goal,
-        design=body.goal,
-        tasks=[body.goal],
+        proposal=goal,
+        design=goal,
+        tasks=[goal],
     )
 
 
@@ -261,17 +266,32 @@ def _serialize_run(
     review = None
     if run.review_packet is not None:
         packet = run.review_packet
+        preserved_value = run.discovery.get("props_contracts_preserved")
         review = {
             "worktree_branch": str(run.discovery.get("worktree_branch") or f"detached/{run.worktree_id or 'unknown'}"),
             "worktree_id": run.worktree_id,
             "diff_hash": packet.raw_code_diff_sha256,
             "wcag_violations": packet.wcag_delta.after_violations,
-            "props_contracts_preserved": bool(run.locked_props_sha256),
+            "props_contracts_preserved": (
+                bool(preserved_value)
+                if isinstance(preserved_value, bool)
+                else bool(run.locked_props_sha256)
+            ),
             "iterations_used": len(run.verification_results),
             "raw_tool_params": run.discovery.get("raw_tool_params") or {},
+            "mode": str(run.discovery.get("mode") or ("dry_run" if request_data.dry_run else "live_edit")),
+            "model_used": run.discovery.get("model_used"),
+            "changed_files": list(run.discovery.get("changed_files") or []),
+            "diff_preview": str(run.discovery.get("diff_preview") or ""),
+            "diff_stats": dict(
+                run.discovery.get("diff_stats") or {"files": 0, "insertions": 0, "deletions": 0}
+            ),
             "before_after_preview": {
                 "before": packet.before_screenshot.asset_id,
                 "after": packet.after_screenshot.asset_id,
+                "before_image_url": run.discovery.get("before_image_url"),
+                "after_image_url": run.discovery.get("after_image_url"),
+                "capture_mode": str(run.discovery.get("capture_mode") or "static_diff_only"),
             },
             "can_rollback": bool(packet.atomic_rollback_handle),
         }
@@ -333,7 +353,11 @@ async def start_redesign_run(
             built = await built
         if not isinstance(built, RedesignTaskSpec):
             raise TypeError("Redesign task builder must return RedesignTaskSpec.")
-        run = await asyncio.to_thread(orchestrator.run, built)
+        _run_params = inspect.signature(orchestrator.run).parameters
+        if "dry_run" in _run_params:
+            run = await asyncio.to_thread(orchestrator.run, built, dry_run=body.dry_run)
+        else:
+            run = await asyncio.to_thread(orchestrator.run, built)
     except HTTPException:
         raise
     except (ValueError, TypeError) as exc:

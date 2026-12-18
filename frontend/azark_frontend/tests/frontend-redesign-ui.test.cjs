@@ -46,6 +46,7 @@ const {
   normalizeRedesignCatalog,
   normalizeRedesignEvent,
   normalizeRedesignRun,
+  startRedesignRun,
   approveRedesignRun,
   rollbackRedesignRun,
 } = require("../lib/redesign/client.ts");
@@ -217,6 +218,7 @@ test("redesign action BFF allowlists approve/rollback and rejects others with 40
   );
   assert.equal(valid.status, 200);
   assert.match(seen[0].url, /\/api\/v1\/redesign\/runs\/run-1\/approve$/);
+  assert.equal(seen[0].init.headers["X-AZARK-API-KEY"], "admin-key-for-local-test-only");
   assert.deepEqual(JSON.parse(seen[0].init.body), { confirm: true });
 
   const unauthenticated = await runActionRoute.POST(
@@ -301,11 +303,99 @@ test("run normalizer extracts the Level-2 HITL packet losslessly", () => {
   assert.equal(run.diffHash, "abc123def456");
   assert.equal(run.wcagViolations, 2);
   assert.equal(run.propsContractLocked, true);
+  assert.equal(run.mode, "dry_run");
   assert.equal(run.iterationsUsed, 2);
   assert.equal(run.iterationsMax, 3);
-  assert.deepEqual(run.preview, { before: "old layout", after: "new layout", summary: "header polish" });
+  assert.deepEqual(run.preview, {
+    before: "old layout",
+    after: "new layout",
+    summary: "header polish",
+    beforeArtifactId: "old layout",
+    afterArtifactId: "new layout",
+    beforeImageUrl: null,
+    afterImageUrl: null,
+    captureMode: null,
+  });
   assert.deepEqual(run.toolParams, { exact: true, steps: ["inspect", "patch"] });
   assert.equal(run.events[0].type, "HITL_REVIEW_READY");
+});
+
+test("run normalizer maps v2.4 live-edit HITL fields and preserved props contract", () => {
+  const run = normalizeRedesignRun({
+    run_id: "run-live",
+    status: "PENDING_OWNER_APPROVAL",
+    dry_run: false,
+    hitl_review: {
+      props_contracts_preserved: true,
+      props_contract_locked: false,
+      mode: "live_edit",
+      model_used: "azark-4b-artemis-textonly:latest",
+      changed_files: ["components/overview/Card.tsx", "components/overview/Card.test.tsx"],
+      diff_preview: "--- a/Card.tsx\n+++ b/Card.tsx\n-old\n+new\n",
+      diff_stats: { files: 2, insertions: 7, deletions: 3 },
+      before_after_preview: {
+        before: "before-artifact",
+        after: "after-artifact",
+        before_image_url: "data:image/png;base64,AAAA",
+        after_image_url: "/api/redesign/previews/after.png",
+        capture_mode: "live_playwright",
+      },
+    },
+  });
+
+  assert.equal(run.propsContractLocked, true);
+  assert.equal(run.mode, "live_edit");
+  assert.equal(run.dryRun, false);
+  assert.equal(run.modelUsed, "azark-4b-artemis-textonly:latest");
+  assert.deepEqual(run.changedFiles, [
+    "components/overview/Card.tsx",
+    "components/overview/Card.test.tsx",
+  ]);
+  assert.equal(run.diffPreview, "--- a/Card.tsx\n+++ b/Card.tsx\n-old\n+new\n");
+  assert.deepEqual(run.diffStats, { files: 2, insertions: 7, deletions: 3 });
+  assert.deepEqual(run.preview, {
+    before: "before-artifact",
+    after: "after-artifact",
+    summary: null,
+    beforeArtifactId: "before-artifact",
+    afterArtifactId: "after-artifact",
+    beforeImageUrl: "data:image/png;base64,AAAA",
+    afterImageUrl: "/api/redesign/previews/after.png",
+    captureMode: "live_playwright",
+  });
+
+  const liveFlagOnly = normalizeRedesignRun({ dry_run: false });
+  assert.equal(liveFlagOnly.mode, "live_edit");
+  assert.equal(liveFlagOnly.dryRun, false);
+});
+
+test("startRedesignRun sends live-edit mode and omits an empty optional goal", async () => {
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return {
+      ok: true,
+      status: 201,
+      json: async () => ({ run_id: "run-live", status: "PENDING_OWNER_APPROVAL" }),
+    };
+  };
+
+  const run = await startRedesignRun({
+    targetSlice: "components/overview",
+    goal: "   ",
+    dryRun: false,
+  });
+  assert.equal(run.runId, "run-live");
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    target_slice: "components/overview",
+    dry_run: false,
+  });
+
+  await startRedesignRun({ targetSlice: "components/overview" });
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    target_slice: "components/overview",
+    dry_run: true,
+  });
 });
 
 test("approve/rollback helpers post confirm:true through bffFetch", async () => {
@@ -357,7 +447,7 @@ test("client helpers surface degraded and backend error states cleanly", async (
   assert.equal(catalog.ready, true);
 });
 
-test("studio is mounted from Overview only, with HITL actions and no Persian script", () => {
+test("studio is mounted from Overview only and wires bilingual HITL copy", () => {
   const overview = fs.readFileSync(path.join(projectRoot, "components/overview/OverviewDashboard.tsx"), "utf8");
   assert.match(overview, /<FrontendRedesignStudio\s*\/>/);
 
@@ -373,6 +463,17 @@ test("studio is mounted from Overview only, with HITL actions and no Persian scr
   assert.match(studio, /Atomic Rollback/);
   assert.match(studio, /WCAG 2\.2 AA/);
   assert.match(studio, /diff_hash/);
+  assert.match(studio, /Dry-Run \(Blueprint\)/);
+  assert.match(studio, /Live Edit \(Artemis-4B\)/);
+  assert.match(studio, /isolated Git worktree; main is never modified/);
+  assert.match(studio, /Unified Diff/);
+  assert.match(studio, /dir="ltr"/);
+  assert.match(studio, /Static diff only/);
+  assert.match(studio, /safePreviewImageUrl/);
   assert.match(studio, /Raw tool parameters/);
-  assert.doesNotMatch(studio, /[\u0600-\u06FF]/);
+  assert.match(studio, /useAzarkLocale/);
+  assert.match(studio, /locale === "fa"/);
+  assert.match(studio, /استودیوی بازطراحی فرانت‌اند/);
+  assert.match(studio, /بازبینی انسانی سطح ۲ — نیازمند تأیید مالک/);
+  assert.match(studio, /dir=\{isFa \? "rtl" : "ltr"\}/);
 });
