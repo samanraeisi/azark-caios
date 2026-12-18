@@ -48,6 +48,10 @@ from core.security.ifc_lattice import (
 
 logger = logging.getLogger("AZARK.Security.PolicyGate")
 
+# Sentinel distinguishing "caller omitted ifc_engine" (default-on FlowEngine)
+# from an explicit ``ifc_engine=None`` opt-out (legacy backward compatibility).
+_IFC_ENGINE_DEFAULT: Any = object()
+
 
 def _record_approval_transition(connection: sqlite3.Connection, request: "StoredApprovalRequest") -> None:
     connection.execute(
@@ -472,12 +476,18 @@ class PolicyGate:
         registry: TrustedExecutionRegistry,
         store: PendingApprovalStore,
         event_bus: Optional[Any] = None,
-        ifc_engine: Optional[FlowEngine] = None,
+        ifc_engine: Any = _IFC_ENGINE_DEFAULT,
     ):
         self.registry = registry
         self.store = store
         self.event_bus = event_bus
-        self.ifc_engine = ifc_engine
+        # Default-on IFC: omitting the argument attaches a FlowEngine so IFC
+        # protection is active whenever an ifc_label/sink is supplied.
+        # Passing ``ifc_engine=None`` explicitly remains the legacy opt-out.
+        if ifc_engine is _IFC_ENGINE_DEFAULT:
+            self.ifc_engine: Optional[FlowEngine] = FlowEngine()
+        else:
+            self.ifc_engine = ifc_engine
         self.logger = logger
         self.step_up_challenges = StepUpChallengeStore()
         self.webauthn_public_keys: Dict[str, str | bytes] = {}
@@ -515,9 +525,11 @@ class PolicyGate:
         sink_policy: SinkPolicy,
         tagged_value: Optional[TaggedValue] = None,
     ) -> Optional[FlowDecision]:
-        """Evaluate an IFC flow decision if an engine is configured.
+        """Evaluate an IFC flow decision when an engine is attached.
 
-        Returns None when no IFC engine is attached (opt-in, backward compatible).
+        The default engine is attached unless the caller explicitly opted out
+        with ``ifc_engine=None`` (legacy behavior), in which case this
+        returns None.
         """
         if self.ifc_engine is None:
             return None

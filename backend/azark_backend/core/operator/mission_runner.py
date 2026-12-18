@@ -36,7 +36,9 @@ from core.security.founder_gate import (
     founder_gate_required,
     manifest_hash,
 )
+from core.security.flowsh_guard import FlowshCommandGuard, FlowshViolationError
 from core.security.policy_gate import PendingApprovalStore, PolicyGate
+from core.security.sandbox import ExecutionSandbox
 
 logger = logging.getLogger("AZARK.Operator.MissionRunner")
 
@@ -337,6 +339,21 @@ class AutonomousMissionRunner:
         self._stop_requested = False
 
         self.gate = PolicyGate(registry=TrustedExecutionRegistry(), store=PendingApprovalStore())
+        # Default-on Flowsh IFC: missions run shell commands through a guard
+        # pre-flight and carry a guard-backed ExecutionSandbox (best effort;
+        # a missing workspace never blocks runner construction).
+        self.flowsh_guard: Optional[FlowshCommandGuard] = None
+        self.sandbox: Optional[ExecutionSandbox] = None
+        try:
+            if self.repo_root.is_dir():
+                self.flowsh_guard = FlowshCommandGuard(self.repo_root)
+                self.sandbox = ExecutionSandbox(
+                    self.repo_root, flowsh_guard=self.flowsh_guard
+                )
+        except Exception as exc:  # wiring must never crash construction
+            logger.warning("Flowsh guard wiring unavailable (continuing): %s", exc)
+            self.flowsh_guard = None
+            self.sandbox = None
         self.controller = AutonomousNightlyController(
             repo_root=self.repo_root,
             allowed_branch_prefixes=ALLOWED_MISSION_PREFIXES,
@@ -527,8 +544,17 @@ class AutonomousMissionRunner:
     def _run_scoped_pytest(self, pytest_targets: List[str], timeout_sec: int = 120) -> Tuple[bool, str]:
         if not pytest_targets:
             return True, "[PASS] no pytest targets specified"
+        pytest_argv = [
+            sys.executable, "-m", "pytest", "-q", "--tb=short",
+            "-W", "ignore::DeprecationWarning", *pytest_targets,
+        ]
+        if self.flowsh_guard is not None:
+            try:
+                self.flowsh_guard.check(pytest_argv, cwd=self.backend_root)
+            except FlowshViolationError as exc:
+                return False, f"[FAIL] flowsh guard blocked pytest: {exc}"
         pt = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "--tb=short", "-W", "ignore::DeprecationWarning", *pytest_targets],
+            pytest_argv,
             cwd=str(self.backend_root),
             capture_output=True,
             text=True,

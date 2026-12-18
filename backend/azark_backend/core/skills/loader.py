@@ -221,7 +221,12 @@ class SkillRegistry:
         max_skills: int = 3,
         max_tokens: Optional[int] = None,
     ) -> List[SkillDefinition]:
-        """Selects the highest-signal skills matching query, tier, domain, and token budget."""
+        """Selects the highest-signal skills matching query, tier, domain, and token budget.
+
+        Hard anti-takeover budget: at most 3 active skills per turn, and at
+        most one skill per ``conflict_group`` (deterministic by score).
+        """
+        max_skills = max(1, min(int(max_skills), 3))
         q_lower = (query or "").lower()
         q_tokens = set(re.findall(r"[a-z0-9_]+|[\u0600-\u06ff]+", q_lower))
         budget = max_tokens
@@ -253,15 +258,21 @@ class SkillRegistry:
 
         selected: List[SkillDefinition] = []
         used_tokens = 0
+        seen_conflict_groups: set[str] = set()
         for _, skill in scored:
             est = skill.estimated_tokens
             if len(selected) >= max_skills:
                 break
+            conflict_group = str(getattr(skill, "conflict_group", "") or "").strip().lower()
+            if conflict_group and conflict_group in seen_conflict_groups:
+                continue
             if selected and (used_tokens + est) > budget:
                 continue
             if not selected and est > budget and tier.lower() in {"tiny", "fast"}:
                 continue
             selected.append(skill)
+            if conflict_group:
+                seen_conflict_groups.add(conflict_group)
             used_tokens += est
         return selected
 

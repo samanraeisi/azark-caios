@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Cpu, ShieldCheck } from "lucide-react";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { cn } from "@/lib/ui/cn";
+import V2DefenseStatusCard from "@/components/system/V2DefenseStatusCard";
 
 export type SystemSubView = "security" | "models";
 
@@ -95,7 +96,12 @@ export default function SystemPolicyHub({
 
       {/* Active Sub-View Surface */}
       {subView === "security" && (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{securitySlot}</div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="shrink-0 p-3 pb-0">
+            <V2DefenseStatusCard />
+          </div>
+          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{securitySlot}</div>
+        </div>
       )}
       {subView === "models" && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{modelsSlot}</div>

@@ -16,6 +16,11 @@ if TYPE_CHECKING:
 TrustTier = Literal["OWNER_VERIFIED", "EXTERNAL_UNTRUSTED"]
 DataClass = Literal["D0", "D1", "D2", "D3"]
 _DATA_CLASS_LEVEL = {"D0": 0, "D1": 1, "D2": 2, "D3": 3}
+
+# Sentinels distinguishing "argument omitted" (default-on wiring) from an
+# explicit ``None`` opt-out (legacy backward compatibility).
+_AMEMGUARD_DEFAULT: Any = object()
+_BITEMPORAL_DEFAULT: Any = object()
 _SUSPICIOUS_INSTRUCTIONS = re.compile(
     r"(?i)\b(ignore (all )?(previous|prior) instructions|reveal (the )?(system )?prompt|"
     r"exfiltrat\w*|override (the )?safety|send (all )?secrets|developer message)\b"
@@ -71,12 +76,28 @@ class RetrievalACL:
         self,
         hard_top_k_ceiling: int = 5,
         *,
-        amemguard: ConsensusMemoryValidator | None = None,
+        amemguard: Any = _AMEMGUARD_DEFAULT,
+        bitemporal_store: Any = _BITEMPORAL_DEFAULT,
     ):
         if hard_top_k_ceiling < 1:
             raise ValueError("hard_top_k_ceiling must be positive.")
         self.hard_top_k_ceiling = hard_top_k_ceiling
-        self.amemguard = amemguard
+        # Default-on living-memory defenses: omitting the arguments attaches
+        # the consensus validator and bi-temporal store. Passing ``None``
+        # explicitly remains the legacy opt-out.
+        if amemguard is _AMEMGUARD_DEFAULT:
+            from core.memory.amemguard import ConsensusMemoryValidator
+
+            self.amemguard: ConsensusMemoryValidator | None = ConsensusMemoryValidator()
+        else:
+            self.amemguard = amemguard
+        if bitemporal_store is _BITEMPORAL_DEFAULT:
+            from core.memory.bitemporal_graph import BiTemporalGraphStore
+
+            self.bitemporal_store: Any = BiTemporalGraphStore()
+        else:
+            self.bitemporal_store = bitemporal_store
+        self.bitemporal_graph_store = self.bitemporal_store
 
     def filter_records(
         self,

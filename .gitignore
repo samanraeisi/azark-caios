@@ -90,3 +90,7 @@ backend/azark_backend/native/azark_hwctl/target/
 !frontend/azark_frontend/components/models/
 !frontend/azark_frontend/components/models/**
 .serena/
+
+# Allow tracked Python package core/runtime/
+!backend/azark_backend/core/runtime/
+!backend/azark_backend/core/runtime/**
