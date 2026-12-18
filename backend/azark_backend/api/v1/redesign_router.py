@@ -145,24 +145,48 @@ def _get_api_state(request: Request) -> RedesignAPIState:
     return state
 
 
+def _default_live_task_builder(body: RedesignStartRequest) -> RedesignTaskSpec:
+    return RedesignTaskSpec(
+        domain_slice=body.target_slice,
+        proposal=body.goal,
+        design=body.goal,
+        tasks=[body.goal],
+    )
+
+
 def get_redesign_orchestrator(request: Request) -> FrontendRedesignOrchestrator:
     orchestrator = getattr(request.app.state, "frontend_redesign_orchestrator", None)
-    if orchestrator is None or not callable(getattr(orchestrator, "run", None)):
+    if orchestrator is not None and callable(getattr(orchestrator, "run", None)):
+        return orchestrator
+    # Default live adapter: real isolated-worktree execution, fail-closed
+    # (503) whenever git/repo discovery is unavailable — never fabricated.
+    try:
+        from core.redesign.live_adapter import (
+            LiveAdapterUnavailableError,
+            LiveWorktreeRedesignAdapter,
+        )
+
+        adapter = LiveWorktreeRedesignAdapter()
+    except LiveAdapterUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Frontend redesign adapters are not configured.",
-        )
-    return orchestrator
+        ) from exc
+    except Exception as exc:
+        logger.exception("Live redesign adapter unavailable.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Frontend redesign adapters are not configured.",
+        ) from exc
+    request.app.state.frontend_redesign_orchestrator = adapter
+    return adapter  # type: ignore[return-value]
 
 
 def get_redesign_task_builder(request: Request) -> TaskBuilder:
     builder = getattr(request.app.state, "redesign_task_builder", None)
-    if not callable(builder):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Frontend redesign task builder is not configured.",
-        )
-    return builder
+    if callable(builder):
+        return builder
+    return _default_live_task_builder
 
 
 def _catalog_payload() -> dict[str, Any]:
@@ -238,13 +262,13 @@ def _serialize_run(
     if run.review_packet is not None:
         packet = run.review_packet
         review = {
-            "worktree_branch": f"detached/{run.worktree_id or 'unknown'}",
+            "worktree_branch": str(run.discovery.get("worktree_branch") or f"detached/{run.worktree_id or 'unknown'}"),
             "worktree_id": run.worktree_id,
             "diff_hash": packet.raw_code_diff_sha256,
             "wcag_violations": packet.wcag_delta.after_violations,
             "props_contracts_preserved": bool(run.locked_props_sha256),
             "iterations_used": len(run.verification_results),
-            "raw_tool_params": {},
+            "raw_tool_params": run.discovery.get("raw_tool_params") or {},
             "before_after_preview": {
                 "before": packet.before_screenshot.asset_id,
                 "after": packet.after_screenshot.asset_id,
