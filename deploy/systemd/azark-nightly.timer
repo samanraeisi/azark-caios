@@ -1,0 +1,28 @@
+# AZARK OS — Nightly Autonomous Evolution timer (systemd --user, v1.5)
+#
+# Install notes (per-user, no sudo, no system files touched):
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/systemd/azark-nightly.service deploy/systemd/azark-nightly.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now azark-nightly.timer
+#   systemctl --user list-timers --all
+#
+# The unit is fully portable: every path is anchored at %h in the matching
+# .service file; this timer references the unit by name only. Zero hardcoded
+# /home/azarksama paths.
+#
+# Fires daily at 03:30:00. Persistent=false means a missed window is NOT
+# made up on boot (nightly evolution is intentionally best-effort and
+# owner-gated, never a catch-up surge).
+
+[Unit]
+Description=Run AZARK OS Nightly Autonomous Evolution daily at 03:30
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+AccuracySec=1min
+Persistent=false
+Unit=azark-nightly.service
+
+[Install]
+WantedBy=timers.target

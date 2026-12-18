@@ -1,0 +1,60 @@
+# AZARK OS — Portable Nightly Autonomous Evolution (systemd --user unit, v1.5)
+#
+# Install (per-user, no sudo, no system files touched):
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/systemd/azark-nightly.service ~/.config/systemd/user/
+#   cp deploy/systemd/azark-nightly.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now azark-nightly.timer
+#   systemctl --user status azark-nightly.service
+#   journalctl --user -u azark-nightly.service -f
+#
+# The unit is fully portable: every path is anchored at %h (the invoking
+# user's home), so it works for any user with the checkout at ~/AZARK-core.
+# If the checkout lives elsewhere, edit the %h/AZARK-core prefixes in
+# WorkingDirectory/ExecStart.
+#
+# Fail-closed safe default: the pipeline runs in --dry-run mode (gate +
+# read-only architect proposal only, no mutation). Autonomous evolution is
+# performed ONLY when AZARK_NIGHTLY_EVOLUTION_ENABLED=1 is set explicitly,
+# e.g. via %h/.config/azark/azark.env or an environment override. The unit
+# itself defaults the variable to 0 and never auto-merges to main — verified
+# bundles are parked in PENDING_FOUNDER_APPROVAL for FounderGate Ed25519
+# signing.
+#
+# All tests run 100% offline. No /etc, no sudo, no live services touched.
+
+[Unit]
+Description=AZARK OS Nightly Autonomous Evolution (v1.5, fail-closed, dry-run by default)
+Documentation=file:%h/AZARK-core/backend/azark_backend/core/evolution/nightly_pipeline.py
+After=network-online.target
+Wants=network-online.target
+# The pipeline's SleepGate independently enforces AC power, idle, thermal, and
+# load preconditions; this unit does not require persistent network.
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/azark/azark.env
+Environment=AZARK_HOME=%h/AZARK-core
+Environment=AZARK_NIGHTLY_EVOLUTION_ENABLED=0
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=%h/AZARK-core/backend/azark_backend
+# --dry-run is the safe default. To enable real evolution set
+# AZARK_NIGHTLY_EVOLUTION_ENABLED=1 (the pipeline refuses to execute otherwise).
+ExecStart=%h/AZARK-core/backend/azark_backend/.venv/bin/python -m core.evolution.nightly_pipeline --dry-run
+
+# Resource governance: low priority, bounded memory, best-effort IO.
+Nice=15
+MemoryHigh=3G
+MemoryMax=4G
+CPUWeight=100
+IOSchedulingClass=best-effort
+TimeoutStartSec=28800
+StandardOutput=journal
+StandardError=journal
+
+# No automatic restart: nightly evolution is a one-shot, owner-gated operation.
+Restart=no
+
+[Install]
+WantedBy=timers.target

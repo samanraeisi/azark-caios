@@ -94,6 +94,12 @@ class PersistentLearningRepository:
             if temporary_path is not None and temporary_path.exists():
                 temporary_path.unlink()
 
+    def get_artifact(self, artifact_id: str) -> Optional[LearningArtifact]:
+        return next((a for a in self.get_all() if a.id == artifact_id), None)
+
+    def list_artifacts(self) -> List[LearningArtifact]:
+        return self.get_all()
+
     def save(self, artifact: LearningArtifact) -> None:
         with self._exclusive_file_lock():
             items = self._load_all()
@@ -180,6 +186,10 @@ def record_ci_outcome(
     suites_count: int,
     passed_count: int,
     store_path: Path = DEFAULT_STORE_PATH,
+    fix_summary: str = "",
+    commit_sha: str = "",
+    failure_artifact_id: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
 ) -> LearningArtifact:
     repo = PersistentLearningRepository(store_path=store_path)
     log_text = ""
@@ -189,6 +199,15 @@ def record_ci_outcome(
 
     trace_id = f"ci-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:6]}"
     failed_nodes = re.findall(r"^FAILED\s+([^\s]+)", log_text, flags=re.MULTILINE)
+    trajectory_fields: Dict[str, Any] = {}
+    if fix_summary.strip():
+        trajectory_fields["fix_summary"] = fix_summary.strip()
+    if commit_sha.strip():
+        trajectory_fields["commit_sha"] = commit_sha.strip()
+    if failure_artifact_id.strip():
+        trajectory_fields["failure_artifact_id"] = failure_artifact_id.strip()
+    if metadata:
+        trajectory_fields["metadata"] = dict(metadata)
 
     if exit_code != 0:
         summary_nodes = ", ".join(failed_nodes[:5]) if failed_nodes else "pytest invariant check"
@@ -201,6 +220,9 @@ def record_ci_outcome(
                 "branch": branch,
                 "duration_sec": duration_sec,
                 "failed_nodes": failed_nodes[:10],
+                "suites_count": suites_count,
+                "passed_count": passed_count,
+                **trajectory_fields,
             },
             confidence=LearningConfidence.OBSERVED,
             context=f"branch={branch};suites={suites_count}",
@@ -220,15 +242,100 @@ def record_ci_outcome(
                 "duration_sec": duration_sec,
                 "suites_count": suites_count,
                 "passed_count": passed_count,
+                "failed_nodes": failed_nodes[:10],
+                **trajectory_fields,
             },
             confidence=LearningConfidence.VALIDATED,
             context=f"branch={branch};suites={suites_count}",
             observation=f"All {passed_count} invariants passed across {suites_count} suites in {duration_sec}s on '{branch}'.",
             inference=f"Verified stable baseline on '{branch}' ({passed_count} passed / {duration_sec}s).",
-            recommended_action="Maintain green test baseline before merging or deploying daily release.",
+            recommended_action=(
+                fix_summary.strip()
+                if fix_summary.strip()
+                else "Maintain green test baseline before merging or deploying daily release."
+            ),
             validation_status=LearningState.PENDING_VALIDATION,
         )
 
+    repo.save(artifact)
+    return artifact
+
+
+def record_ci_fix_outcome(
+    *,
+    failure_artifact_id: str,
+    exit_code: int,
+    pytest_log_path: str,
+    branch: str,
+    duration_sec: str,
+    suites_count: int,
+    passed_count: int,
+    fix_summary: str,
+    store_path: Path = DEFAULT_STORE_PATH,
+    commit_sha: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+) -> LearningArtifact:
+    """Record a *verified* test failure -> fix trajectory.
+
+    Fail-closed: requires a green CI run (``exit_code == 0``), an existing
+    failure/anti-pattern artifact with evidence, and a concrete fix summary.
+    The resulting SUCCESS_PATTERN artifact still starts in PENDING_VALIDATION
+    and must be explicitly approved before CompoundEngine may draft skills.
+    """
+    if exit_code != 0:
+        raise ValueError("Verified fix trajectory requires exit_code == 0.")
+    fix_summary = (fix_summary or "").strip()
+    if not fix_summary:
+        raise ValueError("Verified fix trajectory requires a non-empty fix_summary.")
+    repo = PersistentLearningRepository(store_path=store_path)
+    failure = next((a for a in repo.get_all() if a.id == failure_artifact_id), None)
+    if failure is None:
+        raise KeyError(f"Failure artifact '{failure_artifact_id}' does not exist.")
+    if failure.type not in (LearningType.ANTI_PATTERN, LearningType.FAILURE_MODE):
+        raise ValueError(
+            f"Artifact '{failure_artifact_id}' is {failure.type.value}, not a failure artifact."
+        )
+    if not failure.evidence:
+        raise ValueError(f"Failure artifact '{failure_artifact_id}' has no evidence to verify against.")
+
+    log_text = ""
+    p = Path(pytest_log_path)
+    if p.exists():
+        log_text = p.read_text(encoding="utf-8", errors="ignore")
+    failed_nodes = re.findall(r"^FAILED\s+([^\s]+)", log_text, flags=re.MULTILINE)
+    if not failed_nodes:
+        failed_nodes = [str(n) for n in (failure.evidence.get("failed_nodes") or []) if str(n)]
+    summary_nodes = ", ".join(failed_nodes[:5]) if failed_nodes else "pytest invariant check"
+    trace_id = f"ci-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:6]}"
+    evidence: Dict[str, Any] = {
+        "exit_code": 0,
+        "branch": branch,
+        "duration_sec": duration_sec,
+        "suites_count": suites_count,
+        "passed_count": passed_count,
+        "failed_nodes": failed_nodes[:10],
+        "fixed_failure_id": failure.id,
+        "fix_summary": fix_summary,
+    }
+    if commit_sha.strip():
+        evidence["commit_sha"] = commit_sha.strip()
+    if metadata:
+        evidence["metadata"] = dict(metadata)
+    artifact = LearningArtifact(
+        id=f"LRN-CI-{uuid4().hex[:8].upper()}",
+        type=LearningType.SUCCESS_PATTERN,
+        source_execution_trace=trace_id,
+        evidence=evidence,
+        confidence=LearningConfidence.VALIDATED,
+        context=f"branch={branch};suites={suites_count}",
+        observation=(
+            f"Verified fix in {passed_count} passing tests on '{branch}' resolves "
+            f"failure {failure.id} ({summary_nodes})."
+        ),
+        inference=f"Fixing {summary_nodes} with '{fix_summary}' restored the green test invariant.",
+        recommended_action=fix_summary,
+        validation_status=LearningState.PENDING_VALIDATION,
+    )
     repo.save(artifact)
     return artifact
 

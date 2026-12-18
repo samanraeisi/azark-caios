@@ -28,6 +28,8 @@ class SkillDefinition(BaseModel):
     source: str = "azark-native"
     path: str = ""
     body: str = ""
+    phase: str = "general"
+    conflict_group: str = ""
 
     @property
     def estimated_tokens(self) -> int:
@@ -150,14 +152,22 @@ def parse_skill_markdown_raw(
         "source": str(meta.get("source", "azark-native")),
         "path": effective_path_str,
         "body": body,
+        "phase": str(meta.get("phase") or "general").strip().lower(),
+        "conflict_group": str(meta.get("conflict_group") or "").strip().lower(),
     }
 
 
 def parse_skill_markdown(text: str, path: Optional[Path] = None) -> SkillDefinition:
-    """Parses standard AgentSkills.io / SKILL.md (YAML frontmatter + Markdown body)."""
+    """Parses standard AgentSkills.io / SKILL.md (YAML frontmatter + Markdown body).
+
+    Optional v1.5 fields ``phase`` and ``conflict_group`` default safely for
+    every pre-existing SKILL.md that omits them.
+    """
     default_name = path.parent.name if path else "unnamed_skill"
     path_str = str(path) if path else ""
-    raw = parse_skill_markdown_raw(text, default_name=default_name, path_str=path_str)
+    raw = dict(parse_skill_markdown_raw(text, default_name=default_name, path_str=path_str))
+    raw["phase"] = str(raw.get("phase") or "general").strip().lower()
+    raw["conflict_group"] = str(raw.get("conflict_group") or "").strip().lower()
     return SkillDefinition(**raw)
 
 
