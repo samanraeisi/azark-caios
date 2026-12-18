@@ -5,10 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from core.memory.amemguard import AMemGuardVerdict, ConsensusMemoryValidator
 
 TrustTier = Literal["OWNER_VERIFIED", "EXTERNAL_UNTRUSTED"]
 DataClass = Literal["D0", "D1", "D2", "D3"]
@@ -47,7 +50,13 @@ class MemoryRecord(BaseModel):
     source_origin: str
     trust_tier: TrustTier
     data_class: DataClass
+    subject: str | None = None
+    predicate: str | None = None
+    object_value: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    valid_from: datetime | None = None
+    invalid_at: datetime | None = None
+    expired_at: datetime | None = None
     status: Literal["active", "quarantined", "deleted"] = "active"
 
 
@@ -58,10 +67,16 @@ class MemoryWriteRejected(ValueError):
 class RetrievalACL:
     """Applies owner, project, trust, class, and fan-out checks on every retrieval."""
 
-    def __init__(self, hard_top_k_ceiling: int = 5):
+    def __init__(
+        self,
+        hard_top_k_ceiling: int = 5,
+        *,
+        amemguard: ConsensusMemoryValidator | None = None,
+    ):
         if hard_top_k_ceiling < 1:
             raise ValueError("hard_top_k_ceiling must be positive.")
         self.hard_top_k_ceiling = hard_top_k_ceiling
+        self.amemguard = amemguard
 
     def filter_records(
         self,
@@ -96,8 +111,58 @@ class RetrievalACL:
         self,
         records: Iterable[MemoryRecord],
         context: MemoryAccessContext | None,
+        *,
+        critical_operation: bool = False,
     ) -> list[MemoryRecord]:
-        return self.filter_records(records, context)
+        return self.retrieve_with_verdict(
+            records,
+            context,
+            critical_operation=critical_operation,
+        ).admitted_records
+
+    def retrieve_with_verdict(
+        self,
+        records: Iterable[MemoryRecord],
+        context: MemoryAccessContext | None,
+        *,
+        critical_operation: bool = False,
+        authoritative_facts: Sequence[Any] = (),
+    ) -> AMemGuardVerdict:
+        filtered = self.filter_records(records, context)
+        if self.amemguard is not None:
+            return self.amemguard.validate(
+                filtered,
+                critical_operation=critical_operation,
+                authoritative_facts=authoritative_facts,
+            )
+        from core.memory.amemguard import (
+            AMemGuardAuditEvent,
+            AMemGuardVerdict,
+            MemoryConsensusError,
+        )
+
+        if critical_operation:
+            verdict = AMemGuardVerdict(
+                admitted_records=[],
+                quarantined_records=[],
+                consensus_score=0.0,
+                attack_indicators=["validator_not_configured"],
+                audit_log=[
+                    AMemGuardAuditEvent(
+                        event="critical_retrieval_rejected",
+                        indicator_codes=("validator_not_configured",),
+                    )
+                ],
+                critical_rejected=True,
+            )
+            raise MemoryConsensusError(verdict)
+        return AMemGuardVerdict(
+            admitted_records=filtered,
+            quarantined_records=[],
+            consensus_score=1.0 if filtered else 0.0,
+            attack_indicators=[],
+            audit_log=[AMemGuardAuditEvent(event="acl_filtered")],
+        )
 
 
 class MemoryWriteGate:
@@ -160,9 +225,16 @@ class MemoryWriteGate:
         records: Sequence[MemoryRecord],
         *,
         target_trust_tier: TrustTier,
+        amemguard: ConsensusMemoryValidator | None = None,
     ) -> str:
         if not records:
             raise MemoryWriteRejected("Cannot compact an empty record set.")
+        if any(record.status != "active" for record in records):
+            raise MemoryWriteRejected("Quarantined or inactive records cannot be compacted.")
+        if amemguard is not None and any(
+            record.record_id in amemguard.quarantined_ids for record in records
+        ):
+            raise MemoryWriteRejected("A-MemGuard quarantined records cannot be compacted.")
         if target_trust_tier == "OWNER_VERIFIED" and any(
             record.trust_tier != "OWNER_VERIFIED" for record in records
         ):

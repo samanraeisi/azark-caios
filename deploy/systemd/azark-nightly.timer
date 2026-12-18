@@ -9,7 +9,7 @@
 #
 # The unit is fully portable: every path is anchored at %h in the matching
 # .service file; this timer references the unit by name only. Zero hardcoded
-# /home/azarksama paths.
+# <user-home> paths.
 #
 # Fires daily at 03:30:00. Persistent=false means a missed window is NOT
 # made up on boot (nightly evolution is intentionally best-effort and

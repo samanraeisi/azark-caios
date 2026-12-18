@@ -35,6 +35,16 @@ from core.security.webauthn_gate import (
     verify_totp_typed,
     verify_webauthn_assertion,
 )
+from core.security.ifc_lattice import (
+    ArgumentConstraint,
+    ArgumentDecision,
+    ArgumentPolicyEvaluator,
+    FlowDecision,
+    FlowEngine,
+    IFCLabel,
+    SinkPolicy,
+    TaggedValue,
+)
 
 logger = logging.getLogger("AZARK.Security.PolicyGate")
 
@@ -457,10 +467,17 @@ def _flatten_policy_strings(obj: Any) -> List[str]:
 
 class PolicyGate:
     """Authoritative Policy Gate enforcing cryptographic action-bound security contracts."""
-    def __init__(self, registry: TrustedExecutionRegistry, store: PendingApprovalStore, event_bus: Optional[Any] = None):
+    def __init__(
+        self,
+        registry: TrustedExecutionRegistry,
+        store: PendingApprovalStore,
+        event_bus: Optional[Any] = None,
+        ifc_engine: Optional[FlowEngine] = None,
+    ):
         self.registry = registry
         self.store = store
         self.event_bus = event_bus
+        self.ifc_engine = ifc_engine
         self.logger = logger
         self.step_up_challenges = StepUpChallengeStore()
         self.webauthn_public_keys: Dict[str, str | bytes] = {}
@@ -491,11 +508,66 @@ class PolicyGate:
         fingerprint = compute_action_fingerprint(server_id, request.tool_name, arguments)
         return server_id, tier, reason, fingerprint
 
-    def create_step_up_challenge(self, request: StoredApprovalRequest):
-        """Create a challenge only for a high-impact pending action."""
+    # ------------------------------------------------------------------ IFC
+    def evaluate_ifc_flow(
+        self,
+        ifc_label: IFCLabel,
+        sink_policy: SinkPolicy,
+        tagged_value: Optional[TaggedValue] = None,
+    ) -> Optional[FlowDecision]:
+        """Evaluate an IFC flow decision if an engine is configured.
+
+        Returns None when no IFC engine is attached (opt-in, backward compatible).
+        """
+        if self.ifc_engine is None:
+            return None
+        return self.ifc_engine.evaluate_flow(ifc_label, sink_policy, tagged_value)
+
+    def _audit_ifc(
+        self,
+        request_id: str,
+        decision: str,
+        reason: str,
+        ifc_label: IFCLabel,
+        sink_tag: str,
+    ) -> None:
+        """Record a structured IFC audit entry without logging raw secrets."""
+        safe_reason = reason.replace("\n", " ").replace("\r", " ")[:200]
+        self.logger.info(
+            "IFC audit request_id=%s decision=%s sink=%s confidentiality=%s integrity=%s "
+            "provenance=%s reason=%s",
+            request_id,
+            decision,
+            sink_tag,
+            ifc_label.confidentiality.value,
+            ifc_label.integrity.value,
+            ",".join(ifc_label.provenance) if ifc_label.provenance else "unknown",
+            safe_reason,
+        )
+
+    def create_step_up_challenge(
+        self,
+        request: StoredApprovalRequest,
+        *,
+        ifc_label: Optional[IFCLabel] = None,
+        sink_policy: Optional[SinkPolicy] = None,
+        tagged_value: Optional[TaggedValue] = None,
+    ):
+        """Create a challenge only for a high-impact pending action.
+
+        IFC fail-closed: when an engine is configured and the labelled flow to the
+        sink is denied, no challenge is created.
+        """
         _, tier, _, fingerprint = self.get_action_risk(request)
         if tier != RiskTier.HIGH_IMPACT:
             return None
+        if self.ifc_engine is not None and ifc_label is not None and sink_policy is not None:
+            decision = self.ifc_engine.evaluate_flow(ifc_label, sink_policy, tagged_value)
+            if decision is not None and decision.decision == "DENY":
+                self._audit_ifc(
+                    request.request_id, decision.decision, decision.reason, ifc_label, sink_policy.sink_tag
+                )
+                return None
         return self.step_up_challenges.create(request.request_id, fingerprint)
 
     def register_webauthn_credential(self, credential_id: str, public_key: str | bytes) -> None:
@@ -602,7 +674,11 @@ class PolicyGate:
         action: str,
         task_id: Optional[str] = None,
         decided_by: str = "operator",
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        *,
+        ifc_label: Optional[IFCLabel] = None,
+        sink_policy: Optional[SinkPolicy] = None,
+        tagged_value: Optional[TaggedValue] = None,
     ) -> Optional[ApprovalGrant]:
         """
         Safely processes an operator decision:
@@ -635,6 +711,20 @@ class PolicyGate:
             if risk_tier == RiskTier.HIGH_IMPACT and not self._consume_step_up_authorization(req):
                 self.logger.warning("PolicyGate: High-impact request '%s' is missing verified step-up proof.", request_id)
                 return None
+
+            # IFC fail-closed: deny approval when the labelled flow violates the sink policy.
+            if self.ifc_engine is not None and ifc_label is not None and sink_policy is not None:
+                flow = self.ifc_engine.evaluate_flow(ifc_label, sink_policy, tagged_value)
+                if flow is not None and flow.decision == "DENY":
+                    self._audit_ifc(
+                        request_id, flow.decision, flow.reason, ifc_label, sink_policy.sink_tag
+                    )
+                    self.logger.warning("PolicyGate: IFC flow denied for request '%s'.", request_id)
+                    return None
+                if flow is not None and flow.requires_step_up:
+                    self._audit_ifc(
+                        request_id, flow.decision, flow.reason, ifc_label, sink_policy.sink_tag
+                    )
 
             if not req.action_fingerprint:
                 self.logger.error(f"PolicyGate: Request '{request_id}' is missing cryptographic action fingerprint.")
