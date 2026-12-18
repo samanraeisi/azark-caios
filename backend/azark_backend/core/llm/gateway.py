@@ -7,9 +7,14 @@ with zero silent cloud or Ollama fallback.
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from core.llm.providers.airllm_provider import AirLLMProfileProvider, AirLLMProvider
+from core.security.privacy_gate import (
+    EgressMode,
+    PrivacyEgressBlockedError,
+    PrivacyGate,
+)
 
 logger = logging.getLogger("AZARK.ModelGateway")
 
@@ -29,11 +34,24 @@ class UniversalLLMProvider(BaseLLMProvider):
         self,
         airllm_provider: Optional[AirLLMProvider] = None,
         profile: str = "fast",
+        *,
+        privacy_gate: Optional[PrivacyGate] = None,
+        target_provider: str = "local-airllm",
+        mode: EgressMode = EgressMode.LOCAL_ONLY,
+        explicit_opt_in: bool = False,
+        local_available: bool = True,
+        remote_fallback: Optional[Callable[..., Any]] = None,
     ) -> None:
         self.engine = "airllm"
         self.profile = profile
         self._shared_provider = airllm_provider or AirLLMProvider()
         self.llm: AirLLMProfileProvider = self._shared_provider.for_profile(profile)
+        self._privacy_gate = privacy_gate or PrivacyGate()
+        self._target_provider = target_provider
+        self._mode = mode
+        self._explicit_opt_in = explicit_opt_in
+        self._local_available = local_available
+        self._remote_fallback = remote_fallback
         logger.info("UniversalLLMProvider initialized in strict AirLLM-only mode (profile=%s)", profile)
 
     async def generate(
@@ -41,9 +59,68 @@ class UniversalLLMProvider(BaseLLMProvider):
         prompt: str,
         system_prompt: str = "",
         options: Optional[dict[str, Any]] = None,
+        *,
+        privacy_gate: Optional[PrivacyGate] = None,
+        target_provider: Optional[str] = None,
+        mode: Optional[EgressMode] = None,
+        explicit_opt_in: Optional[bool] = None,
+        local_available: Optional[bool] = None,
     ) -> str:
-        return await self.llm.generate(
-            prompt=prompt,
-            system_prompt=system_prompt,
-            options=options,
+        gate = privacy_gate or self._privacy_gate
+        target = target_provider or self._target_provider
+        egress_mode = mode or self._mode
+        opt_in = self._explicit_opt_in if explicit_opt_in is None else explicit_opt_in
+        local_ok = self._local_available if local_available is None else local_available
+
+        combined = f"{prompt}\n\n{system_prompt}" if system_prompt else prompt
+        decision = gate.evaluate(
+            combined,
+            target,
+            egress_mode,
+            opt_in,
+            local_available=local_ok,
         )
+
+        effective_prompt = prompt
+        effective_system = system_prompt
+        token_map: Optional[dict[str, str]] = None
+        if decision.requires_restoration and decision.pseudonymized_payload is not None:
+            parts = [prompt]
+            if system_prompt:
+                parts.append(system_prompt)
+            redacted_parts, token_map = gate.pseudonymize_parts(parts)
+            effective_prompt = redacted_parts[0]
+            if len(redacted_parts) > 1:
+                effective_system = redacted_parts[1]
+
+        try:
+            raw = await self.llm.generate(
+                prompt=effective_prompt,
+                system_prompt=effective_system,
+                options=options,
+            )
+        except Exception as exc:
+            # Zero silent cloud fallback: a local runtime failure must never be
+            # silently rerouted to a remote provider.
+            if self._remote_fallback is None:
+                raise
+            if (
+                egress_mode in (EgressMode.APPROVED_REMOTE, EgressMode.EXPLICIT_OPT_IN)
+                and opt_in
+                and target not in ("local-airllm", "ollama", "local", "airllm")
+            ):
+                logger.warning("Local runtime failed; using explicitly approved remote fallback.")
+                raw = await self._remote_fallback(
+                    prompt=effective_prompt,
+                    system_prompt=effective_system,
+                    options=options,
+                )
+            else:
+                logger.error("Local runtime failed; refusing silent cloud fallback.")
+                raise PrivacyEgressBlockedError(
+                    "Local runtime unavailable/failed; zero silent cloud fallback enforced."
+                ) from exc
+
+        if token_map and isinstance(raw, str):
+            raw = gate.restore(raw, token_map)
+        return raw

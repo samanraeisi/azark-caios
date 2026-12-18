@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Optional, Tuple
@@ -64,6 +65,28 @@ class FounderApprovalArtifact(BaseModel):
 
     def signing_payload(self) -> bytes:
         """Returns the canonical UTF-8 payload covered by the founder signature."""
+        payload = self.model_dump(mode="json", exclude={"signature"})
+        return json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+
+class ChainedFounderCommitGrant(BaseModel):
+    """Process-local commit grant chained to a consumed Founder-approved write."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mission_id: str = Field(min_length=1, max_length=256)
+    protected_paths: Tuple[str, ...]
+    manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    phases: Tuple[str, ...]
+    approval_nonce: UUID
+    signature: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    def signing_payload(self) -> bytes:
         payload = self.model_dump(mode="json", exclude={"signature"})
         return json.dumps(
             payload,
@@ -158,6 +181,7 @@ class FounderGate:
         self.registry = registry
         self.public_key = public_key
         self.founder_id = founder_id
+        self._lifecycle_key = secrets.token_bytes(32)
 
     @classmethod
     def from_env(cls, registry: TrustedExecutionRegistry) -> "FounderGate":
@@ -235,6 +259,85 @@ class FounderGate:
 
         self._audit(action, target_scope, artifact.grant_id, "denied")
         return False, reason
+
+    def issue_chained_commit_grant(
+        self,
+        artifact_value: Any,
+        *,
+        action: str,
+        target_scope: str,
+        action_fingerprint: str,
+        expected_manifest_hash: str,
+        mission_id: str,
+    ) -> Tuple[Optional[ChainedFounderCommitGrant], Optional[str]]:
+        """Chains commit authority to a successfully verified Founder-approved write."""
+        valid, error = self.verify_and_consume(
+            artifact_value,
+            action=action,
+            target_scope=target_scope,
+            action_fingerprint=action_fingerprint,
+            expected_manifest_hash=expected_manifest_hash,
+            consume=False,
+        )
+        if not valid:
+            return None, error
+        try:
+            artifact = (
+                artifact_value
+                if isinstance(artifact_value, FounderApprovalArtifact)
+                else FounderApprovalArtifact.model_validate(artifact_value)
+            )
+        except ValidationError:
+            return None, "Founder approval is missing or malformed."
+        unsigned = ChainedFounderCommitGrant(
+            mission_id=mission_id,
+            protected_paths=(target_scope,),
+            manifest_hash=expected_manifest_hash,
+            phases=("write", "verify", "commit"),
+            approval_nonce=artifact.grant_id,
+            signature="0" * 64,
+        )
+        signature = hmac.new(
+            self._lifecycle_key,
+            unsigned.signing_payload(),
+            hashlib.sha256,
+        ).hexdigest()
+        return unsigned.model_copy(update={"signature": signature}), None
+
+    def verify_chained_commit_grant(
+        self,
+        grant: Any,
+        *,
+        mission_id: str,
+        protected_path: str,
+        expected_manifest_hash: str,
+    ) -> Tuple[bool, Optional[str]]:
+        """Verifies the process-local chained grant and exact lifecycle bindings."""
+        try:
+            parsed = (
+                grant
+                if isinstance(grant, ChainedFounderCommitGrant)
+                else ChainedFounderCommitGrant.model_validate(grant)
+            )
+        except ValidationError:
+            return False, "Chained Founder commit grant is missing or malformed."
+        if (
+            parsed.mission_id != mission_id
+            or parsed.protected_paths != (protected_path,)
+            or parsed.phases != ("write", "verify", "commit")
+            or not hmac.compare_digest(parsed.manifest_hash, expected_manifest_hash)
+        ):
+            return False, "Chained Founder commit grant scope or manifest does not match."
+        expected_signature = hmac.new(
+            self._lifecycle_key,
+            parsed.model_copy(update={"signature": "0" * 64}).signing_payload(),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(parsed.signature, expected_signature):
+            return False, "Chained Founder commit grant signature is invalid."
+        if not self.registry.consume_once("founder_commit", str(parsed.approval_nonce)):
+            return False, "Chained Founder commit grant has already been consumed."
+        return True, None
 
     @staticmethod
     def _audit(

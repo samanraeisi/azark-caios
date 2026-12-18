@@ -35,16 +35,30 @@ The loop only starts when explicitly enabled: ``AZARK_24X7_WORKER_ENABLED``
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from core.notifications.ntfy_notifier import notify_pending_approval
+from core.operator.durable_queue import (
+    AtomicJsonMissionStore,
+    DurableMissionStore,
+    PostgresMissionStore,
+    STEP_COMPLETED,
+    STEP_FAILED,
+    STEP_PENDING,
+    StepCheckpoint,
+    create_durable_store,
+    default_atomic_json_path,
+    make_checkpoint,
+    upsert_checkpoint,
+)
 from core.operator.mission_runner import (
     AutonomousMissionRunner,
     MissionReport,
@@ -72,14 +86,34 @@ def worker_enabled_from_env(env: Optional[Dict[str, str]] = None) -> bool:
 
 def default_queue_path() -> Path:
     """Durable queue store path (env override, else per-user data dir)."""
-    explicit = os.getenv("AZARK_MISSION_QUEUE_PATH", "").strip()
-    if explicit:
-        return Path(explicit).expanduser()
-    return Path.home() / ".local" / "share" / "azark-core" / "mission_queue.json"
+    return default_atomic_json_path()
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _run_coro_sync(coro: Any) -> Any:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    raise RuntimeError(
+        "Async durable store cannot be used from a running event loop via the sync API; "
+        "await the async worker method instead."
+    )
+
+
+class StepApprovalRequired(Exception):
+    """Raised by a step to pause fail-closed in PENDING_APPROVAL.
+
+    The step (and everything after it) is NOT checkpointed as completed and
+    will only re-run after an explicit owner ``resume()``.
+    """
+
+    def __init__(self, reason: str = "Step requires owner approval.") -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class WorkerTaskRecord(BaseModel):
@@ -92,6 +126,7 @@ class WorkerTaskRecord(BaseModel):
     last_reason: str = ""
     last_report_status: str = ""
     history: List[Dict[str, Any]] = Field(default_factory=list)
+    checkpoints: List[StepCheckpoint] = Field(default_factory=list)
 
 
 class WorkerQueueState(BaseModel):
@@ -121,10 +156,23 @@ class MissionWorker:
         mission_timeout_seconds: float = 1800.0,
         repo_root: Optional[str | Path] = None,
         backend_root: Optional[str | Path] = None,
+        durable_store: Optional[DurableMissionStore] = None,
+        step_plan_provider: Optional[Callable[[MissionSpec], Sequence[Any]]] = None,
     ) -> None:
-        self.queue_path = Path(queue_path).expanduser() if queue_path else default_queue_path()
+        if durable_store is not None:
+            self._store: DurableMissionStore = durable_store
+        elif queue_path is not None:
+            self._store = AtomicJsonMissionStore(queue_path)
+        else:
+            self._store = create_durable_store()
+        self.queue_path = (
+            Path(queue_path).expanduser()
+            if queue_path
+            else (self._store.path if self._store.path else default_queue_path())
+        )
         self._mission_executor = mission_executor
         self._observer_tick = observer_tick
+        self._step_plan_provider = step_plan_provider
         self.poll_seconds = max(0.05, float(poll_seconds))
         self.observer_interval_seconds = max(0.0, float(observer_interval_seconds))
         self.mission_timeout_seconds = float(mission_timeout_seconds)
@@ -136,26 +184,28 @@ class MissionWorker:
 
     # -- durable store ------------------------------------------------------
 
+    @property
+    def store(self) -> DurableMissionStore:
+        return self._store
+
     def load_state(self) -> WorkerQueueState:
-        """Loads the durable queue state; a missing file means a fresh queue."""
-        if not self.queue_path.is_file():
-            return WorkerQueueState()
+        """Loads durable queue state; a missing store means a fresh queue."""
         try:
-            return WorkerQueueState.model_validate_json(
-                self.queue_path.read_text(encoding="utf-8")
-            )
-        except Exception as exc:
-            raise RuntimeError(
-                f"Mission queue store is unreadable ({self.queue_path}): {exc}. "
-                "Refusing to overwrite durable state."
-            ) from exc
+            return self._store.load_state(WorkerQueueState)
+        except RuntimeError:
+            if isinstance(self._store, PostgresMissionStore):
+                return _run_coro_sync(self._store.load_state_async(WorkerQueueState))
+            raise
 
     def save_state(self, state: WorkerQueueState) -> None:
-        """Atomically persists queue state (tmp file + os.replace)."""
-        self.queue_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.queue_path.with_suffix(self.queue_path.suffix + ".tmp")
-        tmp_path.write_text(state.model_dump_json(indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp_path, self.queue_path)
+        """Persists queue state through the configured durable store."""
+        try:
+            self._store.save_state(state)
+        except RuntimeError:
+            if isinstance(self._store, PostgresMissionStore):
+                _run_coro_sync(self._store.save_state_async(state))
+                return
+            raise
 
     # -- task operations ----------------------------------------------------
 
@@ -167,16 +217,26 @@ class MissionWorker:
             task.last_reason = reason[:1000]
         task.history.append({"state": new_state, "at": task.updated_at, "reason": reason[:500]})
 
-    def recover_incomplete(self, state: WorkerQueueState) -> int:
-        """RUNNING tasks left by a crashed dispatch go back to QUEUED."""
+    def _recover_incomplete_state(self, state: WorkerQueueState) -> int:
         recovered = 0
         for task in state.tasks:
             if task.state == STATE_RUNNING:
                 self._transition(task, STATE_QUEUED, "Recovered to QUEUED after restart during dispatch.")
                 recovered += 1
+        return recovered
+
+    def recover_incomplete(self, state: WorkerQueueState) -> int:
+        """RUNNING tasks left by a crashed dispatch go back to QUEUED."""
+        recovered = self._recover_incomplete_state(state)
         if recovered:
             self.save_state(state)
         return recovered
+
+    async def _load_state_async(self) -> WorkerQueueState:
+        return await self._store.load_state_async(WorkerQueueState)
+
+    async def _save_state_async(self, state: WorkerQueueState) -> None:
+        await self._store.save_state_async(state)
 
     def enqueue(self, spec: MissionSpec) -> WorkerTaskRecord:
         task_id = f"wq-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6]}"
@@ -232,6 +292,7 @@ class MissionWorker:
             "observer_cycles": state.observer_cycles,
             "last_observer_error": state.last_observer_error,
             "queue_path": str(self.queue_path),
+            "durable_store": self._store.kind,
             "counts": counts,
             "total_tasks": len(state.tasks),
         }
@@ -259,11 +320,172 @@ class MissionWorker:
 
     # -- loop ---------------------------------------------------------------
 
+    @staticmethod
+    def _normalize_steps(steps: Sequence[Any]) -> List[Tuple[str, Callable[[], Any]]]:
+        normalized: List[Tuple[str, Callable[[], Any]]] = []
+        for idx, step in enumerate(steps):
+            if isinstance(step, tuple) and len(step) == 2:
+                step_id, fn = step
+                if not callable(fn):
+                    raise TypeError(f"step {step_id!r} handler is not callable")
+                normalized.append((str(step_id), fn))
+            elif callable(step):
+                normalized.append((getattr(step, "__name__", f"step-{idx + 1}"), step))
+            elif hasattr(step, "step_id") and callable(getattr(step, "run", None)):
+                normalized.append((str(step.step_id), step.run))
+            else:
+                raise TypeError(f"Unsupported step definition at index {idx}: {step!r}")
+        return normalized
+
+    async def _invoke_step(self, fn: Callable[[], Any]) -> Any:
+        if inspect.iscoroutinefunction(fn):
+            return await fn()
+        result = await asyncio.to_thread(fn)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    async def _notify_approval(self, task: WorkerTaskRecord, mission_id: str, reason: str) -> None:
+        tier = "Tier 3" if "founder gate" in reason.lower() else "Tier 2"
+        fingerprint = compute_action_fingerprint(
+            "mission_worker",
+            "mission_dispatch",
+            {
+                "mission_id": mission_id,
+                "task_id": task.id,
+                "target_file": task.spec.target_file,
+                "goal": task.spec.goal,
+            },
+        )[:8]
+        try:
+            await notify_pending_approval(
+                tier=tier,
+                mission_id=mission_id,
+                action_fingerprint=fingerprint,
+            )
+        except Exception as exc:  # notification is advisory only
+            logger.warning("ntfy approval alert failed: %s", exc)
+
+    async def _execute_step_plan(
+        self,
+        state: WorkerQueueState,
+        task: WorkerTaskRecord,
+        steps: Sequence[Any],
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Run steps with durable per-step checkpoints (DBOS-style memoization).
+
+        Completed checkpoints (status ``COMPLETED`` + result_hash) are skipped
+        deterministically. A step raising ``StepApprovalRequired`` (or returning
+        a blocked ``MissionReport``) pauses the task in ``PENDING_APPROVAL``
+        *without* checkpointing that step; only an explicit owner ``resume()``
+        re-queues it and execution restarts at that exact step.
+        """
+        normalized = self._normalize_steps(steps)
+        completed = {
+            cp.step_id for cp in (task.checkpoints or []) if cp.status == STEP_COMPLETED and cp.result_hash
+        }
+        skipped: List[str] = []
+        executed: List[str] = []
+        last_mission_id = f"msn-{task.id}"
+        result_hashes: Dict[str, str] = {
+            cp.step_id: cp.result_hash for cp in (task.checkpoints or []) if cp.status == STEP_COMPLETED
+        }
+        for step_id, fn in normalized:
+            if step_id in completed:
+                skipped.append(step_id)
+                continue
+            try:
+                result = await self._invoke_step(fn)
+            except StepApprovalRequired as exc:
+                self._transition(task, STATE_PENDING_APPROVAL, f"[blocked] {exc.reason}")
+                await self._save_state_async(state)
+                await self._notify_approval(task, last_mission_id, exc.reason)
+                return STATE_PENDING_APPROVAL, {
+                    "skipped_steps": skipped, "executed_steps": executed,
+                    "stopped_step": step_id, "reason": exc.reason, "result_hashes": result_hashes,
+                }
+            except Exception as exc:
+                failure = make_checkpoint(step_id, STEP_FAILED, error=str(exc))
+                task.checkpoints = upsert_checkpoint(list(task.checkpoints or []), failure)
+                self._transition(task, STATE_FAILED, f"Step '{step_id}' failed: {exc}")
+                await self._save_state_async(state)
+                return STATE_FAILED, {
+                    "skipped_steps": skipped, "executed_steps": executed,
+                    "stopped_step": step_id, "reason": str(exc), "result_hashes": result_hashes,
+                }
+            if isinstance(result, MissionReport):
+                last_mission_id = result.mission_id or last_mission_id
+                if result.status == "blocked":
+                    self._transition(task, STATE_PENDING_APPROVAL, f"[blocked] {result.reason}")
+                    await self._save_state_async(state)
+                    await self._notify_approval(task, last_mission_id, result.reason)
+                    return STATE_PENDING_APPROVAL, {
+                        "skipped_steps": skipped, "executed_steps": executed,
+                        "stopped_step": step_id, "reason": result.reason, "result_hashes": result_hashes,
+                    }
+                if result.status not in ("committed", "dry_run_passed"):
+                    failure = make_checkpoint(step_id, STEP_FAILED, error=result.reason)
+                    task.checkpoints = upsert_checkpoint(list(task.checkpoints or []), failure)
+                    self._transition(task, STATE_FAILED, f"[{result.status}] {result.reason}")
+                    task.last_report_status = result.status
+                    await self._save_state_async(state)
+                    return STATE_FAILED, {
+                        "skipped_steps": skipped, "executed_steps": executed,
+                        "stopped_step": step_id, "reason": result.reason, "result_hashes": result_hashes,
+                    }
+            checkpoint = make_checkpoint(step_id, STEP_COMPLETED, result=result)
+            task.checkpoints = upsert_checkpoint(list(task.checkpoints or []), checkpoint)
+            result_hashes[step_id] = checkpoint.result_hash
+            await self._store.record_step_checkpoint_async(
+                task.id, step_id, STEP_COMPLETED,
+                result=result, result_hash=checkpoint.result_hash,
+            )
+            executed.append(step_id)
+            completed.add(step_id)
+            await self._save_state_async(state)  # next step only starts after durable checkpoint
+
+        task.last_report_status = "committed"
+        self._transition(
+            task,
+            STATE_COMPLETED,
+            f"All {len(normalized)} step(s) completed (memoized skipped: {len(skipped)}).",
+        )
+        await self._save_state_async(state)
+        return STATE_COMPLETED, {
+            "skipped_steps": skipped, "executed_steps": executed,
+            "stopped_step": None, "reason": "All steps completed.",
+            "result_hashes": result_hashes,
+        }
+
+    async def run_step_plan(self, task_id: str, steps: Sequence[Any]) -> Dict[str, Any]:
+        """Public helper: execute (or resume) a task's step plan deterministically.
+
+        Refuses to run a task parked in ``PENDING_APPROVAL``: an explicit
+        owner ``resume()`` must re-queue it first.
+        """
+        async with self._lock:
+            state = await self._load_state_async()
+            task = next((t for t in state.tasks if t.id == task_id), None)
+            if task is None:
+                raise KeyError(f"Unknown mission task: {task_id}")
+            if task.state == STATE_PENDING_APPROVAL:
+                return {"task_id": task_id, "state": STATE_PENDING_APPROVAL, "requires_owner_resume": True}
+            if task.state in (STATE_COMPLETED, STATE_FAILED):
+                return {"task_id": task_id, "state": task.state, "skipped_already_terminal": True}
+            self._transition(task, STATE_RUNNING, "Executing step plan.")
+            task.attempts += 1
+            await self._save_state_async(state)
+            dispatched_state, details = await self._execute_step_plan(state, task, steps)
+            state.heartbeat_at = _utc_now_iso()
+            await self._save_state_async(state)
+            return {"task_id": task_id, "state": dispatched_state, **details}
+
     async def tick_once(self) -> Dict[str, Any]:
         """One heartbeat/observer/dispatch cycle. Zero LLM calls when idle."""
         async with self._lock:
-            state = self.load_state()
-            self.recover_incomplete(state)
+            state = await self._load_state_async()
+            if self._recover_incomplete_state(state):
+                await self._save_state_async(state)
             state.heartbeat_at = _utc_now_iso()
 
             observer_ran = False
@@ -285,49 +507,54 @@ class MissionWorker:
             dispatched_id: Optional[str] = None
             dispatched_state: Optional[str] = None
             if not state.paused:
-                task = next((t for t in state.tasks if t.state == STATE_QUEUED), None)
+                task: Optional[WorkerTaskRecord] = None
+                claimed_via_store = False
+                if isinstance(self._store, PostgresMissionStore):
+                    claimed_id = await self._store.claim_next_task()
+                    if claimed_id:
+                        task = next((t for t in state.tasks if t.id == claimed_id), None)
+                        claimed_via_store = task is not None
+                if task is None and not claimed_via_store:
+                    task = next((t for t in state.tasks if t.state == STATE_QUEUED), None)
+                    if task is not None:
+                        self._transition(task, STATE_RUNNING, "Dispatching through mission runner.")
+                        task.attempts += 1
+                        await self._save_state_async(state)  # durable RUNNING before execution
+                elif task is not None:
+                    self._transition(task, STATE_RUNNING, "Claimed via SKIP LOCKED.")
+                    task.attempts += 1
+                    await self._save_state_async(state)
+
                 if task is not None:
                     dispatched_id = task.id
-                    self._transition(task, STATE_RUNNING, "Dispatching through mission runner.")
-                    task.attempts += 1
-                    self.save_state(state)  # durable RUNNING before any execution
-                    executor = self._mission_executor or self._default_mission_executor
-                    try:
-                        report = await asyncio.to_thread(executor, task.spec)
-                    except Exception as exc:
-                        report = None
-                        self._transition(task, STATE_FAILED, f"Executor raised: {exc}")
+                    if self._step_plan_provider is not None:
+                        steps = self._step_plan_provider(task.spec)
+                        dispatched_state, _details = await self._execute_step_plan(state, task, steps)
+                    elif self._mission_executor is not None:
+                        try:
+                            report = await asyncio.to_thread(self._mission_executor, task.spec)
+                        except Exception as exc:
+                            self._transition(task, STATE_FAILED, f"Executor raised: {exc}")
+                        else:
+                            dispatched_state = self._map_report(task, report)
+                            if dispatched_state == STATE_PENDING_APPROVAL:
+                                # Persist the fail-closed pause before attempting optional I/O.
+                                await self._save_state_async(state)
+                                await self._notify_approval(task, report.mission_id, report.reason)
                     else:
-                        dispatched_state = self._map_report(task, report)
-                        if dispatched_state == STATE_PENDING_APPROVAL:
-                            # Persist the fail-closed pause before attempting optional I/O.
-                            self.save_state(state)
-                            tier = (
-                                "Tier 3"
-                                if "founder gate" in report.reason.lower()
-                                else "Tier 2"
-                            )
-                            fingerprint = compute_action_fingerprint(
-                                "mission_worker",
-                                "mission_dispatch",
-                                {
-                                    "mission_id": report.mission_id,
-                                    "task_id": task.id,
-                                    "target_file": task.spec.target_file,
-                                    "goal": task.spec.goal,
-                                },
-                            )[:8]
-                            try:
-                                await notify_pending_approval(
-                                    tier=tier,
-                                    mission_id=report.mission_id,
-                                    action_fingerprint=fingerprint,
-                                )
-                            except Exception as exc:  # notification is advisory only
-                                logger.warning("ntfy approval alert failed: %s", exc)
+                        # Default runner path is sync/blocking; run in a worker thread.
+                        try:
+                            report = await asyncio.to_thread(self._default_mission_executor, task.spec)
+                        except Exception as exc:
+                            self._transition(task, STATE_FAILED, f"Executor raised: {exc}")
+                        else:
+                            dispatched_state = self._map_report(task, report)
+                            if dispatched_state == STATE_PENDING_APPROVAL:
+                                await self._save_state_async(state)
+                                await self._notify_approval(task, report.mission_id, report.reason)
                     state.heartbeat_at = _utc_now_iso()
 
-            self.save_state(state)
+            await self._save_state_async(state)
             return {
                 "heartbeat_at": state.heartbeat_at,
                 "paused": state.paused,
@@ -362,23 +589,53 @@ class MissionWorker:
         elapsed = (datetime.now(timezone.utc) - last).total_seconds()
         return elapsed >= self.observer_interval_seconds
 
+    def _idle_timeout(self) -> float:
+        if isinstance(self._store, PostgresMissionStore):
+            # Event-driven LISTEN/NOTIFY with a slow safety poll when idle.
+            return max(0.05, float(self._store.safety_poll_seconds or self.poll_seconds))
+        return self.poll_seconds
+
+    async def _wait_for_next_wakeup(self, stop_event: asyncio.Event) -> None:
+        """Wait for stop, a store wakeup event, or the idle/safety timeout."""
+        timeout = self._idle_timeout()
+        if not isinstance(self._store, PostgresMissionStore):
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
+            return
+        stop_waiter = asyncio.create_task(stop_event.wait())
+        wake_waiter = asyncio.create_task(self._store.wait_for_wakeup(timeout))
+        done, pending = await asyncio.wait(
+            {stop_waiter, wake_waiter}, timeout=timeout + 1.0, return_when=asyncio.FIRST_COMPLETED
+        )
+        for waiter in pending:
+            waiter.cancel()
+        for waiter in done:
+            try:
+                waiter.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.debug("mission wakeup wait error (ignored): %s", exc)
+
     async def run_forever(
         self, stop_event: Optional[asyncio.Event] = None, max_ticks: Optional[int] = None
     ) -> int:
-        """Poll/dispatch loop. Returns the number of ticks executed."""
+        """Event-driven poll/dispatch loop. Returns ticks executed."""
         stop_event = stop_event or asyncio.Event()
         ticks = 0
-        logger.info("24x7 mission worker loop starting (queue=%s, poll=%.1fs)", self.queue_path, self.poll_seconds)
+        logger.info(
+            "24x7 mission worker loop starting (store=%s, queue=%s, idle=%.1fs)",
+            self._store.kind, self.queue_path, self._idle_timeout(),
+        )
         try:
             while not stop_event.is_set():
                 await self.tick_once()
                 ticks += 1
                 if max_ticks is not None and ticks >= max_ticks:
                     break
-                try:
-                    await asyncio.wait_for(stop_event.wait(), timeout=self.poll_seconds)
-                except asyncio.TimeoutError:
-                    continue
+                await self._wait_for_next_wakeup(stop_event)
         except asyncio.CancelledError:
             logger.info("24x7 mission worker loop cancelled; heartbeat/state already durable.")
             raise

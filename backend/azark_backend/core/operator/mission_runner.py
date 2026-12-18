@@ -32,6 +32,7 @@ from core.llm.providers.external_openai import (
 from core.security.execution_context import TrustedExecutionRegistry
 from core.security.founder_gate import (
     FounderGate,
+    founder_action_fingerprint,
     founder_gate_required,
     manifest_hash,
 )
@@ -694,6 +695,7 @@ class AutonomousMissionRunner:
         attempts: List[AttemptRecord] = []
         prior_error = ""
         total_attempts = 1 + max(0, spec.max_retries)
+        founder_lifecycle_gate = FounderGate.from_env(self.gate.registry)
 
         for attempt_idx in range(1, total_attempts + 1):
             if self._stop_requested:
@@ -869,6 +871,46 @@ class AutonomousMissionRunner:
                     attempts=attempts,
                 )
 
+            chained_commit_grant = None
+            if founder_gate_required(
+                "sandbox_apply_patch",
+                {"operation": founder_operation},
+                repo_rel_target,
+            ):
+                chained_commit_grant, lifecycle_error = (
+                    founder_lifecycle_gate.issue_chained_commit_grant(
+                        spec.founder_approval,
+                        action=founder_operation,
+                        target_scope=repo_rel_target,
+                        action_fingerprint=founder_action_fingerprint(
+                            founder_operation,
+                            repo_rel_target,
+                            write_args,
+                        ),
+                        expected_manifest_hash=candidate_sha256,
+                        mission_id=task_id or mission_id,
+                    )
+                )
+                if chained_commit_grant is None:
+                    abs_target.write_bytes(original_bytes)
+                    return MissionReport(
+                        mission_id=mission_id,
+                        task_id=task_id,
+                        branch=branch,
+                        target_file=repo_rel_target,
+                        model_name=spec.model_name,
+                        status="blocked",
+                        reason=(
+                            "Founder Gate could not chain commit authorization: "
+                            f"{lifecycle_error}"
+                        ),
+                        dry_run=spec.dry_run,
+                        started_at_utc=started_iso,
+                        finished_at_utc=datetime.now(timezone.utc).isoformat(),
+                        total_elapsed_s=round(time.perf_counter() - t_start, 2),
+                        attempts=attempts,
+                    )
+
             try:
                 abs_target.write_text(candidate_code, encoding="utf-8")
             except Exception as exc:
@@ -939,6 +981,50 @@ class AutonomousMissionRunner:
 
                 short_goal = re.sub(r"\s+", " ", spec.goal.strip())[:72]
                 commit_msg = f"{spec.commit_prefix}: {short_goal}"
+                verified_manifest_hash = manifest_hash(abs_target.read_bytes())
+                if verified_manifest_hash != candidate_sha256:
+                    abs_target.write_bytes(original_bytes)
+                    attempts.append(
+                        AttemptRecord(
+                            attempt=attempt_idx,
+                            status="rolled_back",
+                            elapsed_s=round(time.perf_counter() - a_t0, 2),
+                            gen_tps=gen_tps,
+                            verification_output=(
+                                "[FAIL] Candidate content changed after write verification."
+                            ),
+                        )
+                    )
+                    prior_error = "candidate manifest hash mismatch at commit boundary"
+                    continue
+                if chained_commit_grant is not None:
+                    lifecycle_ok, lifecycle_error = (
+                        founder_lifecycle_gate.verify_chained_commit_grant(
+                            chained_commit_grant,
+                            mission_id=task_id or mission_id,
+                            protected_path=repo_rel_target,
+                            expected_manifest_hash=verified_manifest_hash,
+                        )
+                    )
+                    if not lifecycle_ok:
+                        abs_target.write_bytes(original_bytes)
+                        attempts.append(
+                            AttemptRecord(
+                                attempt=attempt_idx,
+                                status="rolled_back",
+                                elapsed_s=round(time.perf_counter() - a_t0, 2),
+                                gen_tps=gen_tps,
+                                verification_output=(
+                                    "[FAIL] Founder lifecycle commit authorization: "
+                                    f"{lifecycle_error}"
+                                ),
+                            )
+                        )
+                        prior_error = (
+                            "Founder lifecycle commit authorization failed: "
+                            f"{lifecycle_error}"
+                        )
+                        continue
                 commit_args = {
                     "file_path": repo_rel_target,
                     "operation": "git_commit_only",
@@ -1008,6 +1094,22 @@ class AutonomousMissionRunner:
                         )
                     )
                     prior_error = "active git branch changed at commit boundary"
+                    continue
+
+                if manifest_hash(abs_target.read_bytes()) != candidate_sha256:
+                    abs_target.write_bytes(original_bytes)
+                    attempts.append(
+                        AttemptRecord(
+                            attempt=attempt_idx,
+                            status="rolled_back",
+                            elapsed_s=round(time.perf_counter() - a_t0, 2),
+                            gen_tps=gen_tps,
+                            verification_output=(
+                                "[FAIL] Candidate content changed before git commit."
+                            ),
+                        )
+                    )
+                    prior_error = "candidate manifest hash mismatch immediately before commit"
                     continue
 
                 committed, sha_or_err = self._commit_only_target(repo_rel_target, commit_msg)
