@@ -30,12 +30,13 @@ from pathlib import Path
 from typing import Self
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from api.v1.redesign_router import DEFAULT_REDESIGN_GOAL
 from api.v1.redesign_router import router as redesign_router
 from core.redesign.live_adapter import LiveWorktreeRedesignAdapter
 from core.redesign.models import RedesignTaskSpec
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SLICE_REL = "components/overview"

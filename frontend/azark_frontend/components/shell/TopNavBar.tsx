@@ -127,7 +127,7 @@ export default function TopNavBar({
               isFa ? "font-sans" : "font-mono tracking-[0.14em]"
             )}
           >
-            {isFa ? "سیستم‌عامل آزارک" : "AZARK OS"}
+            {isFa ? "سیستم‌عامل آذارک" : "AZARK OS"}
           </span>
           <span className="hidden text-white/20 sm:inline">/</span>
           <span className="truncate font-sans text-[11px] font-medium text-[#34D399]">

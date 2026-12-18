@@ -46,7 +46,7 @@ const STARTER_NOTES: Array<{ slug: string; frontmatter: Omit<VaultFrontmatter, "
       id: "azark-architecture",
       title: "AZARK Architecture",
       type: "architecture_decision",
-      aliases: ["معماری آزارک", "AZARK OS Core", "Zero-VRAM Frontend"],
+      aliases: ["معماری آذارک", "AZARK OS Core", "Zero-VRAM Frontend"],
       tags: ["architecture", "zero-vram", "obsidian-vault"],
       confidence: "verified",
       source_task_id: null,
@@ -86,7 +86,7 @@ All medium- and high-risk operations inside [[AZARK Architecture]] are governed 
 2. Require explicit owner approval tokens before codebase edits or hardware changes.
 3. Archive verified runs as \`task_report\` notes directly from the Work Inspector into this vault.
 
-Back to [[معماری آزارک|AZARK Architecture]].
+Back to [[معماری آذارک|AZARK Architecture]].
 `,
   },
 ];

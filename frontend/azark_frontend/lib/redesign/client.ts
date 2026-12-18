@@ -84,6 +84,27 @@ export interface NormalizedRedesignRun {
   isolatedWorktree: boolean;
   events: RedesignEvent[];
   error: string | null;
+  failureReason: string | null;
+  modelProfile: ModelProfile;
+  previewServer: NormalizedPreviewServer;
+  applyResult: NormalizedApplyResult | null;
+}
+
+export type ModelProfile = "auto" | "fast" | "deep";
+
+export interface NormalizedPreviewServer {
+  active: boolean;
+  url: string | null;
+  port: number | null;
+  status: string;
+}
+
+export interface NormalizedApplyResult {
+  applied: boolean;
+  mergeCommit: string | null;
+  rebuilt: boolean;
+  restarted: boolean;
+  detail: string | null;
 }
 
 export const REDESIGN_STAGES = [
@@ -189,6 +210,68 @@ function stringList(value: unknown): string[] {
       return "";
     })
     .filter(Boolean);
+}
+
+const TERMINAL_REDESIGN_STATUSES = new Set([
+  "BLOCKED",
+  "ROLLED_BACK",
+  "ABORTED",
+  "APPROVED",
+  "APPROVED_READY_FOR_MERGE",
+  "APPLIED",
+  "ERROR",
+  "FAILED",
+]);
+
+export function isTerminalRedesignStatus(status: string): boolean {
+  return TERMINAL_REDESIGN_STATUSES.has(String(status).trim().toUpperCase());
+}
+
+const LOCAL_PREVIEW_HOSTS = new Set(["127.0.0.1", "localhost"]);
+
+/** Accept only plain-http loopback preview URLs; reject javascript:/data:/remote hosts. */
+function safePreviewServerUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!/^http:\/\//i.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:") return null;
+    if (parsed.username || parsed.password) return null;
+    if (!LOCAL_PREVIEW_HOSTS.has(parsed.hostname)) return null;
+    if (parsed.port && !/^\d{1,5}$/.test(parsed.port)) return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+function normalizePreviewServer(value: unknown): NormalizedPreviewServer {
+  const fallback: NormalizedPreviewServer = {
+    active: false,
+    url: null,
+    port: null,
+    status: "inactive",
+  };
+  if (!isRecord(value)) return fallback;
+  const active = boolFrom(value.active ?? value.is_active) ?? false;
+  const status = firstText(value, ["status", "state"]) ?? (active ? "active" : "inactive");
+  const port = numberFrom(value.port ?? value.port_number);
+  const url = safePreviewServerUrl(
+    firstText(value, ["url", "preview_url", "previewUrl", "server_url"])
+  );
+  return { active, url, port, status };
+}
+
+function normalizeApplyResult(value: unknown): NormalizedApplyResult | null {
+  if (!isRecord(value)) return null;
+  return {
+    applied: boolFrom(value.applied ?? value.success) ?? false,
+    mergeCommit: firstText(value, ["merge_commit", "mergeCommit", "commit"]),
+    rebuilt: boolFrom(value.rebuilt ?? value.rebuild) ?? false,
+    restarted: boolFrom(value.restarted ?? value.restart) ?? false,
+    detail: firstText(value, ["detail", "message", "error"]),
+  };
 }
 
 export function normalizeRedesignCatalog(payload: unknown): NormalizedRedesignCatalog {
@@ -394,6 +477,10 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
     isolatedWorktree: true,
     events: [],
     error: null,
+    failureReason: null,
+    modelProfile: "auto",
+    previewServer: { active: false, url: null, port: null, status: "inactive" },
+    applyResult: null,
   };
   if (!isRecord(payload)) {
     return { ...fallback, error: "No redesign run data available." };
@@ -431,6 +518,10 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
         : dryRun
           ? "dry_run"
           : "live_edit";
+
+  const profileRaw = firstText(merged, ["model_profile", "modelProfile"])?.toLowerCase();
+  const modelProfile: ModelProfile =
+    profileRaw === "fast" || profileRaw === "deep" ? profileRaw : "auto";
 
   return {
     runId:
@@ -474,6 +565,11 @@ export function normalizeRedesignRun(payload: unknown): NormalizedRedesignRun {
     isolatedWorktree:
       boolFrom(merged.isolated_worktree ?? merged.isolatedWorktree) ?? true,
     events: eventsSource.map(normalizeRedesignEvent),
+    failureReason:
+      firstText(merged, ["failure_reason", "failureReason"]) ?? firstText(run, ["error"]),
+    modelProfile,
+    previewServer: normalizePreviewServer(merged.preview_server ?? merged.previewServer),
+    applyResult: normalizeApplyResult(merged.apply_result ?? merged.applyResult),
     error: firstText(run, ["error"]) ?? firstText(payload, ["error"]),
   };
 }
@@ -503,10 +599,12 @@ export async function startRedesignRun(input: {
   targetSlice: string;
   goal?: string;
   dryRun?: boolean;
+  modelProfile?: ModelProfile;
 }): Promise<NormalizedRedesignRun> {
   const body: Record<string, unknown> = {
     target_slice: input.targetSlice,
     dry_run: input.dryRun ?? true,
+    model_profile: input.modelProfile ?? "auto",
   };
   if (input.goal?.trim()) body.goal = input.goal.trim();
   const payload = await bffFetch<unknown>("/api/redesign/runs", {
@@ -535,6 +633,44 @@ export async function rollbackRedesignRun(
   const normalizedReason = reason.trim() || "Owner requested atomic rollback from AZARK console";
   const payload = await bffFetch<unknown>(
     `/api/redesign/runs/${encodeURIComponent(runId)}/rollback`,
+    { method: "POST", body: JSON.stringify({ confirm: true, reason: normalizedReason }) }
+  );
+  return normalizeRedesignRun(payload);
+}
+
+export async function startRedesignPreview(
+  runId: string,
+  reason = "Owner started a live preview of the redesign worktree"
+): Promise<NormalizedRedesignRun> {
+  const normalizedReason =
+    reason.trim() || "Owner started a live preview of the redesign worktree";
+  const payload = await bffFetch<unknown>(
+    `/api/redesign/runs/${encodeURIComponent(runId)}/preview-start`,
+    { method: "POST", body: JSON.stringify({ confirm: true, reason: normalizedReason }) }
+  );
+  return normalizeRedesignRun(payload);
+}
+
+export async function stopRedesignPreview(
+  runId: string,
+  reason = "Owner stopped the live preview"
+): Promise<NormalizedRedesignRun> {
+  const normalizedReason = reason.trim() || "Owner stopped the live preview";
+  const payload = await bffFetch<unknown>(
+    `/api/redesign/runs/${encodeURIComponent(runId)}/preview-stop`,
+    { method: "POST", body: JSON.stringify({ confirm: true, reason: normalizedReason }) }
+  );
+  return normalizeRedesignRun(payload);
+}
+
+export async function applyRedesignRun(
+  runId: string,
+  reason = "Owner applied the approved redesign to the main dashboard"
+): Promise<NormalizedRedesignRun> {
+  const normalizedReason =
+    reason.trim() || "Owner applied the approved redesign to the main dashboard";
+  const payload = await bffFetch<unknown>(
+    `/api/redesign/runs/${encodeURIComponent(runId)}/apply`,
     { method: "POST", body: JSON.stringify({ confirm: true, reason: normalizedReason }) }
   );
   return normalizeRedesignRun(payload);

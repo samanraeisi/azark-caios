@@ -5,7 +5,13 @@ import {
   sanitizeErrorMessage,
 } from "@/lib/bff/securityGuard";
 
-const ALLOWED_ACTIONS = new Set(["approve", "rollback"]);
+const ALLOWED_ACTIONS = new Set([
+  "approve",
+  "rollback",
+  "preview-start",
+  "preview-stop",
+  "apply",
+]);
 
 export async function POST(
   request: NextRequest,

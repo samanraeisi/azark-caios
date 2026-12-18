@@ -16,13 +16,14 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import unquote
 
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
 from core.redesign.models import RedesignRun, RedesignRunStatus, RedesignTaskSpec
 from core.redesign.pipeline import FrontendRedesignOrchestrator
 from core.security.api_auth import AuthPrincipal, Role, require_role
 from core.skills.loader import SkillRegistry
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 logger = logging.getLogger("AZARK.API.FrontendRedesign")
 
@@ -34,7 +35,12 @@ OWNER_AUTH = require_role(Role.ADMIN)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 REDESIGN_SKILLS_DIR = (
-    REPOSITORY_ROOT / "backend" / "azark_backend" / "core" / "skills" / "redesign_catalog"
+    REPOSITORY_ROOT
+    / "backend"
+    / "azark_backend"
+    / "core"
+    / "skills"
+    / "redesign_catalog"
 )
 REQUIRED_MCP_SERVERS = (
     "codebase_memory",
@@ -268,7 +274,10 @@ def _serialize_run(
         packet = run.review_packet
         preserved_value = run.discovery.get("props_contracts_preserved")
         review = {
-            "worktree_branch": str(run.discovery.get("worktree_branch") or f"detached/{run.worktree_id or 'unknown'}"),
+            "worktree_branch": str(
+                run.discovery.get("worktree_branch")
+                or f"detached/{run.worktree_id or 'unknown'}"
+            ),
             "worktree_id": run.worktree_id,
             "diff_hash": packet.raw_code_diff_sha256,
             "wcag_violations": packet.wcag_delta.after_violations,
@@ -279,19 +288,25 @@ def _serialize_run(
             ),
             "iterations_used": len(run.verification_results),
             "raw_tool_params": run.discovery.get("raw_tool_params") or {},
-            "mode": str(run.discovery.get("mode") or ("dry_run" if request_data.dry_run else "live_edit")),
+            "mode": str(
+                run.discovery.get("mode")
+                or ("dry_run" if request_data.dry_run else "live_edit")
+            ),
             "model_used": run.discovery.get("model_used"),
             "changed_files": list(run.discovery.get("changed_files") or []),
             "diff_preview": str(run.discovery.get("diff_preview") or ""),
             "diff_stats": dict(
-                run.discovery.get("diff_stats") or {"files": 0, "insertions": 0, "deletions": 0}
+                run.discovery.get("diff_stats")
+                or {"files": 0, "insertions": 0, "deletions": 0}
             ),
             "before_after_preview": {
                 "before": packet.before_screenshot.asset_id,
                 "after": packet.after_screenshot.asset_id,
                 "before_image_url": run.discovery.get("before_image_url"),
                 "after_image_url": run.discovery.get("after_image_url"),
-                "capture_mode": str(run.discovery.get("capture_mode") or "static_diff_only"),
+                "capture_mode": str(
+                    run.discovery.get("capture_mode") or "static_diff_only"
+                ),
             },
             "can_rollback": bool(packet.atomic_rollback_handle),
         }
@@ -305,6 +320,10 @@ def _serialize_run(
         "current_stage": stage_number,
         "events": [_event_payload(event) for event in run.events],
         "hitl_review": review,
+        "preview_server": run.discovery.get("preview_server"),
+        "apply_result": run.discovery.get("apply_result"),
+        "model_profile": run.discovery.get("model_profile"),
+        "failure_reason": run.failure_reason or None,
     }
 
 
@@ -316,7 +335,9 @@ async def _get_run_or_404(
     with api_state.lock:
         request_data = api_state.requests.get(run_id)
     if request_data is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found.")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found."
+        )
     try:
         run = await asyncio.to_thread(orchestrator.get_run, run_id)
     except KeyError as exc:
@@ -361,7 +382,9 @@ async def start_redesign_run(
     except HTTPException:
         raise
     except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
     except Exception as exc:
         logger.exception("Redesign run could not be started.")
         raise HTTPException(
@@ -423,7 +446,11 @@ async def stream_redesign_events(
     async def event_stream() -> AsyncIterator[str]:
         for event in events:
             payload = event.model_dump(mode="json")
-            yield "data: " + json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n\n"
+            yield (
+                "data: "
+                + json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+                + "\n\n"
+            )
 
     return StreamingResponse(
         event_stream(),
@@ -454,11 +481,17 @@ async def approve_redesign_run(
             owner_id=principal.actor,
         )
     except KeyError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found.") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found."
+        ) from exc
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     with api_state.lock:
         api_state.status_overrides[run_id] = "APPROVED_READY_FOR_MERGE"
     return _serialize_run(updated, request_data, api_state)
@@ -487,13 +520,130 @@ async def rollback_redesign_run(
                 owner_id=principal.actor,
             )
     except KeyError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found.") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found."
+        ) from exc
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     with api_state.lock:
         api_state.status_overrides[run_id] = "ROLLED_BACK"
+    return _serialize_run(updated, request_data, api_state)
+
+
+@router.post("/runs/{run_id}/preview-start")
+async def start_redesign_preview(
+    run_id: str,
+    request: Request,
+    body: OwnerApprovalRequest,
+    principal: AuthPrincipal = Depends(OWNER_AUTH),
+    orchestrator: FrontendRedesignOrchestrator = Depends(get_redesign_orchestrator),
+) -> dict[str, Any]:
+    if body.confirm is not True or not body.reason.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation and a non-empty owner reason are required.",
+        )
+    api_state = _get_api_state(request)
+    _run, request_data = await _get_run_or_404(run_id, orchestrator, api_state)
+    try:
+        updated = await asyncio.to_thread(orchestrator.start_preview, run_id)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found."
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    with api_state.lock:
+        api_state.status_overrides[run_id] = _run_status(updated, api_state)
+    return _serialize_run(updated, request_data, api_state)
+
+
+@router.post("/runs/{run_id}/preview-stop")
+async def stop_redesign_preview(
+    run_id: str,
+    request: Request,
+    body: OwnerApprovalRequest,
+    principal: AuthPrincipal = Depends(OWNER_AUTH),
+    orchestrator: FrontendRedesignOrchestrator = Depends(get_redesign_orchestrator),
+) -> dict[str, Any]:
+    if body.confirm is not True or not body.reason.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation and a non-empty owner reason are required.",
+        )
+    api_state = _get_api_state(request)
+    _run, request_data = await _get_run_or_404(run_id, orchestrator, api_state)
+    try:
+        updated = await asyncio.to_thread(orchestrator.stop_preview, run_id)
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found."
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    with api_state.lock:
+        api_state.status_overrides[run_id] = _run_status(updated, api_state)
+    return _serialize_run(updated, request_data, api_state)
+
+
+@router.post("/runs/{run_id}/apply")
+async def apply_redesign_run(
+    run_id: str,
+    request: Request,
+    body: OwnerApprovalRequest,
+    principal: AuthPrincipal = Depends(OWNER_AUTH),
+    orchestrator: FrontendRedesignOrchestrator = Depends(get_redesign_orchestrator),
+) -> dict[str, Any]:
+    if body.confirm is not True or not body.reason.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation and a non-empty owner reason are required.",
+        )
+    api_state = _get_api_state(request)
+    _run, request_data = await _get_run_or_404(run_id, orchestrator, api_state)
+    try:
+        updated = await asyncio.to_thread(
+            orchestrator.apply_approved_run,
+            run_id,
+            owner_id=principal.actor,
+            reason=body.reason,
+        )
+    except KeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Redesign run not found."
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    apply_result = updated.discovery.get("apply_result") or {}
+    if updated.status is not RedesignRunStatus.APPROVED or not apply_result.get(
+        "applied"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(apply_result.get("detail") or "Apply failed."),
+        )
+    with api_state.lock:
+        api_state.status_overrides[run_id] = "APPLIED"
     return _serialize_run(updated, request_data, api_state)
 
 

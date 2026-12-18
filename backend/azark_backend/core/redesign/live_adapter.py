@@ -13,7 +13,9 @@ the worktree and deletes the temporary branch, leaving ``main`` untouched.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -23,8 +25,10 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from threading import RLock
+from typing import Any, Literal
 
 from .models import (
     HITLReadyPayload,
@@ -46,6 +50,7 @@ from .models import (
     WcagViolation,
 )
 from .pipeline import REQUIRED_SKILLS, lint_design_document
+from .preview_manager import PreviewManager
 from .worktree_manager import _MARKER_NAME, WorktreeHandle, WorktreeManager
 
 logger = logging.getLogger("AZARK.Reddesign.LiveAdapter")
@@ -60,6 +65,126 @@ _PERSIAN_RE = re.compile(r"[\u0600-\u06FF]")
 _IMG_NO_ALT_RE = re.compile(r"<img(?![^>]*\balt\s*=)[^>]*>", re.IGNORECASE)
 _BUTTON_NO_TYPE_RE = re.compile(r"<button(?![^>]*\btype\s*=)[^>]*>", re.IGNORECASE)
 _EXCLUDED_DIRS = {".git", "node_modules", ".next", "dist", "build"}
+ModelProfile = Literal["auto", "fast", "deep"]
+_GATEWAY_LOCK = RLock()
+_DEFAULT_GATEWAYS: dict[str, Any] = {}
+_DEFAULT_AIRLLM_PROVIDER: Any = None
+
+
+def _default_gateway_for_profile(profile: str) -> Any:
+    """Create lazy gateway facades that share the canonical AirLLM worker."""
+    global _DEFAULT_AIRLLM_PROVIDER
+    with _GATEWAY_LOCK:
+        gateway = _DEFAULT_GATEWAYS.get(profile)
+        if gateway is not None:
+            return gateway
+        from core.llm.gateway import UniversalLLMProvider
+        from core.llm.providers.airllm_provider import AirLLMProvider
+
+        if _DEFAULT_AIRLLM_PROVIDER is None:
+            _DEFAULT_AIRLLM_PROVIDER = AirLLMProvider()
+        gateway = UniversalLLMProvider(
+            airllm_provider=_DEFAULT_AIRLLM_PROVIDER,
+            profile=profile,
+        )
+        _DEFAULT_GATEWAYS[profile] = gateway
+        return gateway
+
+
+def _goal_aware_excerpt(content: str, goal: str, budget: int) -> str:
+    """Select exact source windows around goal-relevant JSX and styling."""
+    lines = content.splitlines()
+    if len(content) <= budget:
+        return content
+    if budget <= 0 or not lines:
+        return ""
+
+    goal_terms = {
+        term.lower() for term in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", goal)
+    }
+    synonyms = {
+        "status": {"state", "health", "indicator"},
+        "pill": {"badge", "chip", "tag"},
+        "header": {"title", "heading", "toolbar"},
+        "card": {"panel", "summary", "tile"},
+        "button": {"action", "control"},
+    }
+    terms = goal_terms | {
+        alias for term in goal_terms for alias in synonyms.get(term, set())
+    }
+    keyword_re = (
+        re.compile(
+            r"\b(?:" + "|".join(re.escape(term) for term in sorted(terms)) + r")\b",
+            re.IGNORECASE,
+        )
+        if terms
+        else None
+    )
+
+    scored: list[tuple[int, int]] = []
+    for index, line in enumerate(lines):
+        lowered = line.lower()
+        score = len(keyword_re.findall(line)) * 4 if keyword_re is not None else 0
+        if "return (" in lowered or re.search(r"\breturn\s*<", line):
+            score += 3
+        if (
+            "className" in line
+            or "class=" in lowered
+            or line.lstrip().startswith(("<", "."))
+        ):
+            score += 1
+        if re.search(r"\b(?:import|interface|type)\b", line) and index < 120:
+            score -= 2
+        if score > 0:
+            scored.append((score, index))
+
+    if not scored:
+        fallback_indexes = list(range(min(16, len(lines))))
+        fallback_indexes.extend(
+            index
+            for index, line in enumerate(lines)
+            if "return (" in line or re.search(r"\breturn\s*<", line)
+        )
+        scored = [(1, index) for index in dict.fromkeys(fallback_indexes)]
+
+    candidates: list[tuple[int, int, int]] = []
+    for score, index in scored:
+        start = max(0, index - 5)
+        end = min(len(lines), index + 8)
+        candidates.append((score, start, end))
+    candidates.sort(key=lambda item: (-item[0], item[1]))
+
+    selected: list[tuple[int, int]] = []
+    used_chars = 0
+    for _score, start, end in candidates:
+        if any(
+            start < prev_end and end > prev_start for prev_start, prev_end in selected
+        ):
+            continue
+        block = "\n".join(lines[start:end])
+        marker_size = len(f"[lines {start + 1}-{end}]\n")
+        if used_chars + len(block) + marker_size > budget:
+            continue
+        selected.append((start, end))
+        used_chars += len(block) + marker_size + 2
+        if used_chars >= budget:
+            break
+    if not selected:
+        end = min(len(lines), max(1, budget // 80))
+        return "\n".join(lines[:end])[:budget]
+
+    selected.sort()
+    separator = "\n\n[… relevant source window …]\n\n"
+    while selected:
+        chunks = [
+            f"[lines {start + 1}-{end}]\n" + "\n".join(lines[start:end])
+            for start, end in selected
+        ]
+        excerpt = separator.join(chunks)
+        if len(excerpt) <= budget:
+            return excerpt
+        selected.pop()
+    return ""
 
 
 class LiveAdapterUnavailableError(RuntimeError):
@@ -70,7 +195,9 @@ class LiveAdapterSliceNotFound(ValueError):
     """Raised when the target slice is missing or escapes the frontend root."""
 
 
-def _run_git(args: list[str], *, cwd: Path | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
+def _run_git(
+    args: list[str], *, cwd: Path | None = None, timeout: float = 60
+) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args],
         cwd=str(cwd) if cwd else None,
@@ -108,7 +235,9 @@ class _BranchWorktreeManager(WorktreeManager):
         super().__init__(*args, **kwargs)
         self._branches: dict[str, str] = {}
 
-    def create_worktree_for_run(self, *, run_id: str, base_ref: str = "HEAD") -> WorktreeHandle:
+    def create_worktree_for_run(
+        self, *, run_id: str, base_ref: str = "HEAD"
+    ) -> WorktreeHandle:
         if (
             not isinstance(base_ref, str)
             or not _REF_RE.fullmatch(base_ref)
@@ -142,7 +271,9 @@ class _BranchWorktreeManager(WorktreeManager):
                 shell=False,
             )
             if not path.is_dir():
-                raise RuntimeError("Git reported success but the worktree directory is missing.")
+                raise RuntimeError(
+                    "Git reported success but the worktree directory is missing."
+                )
             handle = WorktreeHandle(
                 worktree_id=run_id,
                 repo_root=self.repo_root,
@@ -161,8 +292,12 @@ class _BranchWorktreeManager(WorktreeManager):
                 "preview_port": port,
                 "branch": branch,
             }
-            self._atomic_write(path / _MARKER_NAME, json.dumps(marker, sort_keys=True) + "\n")
-            self.write_isolated_env(handle, {"PORT": str(port), "NODE_ENV": "development"})
+            self._atomic_write(
+                path / _MARKER_NAME, json.dumps(marker, sort_keys=True) + "\n"
+            )
+            self.write_isolated_env(
+                handle, {"PORT": str(port), "NODE_ENV": "development"}
+            )
             return handle
         except Exception:
             with self._lock:
@@ -171,14 +306,29 @@ class _BranchWorktreeManager(WorktreeManager):
                 self._reserved_ports.discard(port)
             if path.is_dir():
                 self._run_command(
-                    [self.git_executable, "-C", str(self.repo_root), "worktree", "remove", "--force", str(path)],
+                    [
+                        self.git_executable,
+                        "-C",
+                        str(self.repo_root),
+                        "worktree",
+                        "remove",
+                        "--force",
+                        str(path),
+                    ],
                     check=False,
                     capture_output=True,
                     text=True,
                     shell=False,
                 )
             self._run_command(
-                [self.git_executable, "-C", str(self.repo_root), "branch", "-D", branch],
+                [
+                    self.git_executable,
+                    "-C",
+                    str(self.repo_root),
+                    "branch",
+                    "-D",
+                    branch,
+                ],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -200,7 +350,14 @@ class _BranchWorktreeManager(WorktreeManager):
         self._branches.pop(handle.worktree_id, None)
         if branch:
             self._run_command(
-                [self.git_executable, "-C", str(self.repo_root), "branch", "-D", branch],
+                [
+                    self.git_executable,
+                    "-C",
+                    str(self.repo_root),
+                    "branch",
+                    "-D",
+                    branch,
+                ],
                 check=False,
                 capture_output=True,
                 text=True,
@@ -211,10 +368,17 @@ class _BranchWorktreeManager(WorktreeManager):
 def _validate_slice_relative(value: str) -> str:
     target = str(value or "").strip()
     if not target or "\x00" in target:
-        raise LiveAdapterSliceNotFound("Target slice must be a non-empty relative path.")
+        raise LiveAdapterSliceNotFound(
+            "Target slice must be a non-empty relative path."
+        )
     windows = PureWindowsPath(target)
     posix = PurePosixPath(target)
-    if windows.is_absolute() or windows.drive or posix.is_absolute() or target.startswith(("\\\\", "//", "~")):
+    if (
+        windows.is_absolute()
+        or windows.drive
+        or posix.is_absolute()
+        or target.startswith(("\\\\", "//", "~"))
+    ):
         raise LiveAdapterSliceNotFound("Absolute target slice paths are not permitted.")
     segments = [part for part in target.replace("\\", "/").split("/") if part]
     if not segments or any(part in {".", ".."} for part in segments):
@@ -243,7 +407,9 @@ def _extract_props_snapshot(slice_dir: Path, slice_rel: str) -> dict[str, str]:
             snapshot[f"{rel}:{match.group(1)}"] = _collapse_ws(match.group(2))
         for pattern in (_FUNCTION_RE, _ARROW_RE):
             for match in pattern.finditer(text):
-                snapshot[f"{rel}:{match.group(1)}"] = f"({_collapse_ws(match.group(2))})"
+                snapshot[f"{rel}:{match.group(1)}"] = (
+                    f"({_collapse_ws(match.group(2))})"
+                )
     return dict(sorted(snapshot.items()))
 
 
@@ -273,29 +439,47 @@ class LiveWorktreeRedesignAdapter:
         ollama_base_url: str | None = None,
         edge_model: str | None = None,
         dry_run: bool = True,
+        model_profile: ModelProfile = "auto",
+        llm_gateway: Any = None,
+        preview_manager: PreviewManager | None = None,
     ) -> None:
+        if model_profile not in {"auto", "fast", "deep"}:
+            raise ValueError("model_profile must be auto, fast, or deep.")
         self._llm_edit_fn = llm_edit_fn
+        self._llm_gateway = llm_gateway
         self._screenshot_capture_fn = screenshot_capture_fn
         self._ollama_base_url = ollama_base_url
         self._edge_model = edge_model
+        self._default_model_profile: ModelProfile = model_profile
         self._default_dry_run = bool(dry_run)
         self.repo_root = resolve_repo_root(repo_root)
         self.worktree_root = resolve_worktree_root(worktree_root)
         if shutil.which("git") is None:
             raise LiveAdapterUnavailableError("git executable is not available.")
         if not self.repo_root.is_dir():
-            raise LiveAdapterUnavailableError("Repository root does not exist or is not a directory.")
-        probe = _run_git(["-C", str(self.repo_root), "rev-parse", "--is-inside-work-tree"])
+            raise LiveAdapterUnavailableError(
+                "Repository root does not exist or is not a directory."
+            )
+        probe = _run_git(
+            ["-C", str(self.repo_root), "rev-parse", "--is-inside-work-tree"]
+        )
         if probe.returncode != 0 or (probe.stdout or "").strip() != "true":
-            raise LiveAdapterUnavailableError("Repository root is not a valid git worktree.")
-        self.worktree_manager = _BranchWorktreeManager(self.repo_root, self.worktree_root)
+            raise LiveAdapterUnavailableError(
+                "Repository root is not a valid git worktree."
+            )
+        self.worktree_manager = _BranchWorktreeManager(
+            self.repo_root, self.worktree_root
+        )
+        self.preview_manager = preview_manager or PreviewManager(self.repo_root)
         self._skill_registry = skill_registry
         self.design_document = (
             Path(design_document).expanduser().resolve()
             if design_document is not None
             else self.repo_root / "DESIGN.md"
         )
-        self._owner_authorizer = owner_authorizer or (lambda owner_id: bool(str(owner_id).strip()))
+        self._owner_authorizer = owner_authorizer or (
+            lambda owner_id: bool(str(owner_id).strip())
+        )
         self._runs: dict[str, RedesignRun] = {}
         self._handles: dict[str, WorktreeHandle] = {}
         self._branches: dict[str, str] = {}
@@ -307,7 +491,9 @@ class LiveWorktreeRedesignAdapter:
         if self._skill_registry is None:
             from core.skills.loader import SkillRegistry
 
-            catalog = Path(__file__).resolve().parents[1] / "skills" / "redesign_catalog"
+            catalog = (
+                Path(__file__).resolve().parents[1] / "skills" / "redesign_catalog"
+            )
             self._skill_registry = SkillRegistry(catalog_dirs=[catalog])
         from core.skills.skill_compiler import SkillRouter
 
@@ -319,19 +505,27 @@ class LiveWorktreeRedesignAdapter:
         found = {skill.name for skill in available}
         missing = set(REQUIRED_SKILLS.values()) - found
         if missing:
-            raise ValueError(f"Required redesign skills are missing: {sorted(missing)}.")
+            raise ValueError(
+                f"Required redesign skills are missing: {sorted(missing)}."
+            )
         compiled: dict[str, list[str]] = {}
         for phase, expected in REQUIRED_SKILLS.items():
             selected = router.route(
                 available, phase=phase, tier="agent", domain="frontend", max_active=3
             )
             if len(selected) > 3:
-                raise PermissionError("SkillRouter exceeded the three-skill active cap.")
+                raise PermissionError(
+                    "SkillRouter exceeded the three-skill active cap."
+                )
             groups = [s.conflict_group for s in selected if s.conflict_group]
             if len(groups) != len(set(groups)):
-                raise PermissionError(f"SkillRouter conflict-group collision in phase {phase}.")
+                raise PermissionError(
+                    f"SkillRouter conflict-group collision in phase {phase}."
+                )
             if expected not in {s.name for s in selected}:
-                raise PermissionError(f"Required skill {expected} did not route for {phase}.")
+                raise PermissionError(
+                    f"Required skill {expected} did not route for {phase}."
+                )
             compiled[phase] = [s.name for s in selected]
         return compiled
 
@@ -341,7 +535,10 @@ class LiveWorktreeRedesignAdapter:
     def _step(run: RedesignRun, stage: RedesignStage, detail: str = "") -> None:
         run.stage = stage
         run.events.append(
-            StepStartedEvent(run_id=run.run_id, payload=StepStartedPayload(stage=stage, detail=detail))
+            StepStartedEvent(
+                run_id=run.run_id,
+                payload=StepStartedPayload(stage=stage, detail=detail),
+            )
         )
 
     @staticmethod
@@ -356,7 +553,10 @@ class LiveWorktreeRedesignAdapter:
     @staticmethod
     def _delta(run: RedesignRun, path: str, value: Any) -> None:
         run.events.append(
-            StateDeltaEvent(run_id=run.run_id, payload=StateDeltaPayload(state_path=path, value=value))
+            StateDeltaEvent(
+                run_id=run.run_id,
+                payload=StateDeltaPayload(state_path=path, value=value),
+            )
         )
 
     def _save(self, run: RedesignRun) -> RedesignRun:
@@ -371,13 +571,19 @@ class LiveWorktreeRedesignAdapter:
         return self._save(run)
 
     def _cleanup_handle(self, run_id: str) -> None:
+        try:
+            self.preview_manager.stop_preview(run_id)
+        except Exception:
+            logger.warning("Preview cleanup failed for run %s.", run_id, exc_info=True)
         handle = self._handles.pop(run_id, None)
         self._branches.pop(run_id, None)
         if handle is not None:
             try:
                 self.worktree_manager.rollback_worktree(handle)
             except Exception:
-                logger.warning("Live worktree cleanup failed for run %s.", run_id, exc_info=True)
+                logger.warning(
+                    "Live worktree cleanup failed for run %s.", run_id, exc_info=True
+                )
 
     # -- execution -------------------------------------------------------------------
 
@@ -393,8 +599,45 @@ class LiveWorktreeRedesignAdapter:
         except Exception:
             return "azark-4b-artemis-textonly:latest"
 
-    def _default_llm_edit(self, prompt_payload: dict[str, Any]) -> Any:
-        """Default local Ollama edit call (GPU-governor mediated, offline tests inject instead)."""
+    @staticmethod
+    def _resolve_model_profile(model_profile: ModelProfile) -> str:
+        return "fast" if model_profile == "auto" else model_profile
+
+    def _gateway_for_profile(self, profile: str) -> Any:
+        gateway = self._llm_gateway
+        if gateway is None:
+            return _default_gateway_for_profile(profile)
+        profile_factory = getattr(gateway, "for_profile", None)
+        if callable(profile_factory):
+            selected = profile_factory(profile)
+        elif callable(gateway) and not callable(getattr(gateway, "generate", None)):
+            selected = gateway(profile)
+        else:
+            selected = gateway
+            configured_profile = getattr(selected, "profile", profile)
+            if configured_profile != profile:
+                raise ValueError(
+                    f"Injected LLM gateway profile {configured_profile!r} does not match {profile!r}."
+                )
+        if not callable(getattr(selected, "generate", None)):
+            raise TypeError("Injected LLM gateway must expose generate().")
+        return selected
+
+    @staticmethod
+    def _gateway_model_name(gateway: Any) -> str | None:
+        profile_provider = getattr(gateway, "llm", None)
+        model_name = getattr(profile_provider, "model_name", None)
+        if isinstance(model_name, str) and model_name.strip():
+            return model_name.strip()
+        configured_model = getattr(gateway, "model_name", None)
+        return (
+            configured_model.strip()
+            if isinstance(configured_model, str) and configured_model.strip()
+            else None
+        )
+
+    def _ollama_llm_edit(self, prompt_payload: dict[str, Any]) -> Any:
+        """Call the configured local Ollama edge model directly (offline seam)."""
         import contextlib
         import urllib.request
 
@@ -437,6 +680,41 @@ class LiveWorktreeRedesignAdapter:
         text = str(raw.get("response") or "") if isinstance(raw, dict) else ""
         return json.loads(strip_think_blocks(text))
 
+    def _default_llm_edit(
+        self, prompt_payload: dict[str, Any], gateway: Any = None
+    ) -> Any:
+        """Route local edits to the explicit Ollama seam or the governed gateway."""
+        if self._ollama_base_url:
+            return self._ollama_llm_edit(prompt_payload)
+
+        from core.llm.gpu_arbiter import Priority
+
+        profile = str(prompt_payload.get("resolved_model_profile") or "fast")
+        gateway = gateway or self._gateway_for_profile(profile)
+        options = {
+            "temperature": 0.1,
+            "max_input_tokens": 4096,
+            "max_new_tokens": 1024,
+            "enable_thinking": False,
+        }
+        model_name = self._gateway_model_name(gateway)
+        if model_name:
+            options["model"] = model_name
+        result = gateway.generate(
+            prompt=str(prompt_payload.get("prompt") or ""),
+            system_prompt=(
+                "Return strict JSON only with summary and edits. "
+                "Never edit outside the specified frontend slice."
+            ),
+            options=options,
+            gpu_priority=Priority.P2_MISSION,
+        )
+        if inspect.isawaitable(result):
+            result = asyncio.run(result)
+        text = result if isinstance(result, str) else str(result)
+        text = re.sub(r"</?think\b[^>]*>", "", text, flags=re.IGNORECASE).strip()
+        return json.loads(text)
+
     def _call_llm_edit(self, prompt_payload: dict[str, Any]) -> Any:
         if self._llm_edit_fn is not None:
             return self._llm_edit_fn(prompt_payload)
@@ -448,7 +726,11 @@ class LiveWorktreeRedesignAdapter:
         if isinstance(data, str):
             text = re.sub(r"</?think\b[^>]*>", "", data, flags=re.IGNORECASE).strip()
             data = json.loads(text)
-        if isinstance(data, dict) and "edits" not in data and isinstance(data.get("response"), str):
+        if (
+            isinstance(data, dict)
+            and "edits" not in data
+            and isinstance(data.get("response"), str)
+        ):
             return LiveWorktreeRedesignAdapter._parse_llm_edits(data["response"])
         if not isinstance(data, dict):
             raise ValueError("Local-model response is not a JSON object.")
@@ -500,31 +782,55 @@ class LiveWorktreeRedesignAdapter:
             or posix.is_absolute()
             or normalized.startswith(("\\\\", "//", "~"))
         ):
-            raise LiveAdapterSliceNotFound(f"Edit path escapes the target slice: {raw_path!r}")
+            raise LiveAdapterSliceNotFound(
+                f"Edit path escapes the target slice: {raw_path!r}"
+            )
         parts = [part for part in normalized.split("/") if part]
         if any(part in {".", ".."} for part in parts):
-            raise LiveAdapterSliceNotFound(f"Edit path escapes the target slice: {raw_path!r}")
+            raise LiveAdapterSliceNotFound(
+                f"Edit path escapes the target slice: {raw_path!r}"
+            )
         if normalized != slice_rel and not normalized.startswith(slice_rel + "/"):
-            raise LiveAdapterSliceNotFound(f"Edit path is outside the target slice: {raw_path!r}")
+            raise LiveAdapterSliceNotFound(
+                f"Edit path is outside the target slice: {raw_path!r}"
+            )
         if any(part in {"api", "bff", "auth"} for part in parts):
-            raise LiveAdapterSliceNotFound(f"Edit path targets a protected auth/BFF area: {raw_path!r}")
+            raise LiveAdapterSliceNotFound(
+                f"Edit path targets a protected auth/BFF area: {raw_path!r}"
+            )
         suffix = Path(normalized).suffix.lower()
         if suffix not in {".ts", ".tsx", ".css"}:
             raise ValueError(f"Edit path has an unsupported file type: {raw_path!r}")
         target = (frontend_root / normalized).resolve()
         slice_root = (frontend_root / slice_rel).resolve()
         if not target.is_relative_to(slice_root):
-            raise LiveAdapterSliceNotFound(f"Edit path escapes the target slice: {raw_path!r}")
+            raise LiveAdapterSliceNotFound(
+                f"Edit path escapes the target slice: {raw_path!r}"
+            )
         if not target.is_file():
-            raise ValueError(f"Edit target does not exist inside the slice: {raw_path!r}")
+            raise ValueError(
+                f"Edit target does not exist inside the slice: {raw_path!r}"
+            )
         return target
 
-    def _capture_git_diff(self, worktree_path: Path) -> tuple[str, list[str], dict[str, int]]:
-        diff_result = _run_git(["-C", str(worktree_path), "diff", "--no-color"], timeout=60)
+    def _capture_git_diff(
+        self, worktree_path: Path
+    ) -> tuple[str, list[str], dict[str, int]]:
+        diff_result = _run_git(
+            ["-C", str(worktree_path), "diff", "--no-color"], timeout=60
+        )
         diff_text = diff_result.stdout or ""
-        names_result = _run_git(["-C", str(worktree_path), "diff", "--name-only"], timeout=60)
-        changed = [line.strip() for line in (names_result.stdout or "").splitlines() if line.strip()]
-        stats_result = _run_git(["-C", str(worktree_path), "diff", "--numstat"], timeout=60)
+        names_result = _run_git(
+            ["-C", str(worktree_path), "diff", "--name-only"], timeout=60
+        )
+        changed = [
+            line.strip()
+            for line in (names_result.stdout or "").splitlines()
+            if line.strip()
+        ]
+        stats_result = _run_git(
+            ["-C", str(worktree_path), "diff", "--numstat"], timeout=60
+        )
         insertions = 0
         deletions = 0
         for line in (stats_result.stdout or "").splitlines():
@@ -535,11 +841,15 @@ class LiveWorktreeRedesignAdapter:
                 insertions += int(parts[0])
             if parts[1].isdigit():
                 deletions += int(parts[1])
-        return diff_text, changed, {
-            "files": len(changed),
-            "insertions": insertions,
-            "deletions": deletions,
-        }
+        return (
+            diff_text,
+            changed,
+            {
+                "files": len(changed),
+                "insertions": insertions,
+                "deletions": deletions,
+            },
+        )
 
     def _capture_screenshots(
         self, handle: WorktreeHandle, slice_dir: Path
@@ -556,8 +866,16 @@ class LiveWorktreeRedesignAdapter:
         before_url: Any = None
         after_url: Any = None
         if isinstance(result, dict):
-            before_url = result.get("before_image_url") or result.get("before_url") or result.get("before")
-            after_url = result.get("after_image_url") or result.get("after_url") or result.get("after")
+            before_url = (
+                result.get("before_image_url")
+                or result.get("before_url")
+                or result.get("before")
+            )
+            after_url = (
+                result.get("after_image_url")
+                or result.get("after_url")
+                or result.get("after")
+            )
         elif isinstance(result, (tuple, list)) and len(result) >= 2:
             before_url, after_url = result[0], result[1]
         before_text = str(before_url) if before_url else None
@@ -581,12 +899,22 @@ class LiveWorktreeRedesignAdapter:
         design_text: str,
     ) -> tuple[bool, str]:
         """Apply bounded local-model edits with contract verification (max 3 tries)."""
-        model_name = self._edge_model_name()
+        model_profile = str(run.discovery.get("model_profile") or "fast")
+        use_explicit_ollama = bool(self._ollama_base_url)
+        if self._llm_edit_fn is not None or use_explicit_ollama:
+            gateway = None
+            model_name = self._edge_model_name()
+        else:
+            gateway = self._gateway_for_profile(model_profile)
+            model_name = self._gateway_model_name(gateway) or self._edge_model_name()
         # Compact design-token context (frontmatter + token-bearing lines).
         token_lines = [
             line
             for line in design_text.splitlines()
-            if any(key in line.lower() for key in ("oklch", "contrast", "wcag", "spacing", "font", "rtl"))
+            if any(
+                key in line.lower()
+                for key in ("oklch", "contrast", "wcag", "spacing", "font", "rtl")
+            )
         ][:30]
         design_tokens = "\n".join(token_lines)[:3000]
         file_payloads: list[dict[str, Any]] = []
@@ -599,10 +927,9 @@ class LiveWorktreeRedesignAdapter:
                 content = file_path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            piece = content[:4000]
             if budget <= 0:
                 break
-            piece = piece[:budget]
+            piece = _goal_aware_excerpt(content, task.proposal, min(4000, budget))
             budget -= len(piece)
             file_payloads.append({"path": rel, "content": piece})
 
@@ -625,10 +952,22 @@ class LiveWorktreeRedesignAdapter:
 
         feedback = ""
         for attempt in range(1, 4):
+            logger.info(
+                "Redesign live-edit attempt run_id=%s attempt=%s profile=%s target=%s",
+                run.run_id,
+                attempt,
+                model_profile,
+                slice_rel,
+            )
             self._tool(
                 run,
                 "slice.llm_edit",
-                {"model": model_name, "attempt": attempt, "target_slice": slice_rel},
+                {
+                    "model": model_name or f"gateway-profile:{model_profile}",
+                    "model_profile": model_profile,
+                    "attempt": attempt,
+                    "target_slice": slice_rel,
+                },
             )
             prompt = (
                 "You are editing one frontend slice inside an isolated git worktree. "
@@ -650,23 +989,45 @@ class LiveWorktreeRedesignAdapter:
                 "goal": task.proposal,
                 "target_slice": slice_rel,
                 "model": model_name,
+                "model_profile": model_profile,
+                "resolved_model_profile": model_profile,
                 "design_tokens": design_tokens,
                 "skills": run.compiled_skills,
                 "files": file_payloads,
                 "attempt": attempt,
+                "previous_failure_reason": feedback or None,
             }
             try:
-                raw_response = self._call_llm_edit(payload)
+                raw_response = (
+                    self._default_llm_edit({**payload, "prompt": prompt}, gateway)
+                    if gateway is not None
+                    else self._call_llm_edit({**payload, "prompt": prompt})
+                )
                 summary, edits = self._parse_llm_edits(raw_response)
             except Exception as exc:
                 feedback = f"{type(exc).__name__}: {exc}"
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    feedback[:240],
+                )
                 if attempt >= 3:
                     run.discovery["props_contracts_preserved"] = False
-                    return False, f"Local-model edit call failed after 3 attempts: {feedback}"
+                    return (
+                        False,
+                        f"Local-model edit call failed after 3 attempts: {feedback}",
+                    )
                 continue
 
             if not edits:
                 run.discovery["props_contracts_preserved"] = False
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    "Local model returned no edits.",
+                )
                 return False, "Local model returned no edits."
 
             # Fail-closed pre-validation: confinement first (immediate block on escape).
@@ -685,12 +1046,26 @@ class LiveWorktreeRedesignAdapter:
                 except ValueError as exc:
                     failure = str(exc)
                     break
-                validated.append((target, edit["search"], edit["replace"], edit["path"]))
+                validated.append(
+                    (target, edit["search"], edit["replace"], edit["path"])
+                )
             if escape:
                 run.discovery["props_contracts_preserved"] = False
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    str(failure or "Edit escaped target slice.")[:240],
+                )
                 return False, failure or "Edit escaped the target slice."
             if failure:
                 feedback = failure
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    feedback[:240],
+                )
                 if attempt >= 3:
                     run.discovery["props_contracts_preserved"] = False
                     return False, failure
@@ -713,6 +1088,12 @@ class LiveWorktreeRedesignAdapter:
             if attempt_failure:
                 _revert()
                 feedback = attempt_failure
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    feedback[:240],
+                )
                 if attempt >= 3:
                     run.discovery["props_contracts_preserved"] = False
                     return False, attempt_failure
@@ -726,7 +1107,9 @@ class LiveWorktreeRedesignAdapter:
                 for target in applied:
                     before_text = originals.get(target, "")
                     after_text = target.read_text(encoding="utf-8", errors="ignore")
-                    if not _PERSIAN_RE.search(before_text) and _PERSIAN_RE.search(after_text):
+                    if not _PERSIAN_RE.search(before_text) and _PERSIAN_RE.search(
+                        after_text
+                    ):
                         persian_regression = True
                         break
             if not preserved or persian_regression:
@@ -735,6 +1118,12 @@ class LiveWorktreeRedesignAdapter:
                     "Locked Props/Hook contract changed after edits."
                     if not preserved
                     else "Persian-script regression introduced into a chat slice."
+                )
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    feedback[:240],
                 )
                 run.discovery["props_contracts_preserved"] = False
                 run.discovery["llm_summary"] = summary
@@ -745,10 +1134,18 @@ class LiveWorktreeRedesignAdapter:
             # Verified success: capture the real diff + honest preview metadata.
             run.discovery["props_contracts_preserved"] = True
             run.discovery["llm_summary"] = summary
-            diff_text, changed_files, diff_stats = self._capture_git_diff(handle.worktree_path)
+            diff_text, changed_files, diff_stats = self._capture_git_diff(
+                handle.worktree_path
+            )
             if not diff_text.strip():
                 _revert()
                 feedback = "Local-model edits produced an empty diff."
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    feedback,
+                )
                 if attempt >= 3:
                     run.discovery["props_contracts_preserved"] = False
                     return False, feedback
@@ -757,11 +1154,14 @@ class LiveWorktreeRedesignAdapter:
             preview = diff_text[:24000]
             if len(diff_text) > 24000:
                 preview += "\n... [diff truncated]"
-            before_url, after_url, capture_mode = self._capture_screenshots(handle, slice_dir)
+            before_url, after_url, capture_mode = self._capture_screenshots(
+                handle, slice_dir
+            )
             run.discovery.update(
                 {
                     "mode": "live_edit",
                     "model_used": model_name,
+                    "model_profile": model_profile,
                     "changed_files": changed_files,
                     "diff_preview": preview,
                     "diff_stats": diff_stats,
@@ -771,12 +1171,26 @@ class LiveWorktreeRedesignAdapter:
                     "iterations_used_attempts": attempt,
                 }
             )
+            logger.info(
+                "Redesign live-edit verified run_id=%s attempt=%s changed_files=%s model=%s",
+                run.run_id,
+                attempt,
+                len(changed_files),
+                model_name or "injected-edit-function",
+            )
             self._delta(run, "diff_hash", run.diff_sha256)
             return True, ""
         run.discovery["props_contracts_preserved"] = False
+        logger.warning(
+            "Redesign live-edit failed run_id=%s failure_reason=%s",
+            run.run_id,
+            (feedback or "Live edits failed verification.")[:240],
+        )
         return False, feedback or "Live edits failed verification."
 
-    def run(self, task: RedesignTaskSpec, *, dry_run: bool | None = None) -> RedesignRun:
+    def run(
+        self, task: RedesignTaskSpec, *, dry_run: bool | None = None
+    ) -> RedesignRun:
         from uuid import uuid4
 
         effective_dry_run = self._default_dry_run if dry_run is None else bool(dry_run)
@@ -785,8 +1199,14 @@ class LiveWorktreeRedesignAdapter:
         handle: WorktreeHandle | None = None
         branch = f"redesign/{run.run_id}"
         try:
-            self._step(run, RedesignStage.ISOLATE, "Create isolated worktree on a dedicated redesign branch.")
-            self._tool(run, "worktree.create", {"branch": branch, "base_ref": task.base_ref})
+            self._step(
+                run,
+                RedesignStage.ISOLATE,
+                "Create isolated worktree on a dedicated redesign branch.",
+            )
+            self._tool(
+                run, "worktree.create", {"branch": branch, "base_ref": task.base_ref}
+            )
             handle = self.worktree_manager.create_worktree_for_run(
                 run_id=run.run_id, base_ref=task.base_ref
             )
@@ -801,17 +1221,29 @@ class LiveWorktreeRedesignAdapter:
 
             # Target slice confinement inside the worktree frontend root.
             slice_rel = _validate_slice_relative(task.domain_slice)
-            frontend_root = (handle.worktree_path / "frontend" / "azark_frontend").resolve()
+            frontend_root = (
+                handle.worktree_path / "frontend" / "azark_frontend"
+            ).resolve()
             slice_dir = (frontend_root / slice_rel).resolve()
             if not slice_dir.is_relative_to(frontend_root):
-                raise LiveAdapterSliceNotFound("Target slice escapes the frontend root.")
+                raise LiveAdapterSliceNotFound(
+                    "Target slice escapes the frontend root."
+                )
             if not slice_dir.is_dir():
                 raise LiveAdapterSliceNotFound(
                     f"Target slice does not exist inside the worktree frontend: {slice_rel}"
                 )
 
-            self._step(run, RedesignStage.DISCOVERY, "Inspect real slice files, props, and governance docs.")
-            self._tool(run, "discovery.inspect_slice", {"read_only": True, "target_slice": slice_rel})
+            self._step(
+                run,
+                RedesignStage.DISCOVERY,
+                "Inspect real slice files, props, and governance docs.",
+            )
+            self._tool(
+                run,
+                "discovery.inspect_slice",
+                {"read_only": True, "target_slice": slice_rel},
+            )
             inventory: list[str] = []
             tsx_files: list[str] = []
             ts_files: list[str] = []
@@ -851,24 +1283,42 @@ class LiveWorktreeRedesignAdapter:
                 }
             )
             if not design_present:
-                return self._blocked(run, "DESIGN.md is missing at the repository root.")
+                return self._blocked(
+                    run, "DESIGN.md is missing at the repository root."
+                )
             if not agents_present:
-                return self._blocked(run, "frontend AGENTS.md guidance is missing in the worktree.")
+                return self._blocked(
+                    run, "frontend AGENTS.md guidance is missing in the worktree."
+                )
 
-            self._step(run, RedesignStage.OPENSPEC_DESIGN, "Validate OpenSpec delta and DESIGN.md tokens.")
+            self._step(
+                run,
+                RedesignStage.OPENSPEC_DESIGN,
+                "Validate OpenSpec delta and DESIGN.md tokens.",
+            )
             lint_problems = lint_design_document(
                 self.design_document.read_text(encoding="utf-8", errors="ignore")
             )
             if lint_problems:
-                return self._blocked(run, "DESIGN.md lint failed: " + "; ".join(lint_problems))
+                return self._blocked(
+                    run, "DESIGN.md lint failed: " + "; ".join(lint_problems)
+                )
 
-            self._step(run, RedesignStage.SKILL_COMPILATION, "Compile phase-scoped skills under max_active=3.")
+            self._step(
+                run,
+                RedesignStage.SKILL_COMPILATION,
+                "Compile phase-scoped skills under max_active=3.",
+            )
             try:
                 run.compiled_skills = self._compile_phase_skills()
             except (ValueError, PermissionError) as exc:
                 return self._blocked(run, str(exc))
 
-            self._step(run, RedesignStage.CONTRACT_LOCK, "Snapshot deterministic props contracts for the slice.")
+            self._step(
+                run,
+                RedesignStage.CONTRACT_LOCK,
+                "Snapshot deterministic props contracts for the slice.",
+            )
             run.locked_props_sha256 = _contract_hash(props_snapshot, logic_snapshot)
             self._delta(run, "locked_props_sha256", run.locked_props_sha256)
             run.discovery["raw_tool_params"] = {
@@ -885,7 +1335,11 @@ class LiveWorktreeRedesignAdapter:
             blueprint = ""
             diff_text = ""
             if not effective_dry_run:
-                self._step(run, RedesignStage.SLICE_REDESIGN, "Apply bounded local-model edits inside the isolated worktree.")
+                self._step(
+                    run,
+                    RedesignStage.SLICE_REDESIGN,
+                    "Apply bounded local-model edits inside the isolated worktree.",
+                )
                 design_text_for_prompt = ""
                 try:
                     design_text_for_prompt = self.design_document.read_text(
@@ -909,34 +1363,45 @@ class LiveWorktreeRedesignAdapter:
                     return self._blocked(run, live_reason)
                 blueprint = str(run.discovery.get("diff_preview") or "")
             else:
-                self._step(run, RedesignStage.SLICE_REDESIGN, "Write the deterministic dry-run redesign blueprint.")
-                self._tool(run, "slice.blueprint", {"target_slice": slice_rel, "dry_run": True})
+                self._step(
+                    run,
+                    RedesignStage.SLICE_REDESIGN,
+                    "Write the deterministic dry-run redesign blueprint.",
+                )
+                self._tool(
+                    run, "slice.blueprint", {"target_slice": slice_rel, "dry_run": True}
+                )
                 blueprint_lines = [
-                "# Frontend Redesign Blueprint (dry-run)",
-                "",
-                f"Target slice: {slice_rel}",
-                f"Goal: {task.proposal}",
-                "",
-                "## Discovery inventory",
-                f"- Files inspected: {len(inventory)} (TSX {len(tsx_files)}, TS {len(ts_files)}, CSS {len(css_files)})",
-                *[f"- {rel}" for rel in inventory],
-                "",
-                "## Compiled phase skills (max 3 active)",
-                *[f"- {phase}: {', '.join(names)}" for phase, names in sorted(run.compiled_skills.items())],
-                "",
-                "## Locked contracts (deterministic snapshot)",
-                f"- Props contracts: {len(props_snapshot)}",
-                f"- Logic hooks: {len(logic_snapshot)}",
-                f"- Locked props SHA-256: {run.locked_props_sha256}",
-                "",
-                "## Plan",
-                "- Apply presentation-only changes inside the isolated worktree.",
-                "- Preserve public props and hook contracts exactly.",
-                "- Verify with the bounded static checks before owner review.",
+                    "# Frontend Redesign Blueprint (dry-run)",
+                    "",
+                    f"Target slice: {slice_rel}",
+                    f"Goal: {task.proposal}",
+                    "",
+                    "## Discovery inventory",
+                    f"- Files inspected: {len(inventory)} (TSX {len(tsx_files)}, TS {len(ts_files)}, CSS {len(css_files)})",
+                    *[f"- {rel}" for rel in inventory],
+                    "",
+                    "## Compiled phase skills (max 3 active)",
+                    *[
+                        f"- {phase}: {', '.join(names)}"
+                        for phase, names in sorted(run.compiled_skills.items())
+                    ],
+                    "",
+                    "## Locked contracts (deterministic snapshot)",
+                    f"- Props contracts: {len(props_snapshot)}",
+                    f"- Logic hooks: {len(logic_snapshot)}",
+                    f"- Locked props SHA-256: {run.locked_props_sha256}",
+                    "",
+                    "## Plan",
+                    "- Apply presentation-only changes inside the isolated worktree.",
+                    "- Preserve public props and hook contracts exactly.",
+                    "- Verify with the bounded static checks before owner review.",
                 ]
                 blueprint = "\n".join(blueprint_lines) + "\n"
                 blueprint_rel = f"{slice_rel}/.azark-redesign-blueprint.md"
-                (slice_dir / ".azark-redesign-blueprint.md").write_text(blueprint, encoding="utf-8")
+                (slice_dir / ".azark-redesign-blueprint.md").write_text(
+                    blueprint, encoding="utf-8"
+                )
                 diff_text = (
                     f"diff --git a/frontend/azark_frontend/{blueprint_rel} "
                     f"b/frontend/azark_frontend/{blueprint_rel}\n"
@@ -964,7 +1429,11 @@ class LiveWorktreeRedesignAdapter:
                     }
                 )
 
-            self._step(run, RedesignStage.VERIFICATION, "Run bounded static verification (offline-safe).")
+            self._step(
+                run,
+                RedesignStage.VERIFICATION,
+                "Run bounded static verification (offline-safe).",
+            )
             self._tool(run, "verify.static", {"target_slice": slice_rel})
             static_violations: list[WcagViolation] = []
             for rel in (*tsx_files, *ts_files):
@@ -997,9 +1466,16 @@ class LiveWorktreeRedesignAdapter:
             if (os.getenv("AZARK_REDESIGN_RUN_TSC") or "").strip() == "1":
                 self._tool(run, "verify.tsc", {"timeout_seconds": 120})
                 worktree_tsc = (
-                    frontend_root / "node_modules" / ".bin" / ("tsc.cmd" if os.name == "nt" else "tsc")
+                    frontend_root
+                    / "node_modules"
+                    / ".bin"
+                    / ("tsc.cmd" if os.name == "nt" else "tsc")
                 )
-                tsc_bin = str(worktree_tsc) if worktree_tsc.exists() else (shutil.which("tsc") or "")
+                tsc_bin = (
+                    str(worktree_tsc)
+                    if worktree_tsc.exists()
+                    else (shutil.which("tsc") or "")
+                )
                 if tsc_bin:
                     try:
                         tsc_result = subprocess.run(
@@ -1032,7 +1508,9 @@ class LiveWorktreeRedesignAdapter:
                 == run.locked_props_sha256,
             }
 
-            self._step(run, RedesignStage.HITL_GATE, "Pause for explicit Level-2 owner review.")
+            self._step(
+                run, RedesignStage.HITL_GATE, "Pause for explicit Level-2 owner review."
+            )
             packet = HITLReviewPacket(
                 task_id=task.task_id,
                 status="PENDING_OWNER_APPROVAL",
@@ -1052,7 +1530,9 @@ class LiveWorktreeRedesignAdapter:
             run.events.append(
                 HITLReviewReadyEvent(
                     run_id=run.run_id,
-                    payload=HITLReadyPayload(packet_id=packet.packet_id, status="PENDING_OWNER_APPROVAL"),
+                    payload=HITLReadyPayload(
+                        packet_id=packet.packet_id, status="PENDING_OWNER_APPROVAL"
+                    ),
                 )
             )
             self._delta(run, "status", run.status.value)
@@ -1070,7 +1550,11 @@ class LiveWorktreeRedesignAdapter:
     # -- HITL actions -----------------------------------------------------------------
 
     def _authorize_owner(self, owner_id: str) -> None:
-        if not isinstance(owner_id, str) or not owner_id.strip() or self._owner_authorizer(owner_id) is not True:
+        if (
+            not isinstance(owner_id, str)
+            or not owner_id.strip()
+            or self._owner_authorizer(owner_id) is not True
+        ):
             raise PermissionError("Authenticated owner approval is required.")
 
     def get_run(self, run_id: str) -> RedesignRun:
@@ -1085,11 +1569,12 @@ class LiveWorktreeRedesignAdapter:
 
     def approve(self, run_id: str, *, owner_id: str, reason: str = "") -> RedesignRun:
         run = self.get_run(run_id)
-        if run.status is not RedesignRunStatus.PENDING_OWNER_APPROVAL or not run.review_packet:
+        if (
+            run.status is not RedesignRunStatus.PENDING_OWNER_APPROVAL
+            or not run.review_packet
+        ):
             raise PermissionError("Only a pending HITL review can be approved.")
         self._authorize_owner(owner_id)
-        from datetime import UTC, datetime
-
         approved_at = datetime.now(UTC).isoformat()
         run.status = RedesignRunStatus.APPROVED
         run.review_packet = run.review_packet.model_copy(update={"status": "APPROVED"})
@@ -1106,12 +1591,17 @@ class LiveWorktreeRedesignAdapter:
 
     def reject_and_rollback(self, run_id: str, *, owner_id: str) -> RedesignRun:
         run = self.get_run(run_id)
-        if run.status is not RedesignRunStatus.PENDING_OWNER_APPROVAL or not run.review_packet:
+        if (
+            run.status is not RedesignRunStatus.PENDING_OWNER_APPROVAL
+            or not run.review_packet
+        ):
             raise PermissionError("Only a pending HITL review can be rejected.")
         self._authorize_owner(owner_id)
         self._cleanup_handle(run_id)
         run.status = RedesignRunStatus.ROLLED_BACK
-        run.review_packet = run.review_packet.model_copy(update={"status": "ROLLED_BACK"})
+        run.review_packet = run.review_packet.model_copy(
+            update={"status": "ROLLED_BACK"}
+        )
         self._delta(run, "status", run.status.value)
         return self._save(run)
 
@@ -1123,8 +1613,143 @@ class LiveWorktreeRedesignAdapter:
         self._cleanup_handle(run_id)
         run.status = RedesignRunStatus.ABORTED
         if run.review_packet is not None:
-            run.review_packet = run.review_packet.model_copy(update={"status": "REJECTED"})
+            run.review_packet = run.review_packet.model_copy(
+                update={"status": "REJECTED"}
+            )
         self._delta(run, "status", run.status.value)
+        return self._save(run)
+
+    def _require_active_handle(
+        self, run_id: str
+    ) -> tuple[RedesignRun, WorktreeHandle, str]:
+        run = self.get_run(run_id)
+        handle = self._handles.get(run_id)
+        branch = self._branches.get(run_id)
+        if handle is None or branch is None or handle.state != "ACTIVE":
+            raise PermissionError("This run has no active isolated worktree.")
+        marker_path = handle.worktree_path / _MARKER_NAME
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise PermissionError("Worktree marker is missing or invalid.") from exc
+        if marker.get("worktree_id") != handle.worktree_id or marker.get(
+            "repo_root"
+        ) != str(self.repo_root):
+            raise PermissionError(
+                "Worktree marker does not match the registered handle."
+            )
+        return run, handle, branch
+
+    def start_preview(self, run_id: str) -> RedesignRun:
+        run, handle, _branch = self._require_active_handle(run_id)
+        if run.status not in {
+            RedesignRunStatus.PENDING_OWNER_APPROVAL,
+            RedesignRunStatus.APPROVED,
+        }:
+            raise PermissionError(
+                "Preview is available only for pending or approved redesigns."
+            )
+        snapshot = self.preview_manager.start_preview(run.run_id, handle.worktree_path)
+        run.discovery["preview_server"] = snapshot
+        run.discovery["preview_started_at"] = datetime.now(UTC).isoformat()
+        self._delta(run, "preview_server", snapshot)
+        return self._save(run)
+
+    def stop_preview(self, run_id: str) -> RedesignRun:
+        run = self.get_run(run_id)
+        snapshot = self.preview_manager.stop_preview(run_id)
+        run.discovery["preview_server"] = snapshot
+        self._delta(run, "preview_server", snapshot)
+        return self._save(run)
+
+    def _fail_apply(self, run: RedesignRun, run_id: str, detail: str) -> RedesignRun:
+        self.preview_manager.stop_preview(run_id)
+        self._cleanup_handle(run_id)
+        run.status = RedesignRunStatus.ROLLED_BACK
+        run.failure_reason = detail[:500]
+        run.discovery["apply_result"] = {
+            "applied": False,
+            "merged": False,
+            "mergeCommit": None,
+            "rebuilt": False,
+            "restarted": False,
+            "detail": run.failure_reason,
+        }
+        run.discovery["preview_server"] = self.preview_manager.snapshot(run_id)
+        self._delta(run, "status", run.status.value)
+        self._delta(run, "apply_result", run.discovery["apply_result"])
+        return self._save(run)
+
+    def apply_approved_run(
+        self,
+        run_id: str,
+        *,
+        owner_id: str,
+        reason: str = "",
+    ) -> RedesignRun:
+        run, handle, branch = self._require_active_handle(run_id)
+        if run.status is not RedesignRunStatus.APPROVED:
+            raise PermissionError("Only an approved redesign can be applied.")
+        self._authorize_owner(owner_id)
+        diff_text, _changed, _stats = self._capture_git_diff(handle.worktree_path)
+        if not diff_text.strip():
+            raise PermissionError("Approved worktree has no diff to apply.")
+        if hashlib.sha256(diff_text.encode("utf-8")).hexdigest() != run.diff_sha256:
+            raise PermissionError(
+                "Approved diff no longer matches the worktree; re-run review."
+            )
+        if (
+            run.review_packet is not None
+            and run.review_packet.raw_code_diff_sha256 != run.diff_sha256
+        ):
+            raise PermissionError("Review packet diff does not match the worktree.")
+        add_result = _run_git(
+            ["-C", str(handle.worktree_path), "add", "-A"], timeout=60
+        )
+        if add_result.returncode != 0:
+            return self._fail_apply(
+                run, run_id, "Could not stage approved worktree changes."
+            )
+        commit_result = _run_git(
+            [
+                "-C",
+                str(handle.worktree_path),
+                "commit",
+                "-m",
+                f"redesign: {run.task.proposal[:120]}",
+            ],
+            timeout=60,
+        )
+        if commit_result.returncode != 0:
+            return self._fail_apply(
+                run, run_id, "Could not commit approved worktree changes."
+            )
+        merge_result = _run_git(
+            ["-C", str(self.repo_root), "merge", "--ff-only", "--no-edit", branch],
+            timeout=120,
+        )
+        if merge_result.returncode != 0:
+            failure = (
+                merge_result.stderr or merge_result.stdout or "unknown merge error"
+            )[:500]
+            return self._fail_apply(run, run_id, failure)
+        commit_result = _run_git(
+            ["-C", str(self.repo_root), "rev-parse", "HEAD"], timeout=30
+        )
+        merge_commit = (commit_result.stdout or "").strip() or None
+        self.preview_manager.stop_preview(run_id)
+        self._cleanup_handle(run_id)
+        run.failure_reason = ""
+        run.discovery["apply_result"] = {
+            "applied": True,
+            "merged": True,
+            "mergeCommit": merge_commit,
+            "rebuilt": False,
+            "restarted": False,
+            "detail": f"Applied {branch} to the main checkout at {merge_commit or 'unknown commit'}.",
+        }
+        run.discovery["preview_server"] = self.preview_manager.snapshot(run_id)
+        self._delta(run, "apply_result", run.discovery["apply_result"])
         return self._save(run)
 
 

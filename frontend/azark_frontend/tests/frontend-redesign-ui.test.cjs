@@ -42,11 +42,15 @@ const runActionRoute = require("../app/api/redesign/runs/[runId]/[action]/route.
 const {
   buildRedesignTimeline,
   fetchRedesignCatalog,
+  applyRedesignRun,
   isPendingOwnerApproval,
+  isTerminalRedesignStatus,
   normalizeRedesignCatalog,
   normalizeRedesignEvent,
   normalizeRedesignRun,
+  startRedesignPreview,
   startRedesignRun,
+  stopRedesignPreview,
   approveRedesignRun,
   rollbackRedesignRun,
 } = require("../lib/redesign/client.ts");
@@ -228,6 +232,59 @@ test("redesign action BFF allowlists approve/rollback and rejects others with 40
   assert.equal(unauthenticated.status, 401);
 });
 
+test("redesign action BFF allowlists preview-start/preview-stop/apply with ADMIN and 401 without session", async () => {
+  const seen = [];
+  global.fetch = async (url, init) => {
+    seen.push({ url: String(url), init });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ run_id: "run-1", status: "APPROVED_READY_FOR_MERGE" }),
+    };
+  };
+  const cookie = ownerCookie();
+
+  for (const action of ["preview-start", "preview-stop", "apply"]) {
+    const response = await runActionRoute.POST(
+      makeRequest(`/api/redesign/runs/run-1/${action}`, "POST", {
+        cookie,
+        body: { confirm: true, reason: "test" },
+      }),
+      { params: Promise.resolve({ runId: "run-1", action }) }
+    );
+    assert.equal(response.status, 200, action);
+    assert.match(
+      seen[seen.length - 1].url,
+      new RegExp(`/api/v1/redesign/runs/run-1/${action}$`)
+    );
+    assert.equal(
+      seen[seen.length - 1].init.headers["X-AZARK-API-KEY"],
+      "admin-key-for-local-test-only"
+    );
+    assert.deepEqual(JSON.parse(seen[seen.length - 1].init.body), {
+      confirm: true,
+      reason: "test",
+    });
+  }
+
+  for (const action of ["preview-start", "preview-stop", "apply"]) {
+    const before = seen.length;
+    const response = await runActionRoute.POST(
+      makeRequest(`/api/redesign/runs/run-1/${action}`, "POST", { body: { confirm: true } }),
+      { params: Promise.resolve({ runId: "run-1", action }) }
+    );
+    assert.equal(response.status, 401, action);
+    assert.equal(seen.length, before, `no upstream call for unauthenticated ${action}`);
+  }
+
+  const invalid = await runActionRoute.POST(
+    makeRequest("/api/redesign/runs/run-1/explode", "POST", { cookie, body: { confirm: true } }),
+    { params: Promise.resolve({ runId: "run-1", action: "explode" }) }
+  );
+  assert.equal(invalid.status, 400);
+  assert.equal(seen.length, 3); // invalid action never reaches upstream
+});
+
 test("catalog normalizer handles snake_case, degraded, and error payloads", () => {
   const normalized = normalizeRedesignCatalog(catalogPayload());
   assert.equal(normalized.designMdPresent, true);
@@ -389,13 +446,36 @@ test("startRedesignRun sends live-edit mode and omits an empty optional goal", a
   assert.deepEqual(JSON.parse(calls[0].init.body), {
     target_slice: "components/overview",
     dry_run: false,
+    model_profile: "auto",
   });
 
   await startRedesignRun({ targetSlice: "components/overview" });
   assert.deepEqual(JSON.parse(calls[1].init.body), {
     target_slice: "components/overview",
     dry_run: true,
+    model_profile: "auto",
   });
+});
+
+test("startRedesignRun forwards model_profile and defaults to auto", async () => {
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return {
+      ok: true,
+      status: 201,
+      json: async () => ({ run_id: "run-mp", status: "PENDING_OWNER_APPROVAL" }),
+    };
+  };
+
+  await startRedesignRun({ targetSlice: "components/overview", modelProfile: "fast" });
+  assert.equal(JSON.parse(calls[0].init.body).model_profile, "fast");
+  await startRedesignRun({ targetSlice: "components/overview", modelProfile: "deep" });
+  assert.equal(JSON.parse(calls[1].init.body).model_profile, "deep");
+  await startRedesignRun({ targetSlice: "components/overview", modelProfile: "auto" });
+  assert.equal(JSON.parse(calls[2].init.body).model_profile, "auto");
+  await startRedesignRun({ targetSlice: "components/overview" });
+  assert.equal(JSON.parse(calls[3].init.body).model_profile, "auto");
 });
 
 test("approve/rollback helpers post confirm:true through bffFetch", async () => {
@@ -498,4 +578,126 @@ test("redesign runs BFF uses admin key for non-dry-run live edits", async () => 
   assert.equal(seen.length, 1);
   assert.ok(process.env.AZARK_ADMIN_KEY);
   assert.equal(seen[0].init.headers["X-AZARK-API-KEY"], process.env.AZARK_ADMIN_KEY);
+});
+
+test("isTerminalRedesignStatus stops polling once a run finishes or blocks", () => {
+  for (const status of [
+    "BLOCKED",
+    "ROLLED_BACK",
+    "ABORTED",
+    "APPROVED",
+    "APPROVED_READY_FOR_MERGE",
+    "APPLIED",
+    "ERROR",
+    "FAILED",
+  ]) {
+    assert.equal(isTerminalRedesignStatus(status), true, status);
+  }
+  for (const status of [
+    "RUNNING",
+    "PENDING_OWNER_APPROVAL",
+    "QUEUED",
+    "CONTRACT_LOCK",
+    "SLICE_REDESIGN",
+    "VERIFICATION",
+    "HITL_GATE",
+    "",
+  ]) {
+    assert.equal(isTerminalRedesignStatus(status), false, status);
+  }
+});
+
+test("normalizeRedesignRun maps v2.5 failure/model/preview/apply fields and rejects unsafe URLs", () => {
+  const run = normalizeRedesignRun({
+    run_id: "run-2",
+    status: "BLOCKED",
+    failure_reason: "Locked Props/Hook contract changed after edits.",
+    model_profile: "deep",
+    preview_server: {
+      active: true,
+      url: "http://localhost:3001/preview",
+      port: 3001,
+      status: "running",
+    },
+    apply_result: {
+      applied: true,
+      merge_commit: "abcdef1234567890",
+      rebuilt: true,
+      restarted: false,
+      detail: "dashboard rebuilt",
+    },
+  });
+  assert.equal(run.failureReason, "Locked Props/Hook contract changed after edits.");
+  assert.equal(run.modelProfile, "deep");
+  assert.equal(run.previewServer.active, true);
+  assert.equal(run.previewServer.url, "http://localhost:3001/preview");
+  assert.equal(run.previewServer.port, 3001);
+  assert.equal(run.previewServer.status, "running");
+  assert.equal(run.applyResult?.applied, true);
+  assert.equal(run.applyResult?.mergeCommit, "abcdef1234567890");
+  assert.equal(run.applyResult?.rebuilt, true);
+  assert.equal(run.applyResult?.restarted, false);
+  assert.equal(run.applyResult?.detail, "dashboard rebuilt");
+
+  const unsafe = normalizeRedesignRun({
+    run_id: "run-3",
+    status: "APPLIED",
+    preview_server: { active: true, url: "javascript:alert(1)", port: 3001 },
+    apply_result: { applied: false },
+  });
+  assert.equal(unsafe.previewServer.active, true);
+  assert.equal(unsafe.previewServer.url, null);
+  assert.equal(unsafe.applyResult?.applied, false);
+
+  const camel = normalizeRedesignRun({
+    runId: "run-4",
+    status: "APPROVED_READY_FOR_MERGE",
+    modelProfile: "fast",
+    previewServer: {
+      active: false,
+      url: "https://evil.example.com",
+      port: 443,
+      status: "inactive",
+    },
+    applyResult: null,
+  });
+  assert.equal(camel.modelProfile, "fast");
+  assert.equal(camel.previewServer.url, null);
+  assert.equal(camel.previewServer.active, false);
+  assert.equal(camel.applyResult, null);
+
+  const defaults = normalizeRedesignRun({ run_id: "run-5", status: "RUNNING" });
+  assert.equal(defaults.failureReason, null);
+  assert.equal(defaults.modelProfile, "auto");
+  assert.equal(defaults.previewServer.active, false);
+  assert.equal(defaults.previewServer.url, null);
+  assert.equal(defaults.applyResult, null);
+});
+
+test("preview/apply helpers post confirm:true through bffFetch", async () => {
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ run_id: "run-1", status: "APPROVED_READY_FOR_MERGE" }),
+    };
+  };
+
+  await startRedesignPreview("run 1", "start it");
+  assert.equal(calls[0].init.method, "POST");
+  assert.match(calls[0].url, /\/api\/redesign\/runs\/run%201\/preview-start$/);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { confirm: true, reason: "start it" });
+
+  await stopRedesignPreview("run-1");
+  assert.match(calls[1].url, /\/api\/redesign\/runs\/run-1\/preview-stop$/);
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    confirm: true,
+    reason: "Owner stopped the live preview",
+  });
+
+  await applyRedesignRun("run-1", "ship it");
+  assert.match(calls[2].url, /\/api\/redesign\/runs\/run-1\/apply$/);
+  assert.deepEqual(JSON.parse(calls[2].init.body), { confirm: true, reason: "ship it" });
 });

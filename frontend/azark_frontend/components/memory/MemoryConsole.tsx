@@ -37,7 +37,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyPlaceholder, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
 import { Input } from "@/components/ui/input";
 
-const DEFAULT_CTX_QUERY_FA = "معماری حافظه و گیت سیاست در سیستم‌عامل آزارک چطور کار می‌کند؟";
+const DEFAULT_CTX_QUERY_FA = "معماری حافظه و گیت سیاست در سیستم‌عامل آذارک چطور کار می‌کند؟";
 const DEFAULT_CTX_QUERY_EN = "How do Tri-Hybrid Memory and PolicyGate work in AZARK OS?";
 
 function localizeMemoryType(type: string, isFa: boolean): string {

@@ -6,22 +6,30 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  ExternalLink,
   GitBranch,
   Palette,
+  Play,
   Rocket,
   ShieldCheck,
   Sparkles,
+  Square,
 } from "lucide-react";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { cn } from "@/lib/ui/cn";
 import {
+  applyRedesignRun,
   approveRedesignRun,
   buildRedesignTimeline,
   fetchRedesignCatalog,
   fetchRedesignRuns,
   isPendingOwnerApproval,
+  isTerminalRedesignStatus,
   rollbackRedesignRun,
+  startRedesignPreview,
   startRedesignRun,
+  stopRedesignPreview,
+  type ModelProfile,
   type NormalizedRedesignCatalog,
   type NormalizedRedesignRun,
 } from "@/lib/redesign/client";
@@ -31,14 +39,18 @@ export interface FrontendRedesignStudioProps {
   pollIntervalMs?: number;
 }
 
-const TERMINAL_STATUSES = new Set([
-  "COMPLETED",
-  "APPROVED",
-  "ROLLED_BACK",
-  "FAILED",
-  "ERROR",
-  "CANCELLED",
-]);
+const PERSIAN_CHAR = /[\u0600-\u06FF]/;
+
+function dirForFailureReason(reason: string | null): "ltr" | "auto" {
+  if (!reason) return "ltr";
+  return PERSIAN_CHAR.test(reason) ? "auto" : "ltr";
+}
+
+function safePreviewLinkUrl(value: string | null): string {
+  return value && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/.*)?$/.test(value)
+    ? value
+    : "http://localhost:3001";
+}
 
 const PERSIAN_STAGE_LABELS: Record<string, string> = {
   RUN_STARTED: "شروع اجرا",
@@ -160,6 +172,28 @@ export default function FrontendRedesignStudio({
         approving: "در حال تأیید…",
         rollback: "بازگشت اتمیک (Rollback)",
         rollingBack: "در حال بازگشت…",
+        actionsTitle: "کنترل‌های پیش‌نمایش و اعمال",
+        profileLabel: "پروفایل مدل",
+        profileAuto: "خودکار (Gateway)",
+        profileFast: "سریع محلی (Ollama 4B)",
+        profileDeep: "عمیق محلی (AirLLM)",
+        startPreview: "پیش‌نمایش زنده (:3001)",
+        stopPreview: "توقف پیش‌نمایش",
+        stoppingPreview: "در حال توقف پیش‌نمایش…",
+        previewOpen: "باز کردن پیش‌نمایش (:3001)",
+        mainDashboard: "داشبورد اصلی (:3000)",
+        previewStarted: "پیش‌نمایش زنده (:3001) شروع شد.",
+        previewStopped: "پیش‌نمایش متوقف شد.",
+        previewFailed: "شروع/توقف پیش‌نمایش ناموفق بود.",
+        apply: "اعمال روی داشبورد اصلی (:3000)",
+        applyStarted: "در حال اعمال روی داشبورد اصلی (:3000)…",
+        applyArmed: "کلیک دوباره برای تأیید نهایی…",
+        applyConfirm: "تأیید نهایی: ادغام در main و بازسازی/ریاستارت انجام می‌شود. ادامه می‌دهید؟",
+        applyFailed: "اعمال ناموفق بود.",
+        applied: "اعمال روی داشبورد اصلی (:3000) با موفقیت انجام شد.",
+        appliedBanner: "اعمال شد روی داشبورد اصلی (:3000)",
+        blockedDiagnostic: "این اجرا مسدود شد. دلیل دقیق:",
+        blockedCleanUp: "پاک‌سازی Worktree (Rollback)",
         json: "JSON",
       }
     : {
@@ -228,14 +262,46 @@ export default function FrontendRedesignStudio({
         approving: "Approving…",
         rollback: "Atomic Rollback",
         rollingBack: "Rolling back…",
+        actionsTitle: "Preview & apply controls",
+        profileLabel: "Model profile",
+        profileAuto: "Auto (Gateway)",
+        profileFast: "Fast Local (Ollama 4B)",
+        profileDeep: "Deep Local (AirLLM)",
+        startPreview: "Start Live Preview (:3001)",
+        stopPreview: "Stop Preview",
+        stoppingPreview: "Stopping preview…",
+        previewOpen: "Open preview (:3001)",
+        mainDashboard: "Main dashboard (:3000)",
+        previewStarted: "Live preview (:3001) started.",
+        previewStopped: "Live preview stopped.",
+        previewFailed: "Start/stop preview failed.",
+        apply: "Apply to Main Dashboard (:3000)",
+        applyStarted: "Applying to main dashboard (:3000)…",
+        applyArmed: "Click again to confirm apply…",
+        applyConfirm: "Final confirm: this merges into main and rebuilds/restarts. Continue?",
+        applyFailed: "Apply failed.",
+        applied: "Applied to main dashboard (:3000).",
+        appliedBanner: "Applied to main dashboard (:3000)",
+        blockedDiagnostic: "This run is blocked. Exact reason:",
+        blockedCleanUp: "Clean Up Worktree (Rollback)",
         json: "JSON",
       };
   const [catalog, setCatalog] = useState<NormalizedRedesignCatalog | null>(null);
   const [targetSlice, setTargetSlice] = useState(defaultTargetSlice);
   const [goal, setGoal] = useState("");
   const [dryRun, setDryRun] = useState(true);
+  const [modelProfile, setModelProfile] = useState<ModelProfile>("auto");
   const [run, setRun] = useState<NormalizedRedesignRun | null>(null);
-  const [busy, setBusy] = useState<"launch" | "approve" | "rollback" | null>(null);
+  const [busy, setBusy] = useState<
+    | "launch"
+    | "approve"
+    | "rollback"
+    | "preview-start"
+    | "preview-stop"
+    | "apply"
+    | null
+  >(null);
+  const [applyArmed, setApplyArmed] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const runIdRef = useRef<string>("");
 
@@ -266,7 +332,7 @@ export default function FrontendRedesignStudio({
       const currentId = runIdRef.current;
       const next =
         runs.find((candidate) => candidate.runId === currentId) ??
-        runs.find((candidate) => !TERMINAL_STATUSES.has(candidate.status)) ??
+        runs.find((candidate) => !isTerminalRedesignStatus(candidate.status)) ??
         runs[0] ??
         null;
       if (next) {
@@ -283,12 +349,19 @@ export default function FrontendRedesignStudio({
     void loadLatestRun();
   }, [loadCatalog, loadLatestRun]);
 
-  const runIsLive = Boolean(run && !TERMINAL_STATUSES.has(run.status));
+  const runIsLive = Boolean(run && !isTerminalRedesignStatus(run.status));
+  const runIsPolling = Boolean(
+    run && !isTerminalRedesignStatus(run.status) && !isPendingOwnerApproval(run)
+  );
   useEffect(() => {
-    if (!runIsLive) return;
+    if (!runIsPolling) return;
     const timer = setInterval(() => void loadLatestRun(), Math.max(1000, pollIntervalMs));
     return () => clearInterval(timer);
-  }, [loadLatestRun, pollIntervalMs, runIsLive]);
+  }, [loadLatestRun, pollIntervalMs, runIsPolling]);
+
+  useEffect(() => {
+    setApplyArmed(false);
+  }, [run?.runId, run?.status]);
 
   const handleLaunch = async () => {
     const target = targetSlice.trim();
@@ -300,6 +373,7 @@ export default function FrontendRedesignStudio({
         targetSlice: target,
         goal: goal.trim() || undefined,
         dryRun,
+        modelProfile,
       });
       runIdRef.current = next.runId;
       setRun(next);
@@ -352,9 +426,84 @@ export default function FrontendRedesignStudio({
     }
   };
 
+  const handleStartPreview = async () => {
+    if (!run?.runId || busy) return;
+    setBusy("preview-start");
+    setNotice(null);
+    try {
+      const next = await startRedesignPreview(run.runId);
+      runIdRef.current = next.runId || run.runId;
+      setRun(next);
+      setNotice({ tone: "success", text: copy.previewStarted });
+    } catch (err) {
+      setNotice({
+        tone: "error",
+        text: err instanceof Error ? err.message : copy.previewFailed,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleStopPreview = async () => {
+    if (!run?.runId || busy) return;
+    setBusy("preview-stop");
+    setNotice(null);
+    try {
+      const next = await stopRedesignPreview(run.runId);
+      runIdRef.current = next.runId || run.runId;
+      setRun(next);
+      setNotice({ tone: "success", text: copy.previewStopped });
+    } catch (err) {
+      setNotice({
+        tone: "error",
+        text: err instanceof Error ? err.message : copy.previewFailed,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleApply = async () => {
+    if (!run?.runId || busy) return;
+    if (!applyArmed) {
+      setApplyArmed(true);
+      return;
+    }
+    setApplyArmed(false);
+    setBusy("apply");
+    setNotice(null);
+    try {
+      const next = await applyRedesignRun(run.runId);
+      runIdRef.current = next.runId || run.runId;
+      setRun(next);
+      setNotice({ tone: "success", text: copy.applied });
+    } catch (err) {
+      setNotice({
+        tone: "error",
+        text: err instanceof Error ? err.message : copy.applyFailed,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const timeline = run ? buildRedesignTimeline(run.events) : [];
   const reachedStage = timeline.filter((stage) => stage.status === "complete").length;
   const pendingApproval = isPendingOwnerApproval(run);
+  const isBlocked = Boolean(run && (run.status === "BLOCKED" || run.failureReason));
+  const isApplied = Boolean(run && (run.status === "APPLIED" || run.applyResult?.applied));
+  const showPreviewControls = Boolean(
+    run && (isPendingOwnerApproval(run) || run.status === "APPROVED_READY_FOR_MERGE")
+  );
+  const showApplyControls = Boolean(
+    run && (run.status === "APPROVED_READY_FOR_MERGE" || run.status === "APPROVED")
+  );
+  const previewActive = Boolean(run?.previewServer.active);
+  const previewUrl = safePreviewLinkUrl(run?.previewServer.url ?? null);
+  const mergeCommitShort = run?.applyResult?.mergeCommit
+    ? run.applyResult.mergeCommit.slice(0, 8)
+    : null;
   const preview = run?.preview ?? null;
   const beforeImage = safePreviewImageUrl(preview?.beforeImageUrl ?? null);
   const afterImage = safePreviewImageUrl(preview?.afterImageUrl ?? null);
@@ -484,6 +633,39 @@ export default function FrontendRedesignStudio({
               copy.liveHint
             )}
           </p>
+        )}
+        {!dryRun && (
+          <div className="inline-flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+              {copy.profileLabel}
+            </span>
+            <div
+              role="group"
+              aria-label={copy.profileLabel}
+              className="inline-flex flex-wrap rounded-full border border-white/10 bg-black/30 p-0.5"
+            >
+              {(["auto", "fast", "deep"] as const).map((profile) => (
+                <button
+                  key={profile}
+                  type="button"
+                  aria-pressed={modelProfile === profile}
+                  onClick={() => setModelProfile(profile)}
+                  className={cn(
+                    "rounded-full px-2.5 py-1 font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300",
+                    modelProfile === profile
+                      ? "bg-cyan-300 text-black"
+                      : "text-ink-muted hover:text-ink-primary"
+                  )}
+                >
+                  {profile === "auto"
+                    ? copy.profileAuto
+                    : profile === "fast"
+                      ? copy.profileFast
+                      : copy.profileDeep}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </div>
       <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-end">
@@ -837,6 +1019,137 @@ export default function FrontendRedesignStudio({
               {busy === "rollback" ? copy.rollingBack : copy.rollback}
             </button>
           </div>
+        </div>
+      )}
+
+      {isBlocked && run && (
+        <div
+          className="mt-3 rounded-lg border border-rose-400/40 bg-rose-400/[0.07] p-3"
+          role="alert"
+          aria-labelledby="redesign-blocked-title"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="redesign-blocked-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-100">
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+              {copy.blockedDiagnostic}
+            </h3>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void handleRollback()}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-400/10 px-3.5 font-mono text-xs font-semibold text-rose-100 transition-colors hover:bg-rose-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+              {busy === "rollback" ? copy.rollingBack : copy.blockedCleanUp}
+            </button>
+          </div>
+          {run.failureReason && (
+            <pre
+              dir={dirForFailureReason(run.failureReason)}
+              className="mt-2 max-h-48 overflow-auto rounded-md border border-rose-400/25 bg-black/30 p-2 font-mono text-[11px] leading-5 text-rose-100"
+            >
+              {run.failureReason}
+            </pre>
+          )}
+        </div>
+      )}
+
+      {run && (showPreviewControls || showApplyControls) && (
+        <div
+          className="mt-3 rounded-lg border border-cyan-400/25 bg-cyan-400/[0.05] p-3"
+          aria-labelledby="redesign-actions-title"
+        >
+          <h3 id="redesign-actions-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-100">
+            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            {copy.actionsTitle}
+          </h3>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void handleStartPreview()}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-cyan-400/90 px-3.5 font-mono text-xs font-semibold text-black transition-colors hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              {busy === "preview-start" ? copy.starting : copy.startPreview}
+            </button>
+            {previewActive && (
+              <>
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3.5 font-mono text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  {copy.previewOpen}
+                </a>
+                <a
+                  href="/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                >
+                  {copy.mainDashboard}
+                </a>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void handleStopPreview()}
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                  {busy === "preview-stop" ? copy.stoppingPreview : copy.stopPreview}
+                </button>
+              </>
+            )}
+          </div>
+          {showApplyControls && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void handleApply()}
+                className={cn(
+                  "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 font-mono text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50",
+                  applyArmed
+                    ? "bg-amber-400 text-black hover:bg-amber-300 focus-visible:ring-amber-300"
+                    : "bg-emerald-400/90 text-black hover:bg-emerald-300 focus-visible:ring-emerald-300"
+                )}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                {busy === "apply" ? copy.applyStarted : applyArmed ? copy.applyArmed : copy.apply}
+              </button>
+              {applyArmed && (
+                <span className="text-[11px] text-amber-200">{copy.applyConfirm}</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {isApplied && run && (
+        <div
+          className="mt-3 rounded-lg border border-emerald-400/40 bg-emerald-400/[0.08] p-3"
+          role="status"
+          aria-labelledby="redesign-applied-title"
+        >
+          <h3 id="redesign-applied-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-100">
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {copy.appliedBanner}
+          </h3>
+          {run.applyResult?.mergeCommit && (
+            <p className="mt-1 font-mono text-[11px] text-emerald-200">
+              <bdi dir="ltr">{mergeCommitShort}</bdi>
+            </p>
+          )}
+          <p className="mt-1 text-[11px] text-emerald-100/80">
+            {isFa ? "بازسازی: " : "rebuilt: "}
+            {run.applyResult?.rebuilt ? (isFa ? "بله" : "yes") : (isFa ? "خیر" : "no")}{" "}
+            {isFa ? "· ریاستارت: " : "· restarted: "}
+            {run.applyResult?.restarted ? (isFa ? "بله" : "yes") : (isFa ? "خیر" : "no")}
+            {run.applyResult?.detail ? ` — ${run.applyResult.detail}` : ""}
+          </p>
         </div>
       )}
     </section>

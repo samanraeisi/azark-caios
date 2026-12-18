@@ -291,10 +291,10 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
               <h1 className="mt-0.5 text-lg font-semibold">
                 {gateState === "setup"
                   ? isFa
-                    ? "ایجاد حساب مالک آزارک"
+                    ? "ایجاد حساب مالک آذارک"
                     : "Initialize AZARK Owner"
                   : isFa
-                    ? "ورود به آزارک"
+                    ? "ورود به آذارک"
                     : "Sign in to AZARK"}
               </h1>
             </div>
@@ -487,7 +487,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                   ? "در حال مهروموم‌کردن حساب..."
                   : "Sealing owner store…"
                 : isFa
-                  ? "ثبت و ورود به آزارک"
+                  ? "ثبت و ورود به آذارک"
                   : "Create Owner Account & Enter"}
             </button>
           </form>

@@ -269,7 +269,7 @@ function localizeOverviewValue(value: string, isFa: boolean): string {
     VERIFIED: "تأییدشده",
     WAITING_APPROVAL: "در انتظار تأیید",
     "WAITING APPROVAL": "در انتظار تأیید",
-    "AZARK Code Builder": "سازنده کد آزارک",
+    "AZARK Code Builder": "سازنده کد آذارک",
     "ATLAS TABULAR ML SANDBOX": "محیط ایزوله یادگیری ماشین جدولی اطلس",
     "REGISTERED OPERATOR TOOLS": "ابزارهای اپراتور ثبت‌شده",
     "API & Network Routes": "رابط‌های API و مسیرهای شبکه",
@@ -572,7 +572,7 @@ export default function OverviewDashboard({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-[#34D399]/80">
             <Radio className="h-3 w-3" />
-            <span>{isFa ? "آزارک OS // کنترل مأموریت" : "AZARK OS // MISSION CONTROL"}</span>
+            <span>{isFa ? "آذارک OS // کنترل مأموریت" : "AZARK OS // MISSION CONTROL"}</span>
             <span className="text-ink-muted">·</span>
             <span
               dir="ltr"
@@ -584,7 +584,7 @@ export default function OverviewDashboard({
             </span>
           </div>
           <h1 className="mt-1 font-sans text-lg font-semibold tracking-tight text-ink-primary sm:text-xl">
-            {isFa ? "کنترل مأموریت و پایش زنده آزارک" : "Unified Intelligence Mission Control"}
+            {isFa ? "کنترل مأموریت و پایش زنده آذارک" : "Unified Intelligence Mission Control"}
           </h1>
         </div>
 
@@ -1485,7 +1485,7 @@ export default function OverviewDashboard({
 
               <div className="rounded-lg border border-border-subtle bg-canvas p-3.5 font-mono text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-ink-primary">{isFa ? "ترمینال PTY آزارک و پل MCP" : "AZARK PTY SHELL & MCP BRIDGE"}</span>
+                  <span className="font-semibold text-ink-primary">{isFa ? "ترمینال PTY آذارک و پل MCP" : "AZARK PTY SHELL & MCP BRIDGE"}</span>
                   <button
                     type="button"
                     onClick={() => onNavigateTab?.("SHELL")}
