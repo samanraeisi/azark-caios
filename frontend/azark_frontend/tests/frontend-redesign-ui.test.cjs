@@ -477,3 +477,25 @@ test("studio is mounted from Overview only and wires bilingual HITL copy", () =>
   assert.match(studio, /بازبینی انسانی سطح ۲ — نیازمند تأیید مالک/);
   assert.match(studio, /dir=\{isFa \? "rtl" : "ltr"\}/);
 });
+
+test("redesign runs BFF uses admin key for non-dry-run live edits", async () => {
+  const seen = [];
+  global.fetch = async (url, init) => {
+    seen.push({ url: String(url), init });
+    return {
+      ok: true,
+      status: 201,
+      json: async () => ({ run_id: "run-live-1", status: "PENDING_OWNER_APPROVAL" }),
+    };
+  };
+  const response = await runsRoute.POST(
+    makeRequest("/api/redesign/runs", "POST", {
+      cookie: ownerCookie(),
+      body: { target_slice: "components/overview", goal: "Polish badges", dry_run: false },
+    })
+  );
+  assert.equal(response.status, 201);
+  assert.equal(seen.length, 1);
+  assert.ok(process.env.AZARK_ADMIN_KEY);
+  assert.equal(seen[0].init.headers["X-AZARK-API-KEY"], process.env.AZARK_ADMIN_KEY);
+});

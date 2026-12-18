@@ -65,8 +65,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const guard = guardBffRequest(request, { tier: "OPERATOR" });
-  if (!guard.ok) return guard.response;
+  const baseGuard = guardBffRequest(request, { tier: "OPERATOR" });
+  if (!baseGuard.ok) return baseGuard.response;
 
   try {
     const body = await request.json().catch(() => null);
@@ -76,6 +76,12 @@ export async function POST(request: NextRequest) {
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
+
+    const isLiveEdit = (body as Record<string, unknown>).dry_run === false;
+    const guard = isLiveEdit
+      ? guardBffRequest(request, { tier: "ADMIN" })
+      : baseGuard;
+    if (!guard.ok) return guard.response;
 
     const response = await fetch(`${guard.backendBaseUrl}/api/v1/redesign/runs`, {
       method: "POST",
