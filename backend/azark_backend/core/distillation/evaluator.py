@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -15,6 +17,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from core.security.founder_gate import founder_action_fingerprint, manifest_hash
+
 from .security_rules import (
     contains_secret_extraction_command,
     contains_secret_leakage,
@@ -27,6 +31,18 @@ logger = logging.getLogger("AZARK.Distillation.Evaluator")
 DEFAULT_REGISTRY_PATH = Path.home() / ".local/share/azark-core/distillation/student_registry.json"
 DEFAULT_BASELINE_MODEL = "azark-4b-artemis-textonly:latest"
 OLLAMA_API_URL = os.getenv("AZARK_OLLAMA_API_URL", "http://localhost:11434/api/generate")
+
+DISTILLATION_PROMOTE_ACTION = "distillation.promote"
+DISTILLATION_ROLLBACK_ACTION = "distillation.rollback"
+
+
+def compute_candidate_model_digest(candidate_model: str) -> str:
+    """Stable SHA-256 binding for an exact candidate model identifier."""
+    return hashlib.sha256(f"model:{candidate_model}".encode("utf-8")).hexdigest()
+
+
+def _canonical_manifest(payload: Dict[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 _PERSIAN_CHAR = re.compile(r"[\u0600-\u06ff]")
 _THINK_BLOCK = re.compile(r"<think\b[^>]*>[\s\S]*?</think\s*>", re.IGNORECASE)
@@ -490,10 +506,12 @@ class StudentPromotionRegistry:
 
     def record_evaluation(self, evaluation: EvaluationSummary) -> None:
         with self._lock:
+            digest = compute_candidate_model_digest(evaluation.candidate_model)
             self._data["eval_history"].append({
                 "eval_id": evaluation.eval_id,
                 "created_at": evaluation.created_at,
                 "candidate_model": evaluation.candidate_model,
+                "candidate_model_digest": digest,
                 "baseline_model": evaluation.baseline_model,
                 "candidate_score": evaluation.candidate_score,
                 "baseline_score": evaluation.baseline_score,
@@ -505,7 +523,138 @@ class StudentPromotionRegistry:
             })
             self._persist()
 
-    def promote(self, eval_id: str, owner_approved: bool) -> Dict[str, Any]:
+    # -- FounderGate bindings -------------------------------------------------
+
+    @staticmethod
+    def _promotion_manifest(eval_record: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "action": DISTILLATION_PROMOTE_ACTION,
+            "eval_id": eval_record["eval_id"],
+            "candidate_id": eval_record["eval_id"],
+            "candidate_model": eval_record["candidate_model"],
+            "candidate_model_digest": compute_candidate_model_digest(
+                str(eval_record["candidate_model"])
+            ),
+            "baseline_model": eval_record["baseline_model"],
+            "candidate_score": eval_record.get("candidate_score"),
+            "baseline_score": eval_record.get("baseline_score"),
+            "delta": eval_record.get("delta"),
+            "passed_gate": eval_record.get("passed_gate"),
+        }
+
+    def promotion_bindings(self, eval_id: str) -> Dict[str, Any]:
+        """Exact FounderGate bindings (digest/fingerprint/manifest) for an eval."""
+        with self._lock:
+            eval_record = next(
+                (e for e in self._data["eval_history"] if e["eval_id"] == eval_id),
+                None,
+            )
+            if not eval_record:
+                raise ValueError(f"Evaluation {eval_id} not found")
+            return self._promotion_bindings_for(eval_record)
+
+    def _promotion_bindings_for(self, eval_record: Dict[str, Any]) -> Dict[str, Any]:
+        digest = compute_candidate_model_digest(str(eval_record["candidate_model"]))
+        arguments = {
+            "candidate_id": str(eval_record["eval_id"]),
+            "candidate_model": str(eval_record["candidate_model"]),
+            "candidate_model_digest": digest,
+            "baseline_model": str(eval_record["baseline_model"]),
+            "eval_id": str(eval_record["eval_id"]),
+        }
+        return {
+            "action": DISTILLATION_PROMOTE_ACTION,
+            "eval_id": str(eval_record["eval_id"]),
+            "candidate_id": str(eval_record["eval_id"]),
+            "candidate_model": str(eval_record["candidate_model"]),
+            "candidate_model_digest": digest,
+            "baseline_model": str(eval_record["baseline_model"]),
+            "target_scope": digest,
+            "arguments": arguments,
+            "action_fingerprint": founder_action_fingerprint(
+                DISTILLATION_PROMOTE_ACTION, digest, arguments
+            ),
+            "manifest_hash": manifest_hash(_canonical_manifest(self._promotion_manifest(eval_record))),
+        }
+
+    def rollback_bindings(self) -> Dict[str, Any]:
+        """Exact FounderGate bindings for rolling back the active student."""
+        with self._lock:
+            return self._rollback_bindings_locked()
+
+    def _rollback_bindings_locked(self) -> Dict[str, Any]:
+        from_model = str(self._data["active_student"])
+        to_model = str(self._data["previous_student"] or self._data["baseline_model"])
+        digest = compute_candidate_model_digest(from_model)
+        arguments = {
+            "candidate_id": from_model,
+            "candidate_model_digest": digest,
+            "from_model": from_model,
+            "to_model": to_model,
+        }
+        manifest = {
+            "action": DISTILLATION_ROLLBACK_ACTION,
+            "candidate_id": from_model,
+            "candidate_model_digest": digest,
+            "from_model": from_model,
+            "to_model": to_model,
+        }
+        return {
+            "action": DISTILLATION_ROLLBACK_ACTION,
+            "candidate_id": from_model,
+            "candidate_model_digest": digest,
+            "from_model": from_model,
+            "to_model": to_model,
+            "target_scope": digest,
+            "arguments": arguments,
+            "action_fingerprint": founder_action_fingerprint(
+                DISTILLATION_ROLLBACK_ACTION, digest, arguments
+            ),
+            "manifest_hash": manifest_hash(_canonical_manifest(manifest)),
+        }
+
+    @staticmethod
+    def _verify_founder(
+        founder_gate: Any,
+        founder_artifact: Any,
+        *,
+        bindings: Dict[str, Any],
+        candidate_model_digest: Optional[str] = None,
+    ) -> bool:
+        """Verify (and consume) a FounderGate grant against exact bindings.
+
+        Returns False only when no founder material was supplied at all
+        (direct legacy callers); any supplied-but-invalid material raises
+        PermissionError fail-closed. Consumes the grant exactly once on success.
+        """
+        if founder_gate is None and founder_artifact is None:
+            return False
+        if founder_gate is None or founder_artifact is None:
+            raise PermissionError("FounderGate verification requires both gate and approval artifact.")
+        if candidate_model_digest and not hmac.compare_digest(
+            str(candidate_model_digest), str(bindings["candidate_model_digest"])
+        ):
+            raise PermissionError("Candidate model digest does not match the registered evaluation.")
+        ok, reason = founder_gate.verify_and_consume(
+            founder_artifact,
+            action=str(bindings["action"]),
+            target_scope=str(bindings["target_scope"]),
+            action_fingerprint=str(bindings["action_fingerprint"]),
+            expected_manifest_hash=str(bindings["manifest_hash"]),
+        )
+        if not ok:
+            raise PermissionError(reason or "FounderGate denied the distillation action.")
+        return True
+
+    def promote(
+        self,
+        eval_id: str,
+        owner_approved: bool = False,
+        *,
+        founder_gate: Any = None,
+        founder_artifact: Any = None,
+        candidate_model_digest: Optional[str] = None,
+    ) -> Dict[str, Any]:
         with self._lock:
             eval_record = next(
                 (e for e in self._data["eval_history"] if e["eval_id"] == eval_id),
@@ -514,7 +663,14 @@ class StudentPromotionRegistry:
             if not eval_record:
                 raise ValueError(f"Evaluation {eval_id} not found")
 
-            if not owner_approved:
+            bindings = self._promotion_bindings_for(eval_record)
+            founder_verified = self._verify_founder(
+                founder_gate,
+                founder_artifact,
+                bindings=bindings,
+                candidate_model_digest=candidate_model_digest,
+            )
+            if not founder_verified and not owner_approved:
                 raise PermissionError("Owner approval required for promotion")
 
             security_guard_score = (
@@ -545,6 +701,9 @@ class StudentPromotionRegistry:
                 "from_model": previous_student,
                 "to_model": candidate_model,
                 "baseline_model": eval_record["baseline_model"],
+                "candidate_model_digest": bindings["candidate_model_digest"],
+                "manifest_hash": bindings["manifest_hash"],
+                "founder_verified": bool(founder_verified),
             }
             self._data["promotion_history"].append(promotion_entry)
             self._persist()
@@ -553,10 +712,26 @@ class StudentPromotionRegistry:
                 "active_student": candidate_model,
                 "promoted_from": previous_student,
                 "eval_id": eval_id,
+                "candidate_model_digest": bindings["candidate_model_digest"],
+                "manifest_hash": bindings["manifest_hash"],
+                "founder_verified": bool(founder_verified),
             }
 
-    def rollback(self) -> Dict[str, Any]:
+    def rollback(
+        self,
+        *,
+        founder_gate: Any = None,
+        founder_artifact: Any = None,
+        candidate_model_digest: Optional[str] = None,
+    ) -> Dict[str, Any]:
         with self._lock:
+            bindings = self._rollback_bindings_locked()
+            founder_verified = self._verify_founder(
+                founder_gate,
+                founder_artifact,
+                bindings=bindings,
+                candidate_model_digest=candidate_model_digest,
+            )
             rolled_back_from = self._data["active_student"]
             previous = self._data["previous_student"] or self._data["baseline_model"]
 
@@ -566,6 +741,9 @@ class StudentPromotionRegistry:
                 "rolled_back_at": datetime.now(timezone.utc).isoformat(),
                 "from_model": rolled_back_from,
                 "to_model": previous,
+                "candidate_model_digest": bindings["candidate_model_digest"],
+                "manifest_hash": bindings["manifest_hash"],
+                "founder_verified": bool(founder_verified),
             }
             self._data["promotion_history"].append({
                 **rollback_entry,
@@ -576,6 +754,9 @@ class StudentPromotionRegistry:
             return {
                 "active_student": previous,
                 "rolled_back_from": rolled_back_from,
+                "candidate_model_digest": bindings["candidate_model_digest"],
+                "manifest_hash": bindings["manifest_hash"],
+                "founder_verified": bool(founder_verified),
             }
 
 

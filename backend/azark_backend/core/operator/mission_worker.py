@@ -52,7 +52,6 @@ from core.operator.durable_queue import (
     PostgresMissionStore,
     STEP_COMPLETED,
     STEP_FAILED,
-    STEP_PENDING,
     StepCheckpoint,
     create_durable_store,
     default_atomic_json_path,
@@ -181,12 +180,23 @@ class MissionWorker:
         self._runner: Optional[AutonomousMissionRunner] = None
         self._observer: Any = None
         self._lock = asyncio.Lock()
+        self._listener_active: bool = False
 
     # -- durable store ------------------------------------------------------
 
     @property
     def store(self) -> DurableMissionStore:
         return self._store
+
+    @property
+    def store_backend(self) -> str:
+        """Active durable-store backend type (``atomic_json`` | ``postgres``)."""
+        return str(getattr(self._store, "kind", "") or type(self._store).__name__)
+
+    @property
+    def listener_active(self) -> bool:
+        """True only while the store holds a live LISTEN subscription."""
+        return bool(self._listener_active or getattr(self._store, "listener_active", False))
 
     def load_state(self) -> WorkerQueueState:
         """Loads durable queue state; a missing store means a fresh queue."""
@@ -293,6 +303,8 @@ class MissionWorker:
             "last_observer_error": state.last_observer_error,
             "queue_path": str(self.queue_path),
             "durable_store": self._store.kind,
+            "store_backend": self.store_backend,
+            "listener_active": self.listener_active,
             "counts": counts,
             "total_tasks": len(state.tasks),
         }
@@ -619,16 +631,71 @@ class MissionWorker:
             except Exception as exc:
                 logger.debug("mission wakeup wait error (ignored): %s", exc)
 
+    def _store_supports_listening(self) -> bool:
+        if isinstance(self._store, PostgresMissionStore):
+            return True
+        # Custom stores opt in by overriding the base no-op hook.
+        return (
+            getattr(type(self._store), "start_listening", None)
+            is not getattr(DurableMissionStore, "start_listening", None)
+        )
+
+    async def _start_store_listener(self) -> bool:
+        """Initialize store LISTEN when supported; never claim event mode on failure."""
+        if not self._store_supports_listening():
+            self._listener_active = False
+            return False
+        try:
+            started = await self._store.start_listening()
+        except Exception as exc:
+            logger.warning("Mission store LISTEN failed (%s); safety polling fallback.", exc)
+            self._listener_active = False
+            return False
+        self._listener_active = bool(started)
+        if not self._listener_active:
+            logger.warning(
+                "Mission store LISTEN unavailable (backend=%s); safety polling fallback "
+                "(not event-driven).",
+                self.store_backend,
+            )
+        return self._listener_active
+
+    async def _ensure_store_listener(self) -> bool:
+        """Reconnect the listener when it dropped; a no-op for plain polling stores."""
+        if not self._store_supports_listening():
+            return False
+        if self.listener_active:
+            return True
+        return await self._start_store_listener()
+
+    async def _stop_store_listener(self) -> None:
+        self._listener_active = False
+        stop = getattr(self._store, "stop_listening", None)
+        if callable(stop):
+            try:
+                result = stop()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                logger.debug("Mission store listener stop failed (ignored): %s", exc)
+
     async def run_forever(
         self, stop_event: Optional[asyncio.Event] = None, max_ticks: Optional[int] = None
     ) -> int:
-        """Event-driven poll/dispatch loop. Returns ticks executed."""
+        """Event-driven poll/dispatch loop. Returns ticks executed.
+
+        When the store supports LISTEN/NOTIFY it is initialized up front and
+        reconnected after failures; ``listener_active`` in telemetry only
+        reports True while a subscription is actually held. The listener is
+        always stopped cleanly on shutdown/cancellation.
+        """
         stop_event = stop_event or asyncio.Event()
         ticks = 0
         logger.info(
             "24x7 mission worker loop starting (store=%s, queue=%s, idle=%.1fs)",
             self._store.kind, self.queue_path, self._idle_timeout(),
         )
+        await self._start_store_listener()
         try:
             while not stop_event.is_set():
                 await self.tick_once()
@@ -636,9 +703,12 @@ class MissionWorker:
                 if max_ticks is not None and ticks >= max_ticks:
                     break
                 await self._wait_for_next_wakeup(stop_event)
+                await self._ensure_store_listener()
         except asyncio.CancelledError:
             logger.info("24x7 mission worker loop cancelled; heartbeat/state already durable.")
             raise
+        finally:
+            await self._stop_store_listener()
         return ticks
 
 

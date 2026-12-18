@@ -28,16 +28,21 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from core.operator.mission_worker import (  # noqa: E402
     MissionWorker,
-    default_queue_path,
     worker_enabled_from_env,
 )
 
 
 def _build_worker(args: argparse.Namespace) -> MissionWorker:
+    # Only an explicit --queue pins the atomic JSON store. Omitting it lets
+    # MissionWorker select via create_durable_store(), so
+    # AZARK_DURABLE_STORE=postgres + DATABASE_URL genuinely selects Postgres.
+    worker_kwargs: dict = {}
+    if args.queue:
+        worker_kwargs["queue_path"] = Path(args.queue)
     return MissionWorker(
-        queue_path=Path(args.queue) if args.queue else default_queue_path(),
         poll_seconds=args.poll_seconds,
         observer_interval_seconds=args.observer_seconds,
+        **worker_kwargs,
     )
 
 

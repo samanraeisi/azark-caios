@@ -299,7 +299,7 @@ async def test_postgres_store_sql_generation_uses_skip_locked_and_listen_notify(
     sqls = [sql for sql, _params in conn.statements]
     assert any("FOR UPDATE SKIP LOCKED" in sql for sql in sqls)
     update_calls = [(sql, params) for sql, params in conn.statements if "UPDATE azark_missions" in sql]
-    assert update_calls and update_calls[0][1] == ("RUNNING", "wq-1")
+    assert len(conn.statements) == 1 and update_calls and update_calls[0][1] == ("RUNNING",)
 
     conn.statements.clear()
     notified = await store.notify_mission_event(task_id="wq-1", payload='{"task_id":"wq-1"}')

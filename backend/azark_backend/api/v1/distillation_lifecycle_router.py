@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from core.distillation.collector import TraceCollector
@@ -17,6 +17,8 @@ from core.distillation.evaluator import (
 from core.distillation.schemas import DistillationDomain
 from core.distillation.store import DistillationStore
 from core.security.api_auth import AuthPrincipal, Role, require_role
+from core.security.execution_context import TrustedExecutionRegistry
+from core.security.founder_gate import FounderGate
 
 logger = logging.getLogger("AZARK.API.DistillationLifecycle")
 
@@ -41,6 +43,30 @@ def _get_evaluator() -> StudentEvaluator:
 
 def _get_registry() -> StudentPromotionRegistry:
     return get_student_registry()
+
+
+def _get_founder_gate(request: Request) -> FounderGate:
+    """FounderGate for distillation lifecycle actions (fail-closed by default)."""
+    gate = getattr(request.app.state, "founder_gate", None) if request is not None else None
+    if isinstance(gate, FounderGate):
+        return gate
+    registry = getattr(request.app.state, "founder_registry", None) if request is not None else None
+    if not isinstance(registry, TrustedExecutionRegistry):
+        registry = TrustedExecutionRegistry()
+    return FounderGate.from_env(registry)
+
+
+def _require_founder_artifact(body: Dict[str, Any]) -> Any:
+    artifact = body.get("founder_artifact") or body.get("founder_approval")
+    if not artifact:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "FounderGate signed approval artifact required "
+                "(owner_approved boolean alone is not sufficient)."
+            ),
+        )
+    return artifact
 
 
 def _get_store(request: Request) -> DistillationStore:
@@ -248,16 +274,38 @@ async def promote_student(
     registry = _get_registry()
 
     eval_id = body.get("eval_id")
-    owner_approved = body.get("owner_approved", False)
-
     if not eval_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="eval_id is required",
         )
 
+    # Cryptographic FounderGate grant is mandatory at the HTTP boundary:
+    # a boolean owner_approved flag alone is always rejected (403).
+    founder_artifact = _require_founder_artifact(body)
+    candidate_model_digest = body.get("candidate_model_digest")
     try:
-        result = registry.promote(eval_id=eval_id, owner_approved=owner_approved)
+        bindings = registry.promotion_bindings(eval_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    if candidate_model_digest and str(candidate_model_digest) != bindings["candidate_model_digest"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Candidate model digest does not match the registered evaluation.",
+        )
+
+    founder_gate = _get_founder_gate(request)
+    try:
+        result = registry.promote(
+            eval_id=eval_id,
+            owner_approved=False,
+            founder_gate=founder_gate,
+            founder_artifact=founder_artifact,
+            candidate_model_digest=candidate_model_digest,
+        )
     except PermissionError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -275,8 +323,28 @@ async def promote_student(
 @router.post("/rollback")
 async def rollback_student(
     request: Request,
+    body: Dict[str, Any] = Body(default_factory=dict),
     _principal: AuthPrincipal = Depends(OPERATOR_AUTH),
 ) -> Dict[str, Any]:
     registry = _get_registry()
-    result = registry.rollback()
+    founder_artifact = _require_founder_artifact(body or {})
+    candidate_model_digest = (body or {}).get("candidate_model_digest")
+    bindings = registry.rollback_bindings()
+    if candidate_model_digest and str(candidate_model_digest) != bindings["candidate_model_digest"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Candidate model digest does not match the active student.",
+        )
+    founder_gate = _get_founder_gate(request)
+    try:
+        result = registry.rollback(
+            founder_gate=founder_gate,
+            founder_artifact=founder_artifact,
+            candidate_model_digest=candidate_model_digest,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     return {"status": "ok", **result}

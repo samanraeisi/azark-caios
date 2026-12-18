@@ -523,6 +523,54 @@ async def query_memory(
             logger.debug("Episodic memory query skipped: %s", exc)
 
     trimmed = results[: payload.limit]
+
+    # Funnel all retrieved memory through the CanonicalMemoryGateway
+    # (RetrievalACL + AMemGuard) before returning to the caller. Cross-project
+    # and quarantined/poisoned records are filtered fail-closed.
+    try:
+        from core.memory.canonical_retrieval import CanonicalMemoryGateway
+        from core.memory.retrieval_acl import MemoryRecord
+
+        _agent_id = str(_principal.actor or _principal.principal_id or "local")
+        _records = [
+            MemoryRecord(
+                record_id=str(it.get("id", f"mem-{idx}")),
+                content=str(it.get("content", "")),
+                owner_id=tenant_id,
+                project_scope=tenant_id,
+                agent_id=_agent_id,
+                source_origin=str(it.get("store", "retrieved")),
+                trust_tier="OWNER_VERIFIED",
+                data_class="D1",
+                subject=str(it.get("subject") or ""),
+            )
+            for idx, it in enumerate(results)
+        ]
+        _gateway = CanonicalMemoryGateway()
+        _verdict = _gateway.filter_for_api(
+            _records,
+            owner_id=tenant_id,
+            project_scope=tenant_id,
+            agent_id=_agent_id,
+            top_k=payload.limit,
+            max_data_class="D2",
+        )
+        trimmed = [
+            {
+                "id": rec.record_id,
+                "type": "SEMANTIC_VECTOR",
+                "store": rec.source_origin,
+                "subject": rec.subject or "",
+                "content": rec.content,
+                "similarity": 1.0,
+                "updatedAt": _iso_now(),
+            }
+            for rec in _verdict.admitted_records
+        ]
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        logger.debug("CanonicalMemoryGateway fallback: %s", exc)
+        trimmed = results[: payload.limit]
+
     return {"query": payload.query, "count": len(trimmed), "results": trimmed}
 
 

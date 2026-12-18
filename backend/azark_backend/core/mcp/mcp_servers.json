@@ -427,6 +427,114 @@
       "enabled": false,
       "protocol_mode": "auto",
       "source_repo": "local/Trading-App"
+    },
+    {
+      "server_id": "codebase_memory",
+      "transport": "stdio",
+      "command": [
+        "npx",
+        "-y",
+        "codebase-memory-mcp@latest"
+      ],
+      "endpoint_or_cmd": "npx",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "query_symbol",
+        "query_impact",
+        "read_ast",
+        "list_symbols"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "local/codebase-memory-mcp"
+    },
+    {
+      "server_id": "shadcn_registry",
+      "transport": "stdio",
+      "command": [
+        "npx",
+        "-y",
+        "shadcn@latest",
+        "mcp"
+      ],
+      "endpoint_or_cmd": "npx",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "list_components",
+        "get_component",
+        "inspect_registry"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "shadcn-ui/mcp"
+    },
+    {
+      "server_id": "chrome_devtools_slim",
+      "transport": "stdio",
+      "command": [
+        "npx",
+        "-y",
+        "chrome-devtools-mcp@latest",
+        "--slim",
+        "--no-usage-statistics",
+        "--no-performance-crux"
+      ],
+      "endpoint_or_cmd": "npx",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "navigate",
+        "evaluate",
+        "screenshot"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "GoogleChromeLabs/chrome-devtools-mcp"
+    },
+    {
+      "server_id": "context7_docs",
+      "transport": "stdio",
+      "command": [
+        "npx",
+        "-y",
+        "@context7/mcp@latest"
+      ],
+      "endpoint_or_cmd": "npx",
+      "cwd": "${AZARK_WORKSPACE_ROOT}",
+      "allowed_tools": [
+        "resolve_library",
+        "get_docs",
+        "list_libraries"
+      ],
+      "extra_env": {},
+      "read_only": true,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "context7/context7"
+    },
+    {
+      "server_id": "google_colab",
+      "transport": "streamable_http",
+      "endpoint_or_cmd": "https://colaboratory.googleapis.com/mcp",
+      "allowed_tools": [
+        "get_subscription",
+        "list_runtime_specs",
+        "create_runtime",
+        "list_runtimes",
+        "create_session",
+        "execute_code"
+      ],
+      "extra_env": {},
+      "read_only": false,
+      "enabled": false,
+      "protocol_mode": "auto",
+      "source_repo": "google/colab-mcp",
+      "external_trust_boundary": true
     }
   ]
 }

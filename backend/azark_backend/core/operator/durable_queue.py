@@ -105,13 +105,23 @@ SCHEMA_SQL = (
 )
 
 # Multi-worker safe claim: locked rows are skipped, never double-dispatched.
+# Single atomic CTE: selection with FOR UPDATE SKIP LOCKED and the RUNNING
+# transition happen in one statement, so two workers can never claim (or
+# lose) the same mission between a SELECT and a separate UPDATE.
 CLAIM_NEXT_TASK_SQL = """
-SELECT task_id, record_payload
-FROM azark_missions
-WHERE state = 'QUEUED'
-ORDER BY created_at ASC
-LIMIT 1
-FOR UPDATE SKIP LOCKED
+WITH next_task AS (
+    SELECT task_id
+    FROM azark_missions
+    WHERE state = 'QUEUED'
+    ORDER BY created_at ASC
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE azark_missions AS m
+SET state = $1, updated_at = now()
+FROM next_task
+WHERE m.task_id = next_task.task_id
+RETURNING m.task_id, m.record_payload
 """
 
 UPDATE_TASK_STATE_SQL = """
@@ -174,6 +184,10 @@ def build_claim_next_sql() -> str:
 
 def build_listen_sql(channel: str = MISSION_EVENTS_CHANNEL) -> str:
     return f"LISTEN {channel}"
+
+
+def build_unlisten_sql(channel: str = MISSION_EVENTS_CHANNEL) -> str:
+    return f"UNLISTEN {channel}"
 
 
 def build_notify_sql() -> str:
@@ -339,6 +353,19 @@ class DurableMissionStore(ABC):
         await asyncio.sleep(self._resolve_timeout(timeout))
         return False
 
+    @property
+    def listener_active(self) -> bool:
+        """True only while a live LISTEN subscription is actually held."""
+        return False
+
+    async def start_listening(self, handler: Optional[Callable[[str, Any], Any]] = None) -> bool:
+        """Start event listening when supported; default stores do not support it."""
+        return False
+
+    async def stop_listening(self) -> None:
+        """Stop event listening when supported (default: no-op)."""
+        return None
+
     async def notify_mission_event(self, conn: Any = None, task_id: str = "", payload: str = "") -> bool:
         return False
 
@@ -457,6 +484,8 @@ class PostgresMissionStore(DurableMissionStore):
         self.path = None
         self.dbos_enabled = DBOS_AVAILABLE
         self._listener_conn: Any = None
+        self._listener_ctx: Any = None
+        self._listener_active_flag: bool = False
         self._wakeup_event: Optional[asyncio.Event] = None
 
     # -- lifecycle -------------------------------------------------------------
@@ -479,6 +508,7 @@ class PostgresMissionStore(DurableMissionStore):
             return False
 
     async def disconnect(self) -> None:
+        await self.stop_listening()
         if self.pool is not None:
             await self.pool.close()
             self.pool = None
@@ -614,16 +644,48 @@ class PostgresMissionStore(DurableMissionStore):
     # -- claiming / wakeup -----------------------------------------------------------
 
     async def claim_next_task(self, conn: Any = None) -> Optional[str]:
-        """Claim the oldest QUEUED mission via ``FOR UPDATE SKIP LOCKED``."""
+        """Atomically claim the oldest QUEUED mission (single CTE statement).
+
+        The ``FOR UPDATE SKIP LOCKED`` selection and the transition to
+        ``RUNNING`` happen inside one CTE + UPDATE ... RETURNING statement,
+        so concurrent workers can never double-claim a mission.
+        """
         resolved = await self._acquire(conn)
-        row = await self._fetchrow(resolved, CLAIM_NEXT_TASK_SQL)
+        row = await self._fetchrow(resolved, CLAIM_NEXT_TASK_SQL, "RUNNING")
         if not row:
             return None
         task_id = str(_row_get(row, "task_id") or "")
-        if not task_id:
-            return None
-        await self._await(resolved.execute(UPDATE_TASK_STATE_SQL, "RUNNING", task_id))
-        return task_id
+        return task_id or None
+
+    @property
+    def listener_active(self) -> bool:
+        return bool(self._listener_active_flag and self._listener_conn is not None)
+
+    async def _register_listener(
+        self,
+        conn: Any,
+        handler: Optional[Callable[[str, Any], Any]] = None,
+    ) -> None:
+        if self._wakeup_event is None:
+            self._wakeup_event = asyncio.Event()
+
+        def _on_notify(_conn: Any, _pid: Any, _channel: Any, payload: Any) -> None:
+            if handler is not None:
+                try:
+                    handler(str(_channel), payload)
+                except Exception as exc:  # listener callbacks must never crash the loop
+                    logger.warning("mission event handler failed: %s", exc)
+            if self._wakeup_event is not None:
+                self._wakeup_event.set()
+
+        add_listener = getattr(conn, "add_listener", None)
+        if callable(add_listener):
+            try:
+                maybe = add_listener(MISSION_EVENTS_CHANNEL, _on_notify)
+                if inspect.isawaitable(maybe):
+                    await maybe
+            except Exception as exc:
+                logger.warning("LISTEN registration failed (%s); safety poll fallback.", exc)
 
     async def listen_for_events(
         self,
@@ -641,24 +703,7 @@ class PostgresMissionStore(DurableMissionStore):
         resolved = await self._acquire(conn)
         await self._await(resolved.execute(build_listen_sql()))
         self._wakeup_event = asyncio.Event()
-
-        def _on_notify(_conn: Any, _pid: Any, _channel: Any, payload: Any) -> None:
-            if handler is not None:
-                try:
-                    handler(str(_channel), payload)
-                except Exception as exc:  # listener callbacks must never crash the loop
-                    logger.warning("mission event handler failed: %s", exc)
-            if self._wakeup_event is not None:
-                self._wakeup_event.set()
-
-        add_listener = getattr(resolved, "add_listener", None)
-        if callable(add_listener):
-            try:
-                maybe = add_listener(MISSION_EVENTS_CHANNEL, _on_notify)
-                if inspect.isawaitable(maybe):
-                    await maybe
-            except Exception as exc:
-                logger.warning("LISTEN registration failed (%s); safety poll fallback.", exc)
+        await self._register_listener(resolved, handler)
         try:
             await asyncio.wait_for(self._wakeup_event.wait(), timeout=self._resolve_timeout(timeout))
             return True
@@ -666,17 +711,69 @@ class PostgresMissionStore(DurableMissionStore):
             return False
 
     async def start_listening(self, handler: Optional[Callable[[str, Any], Any]] = None) -> bool:
-        """Attach a dedicated pooled connection and LISTEN (best effort)."""
-        if self.pool is None and not await self.connect():
+        """Attach a dedicated pooled connection and LISTEN (best effort).
+
+        Returns True only when LISTEN was actually issued on a live
+        connection; any failure leaves ``listener_active`` False so callers
+        fall back to safety polling instead of claiming event-driven mode.
+        Safe to call repeatedly (reconnects after a previous stop/failure).
+        """
+        if self.listener_active:
+            return True
+        await self.stop_listening()
+        try:
+            if self.pool is None and self._connection is None and not await self.connect():
+                return False
+            if self.pool is not None:
+                acquire = self.pool.acquire()
+                if hasattr(acquire, "__aenter__"):
+                    self._listener_ctx = acquire
+                    self._listener_conn = await acquire.__aenter__()
+                elif inspect.isawaitable(acquire):
+                    self._listener_conn = await acquire
+                else:
+                    self._listener_conn = acquire
+            else:
+                self._listener_conn = self._connection
+            if self._listener_conn is None:
+                return False
+            if self._wakeup_event is None:
+                self._wakeup_event = asyncio.Event()
+            await self._await(self._listener_conn.execute(build_listen_sql()))
+            await self._register_listener(self._listener_conn, handler)
+        except Exception as exc:
+            logger.warning("PostgreSQL LISTEN unavailable (%s); safety polling fallback.", exc)
+            await self.stop_listening()
             return False
-        if self.pool is not None:
-            self._listener_conn = await self.pool.acquire()
-        else:
-            self._listener_conn = self._connection
-        if self._listener_conn is None:
-            return False
-        await self._await(self._listener_conn.execute(build_listen_sql()))
+        self._listener_active_flag = True
         return True
+
+    async def stop_listening(self) -> None:
+        """UNLISTEN and release the dedicated listener connection (idempotent)."""
+        conn = self._listener_conn
+        ctx = self._listener_ctx
+        self._listener_conn = None
+        self._listener_ctx = None
+        self._listener_active_flag = False
+        if conn is not None:
+            try:
+                await self._await(conn.execute(build_unlisten_sql()))
+            except Exception:
+                pass
+        if ctx is not None and hasattr(ctx, "__aexit__"):
+            try:
+                await ctx.__aexit__(None, None, None)
+            except Exception:
+                pass
+        elif conn is not None and self.pool is not None:
+            release = getattr(self.pool, "release", None)
+            if callable(release):
+                try:
+                    maybe = release(conn)
+                    if inspect.isawaitable(maybe):
+                        await maybe
+                except Exception:
+                    pass
 
     async def wait_for_wakeup(self, timeout: Optional[float] = None) -> bool:
         resolved_timeout = self._resolve_timeout(timeout)
@@ -934,6 +1031,7 @@ __all__ = [
     "NOTIFY_SQL",
     "build_claim_next_sql",
     "build_listen_sql",
+    "build_unlisten_sql",
     "build_notify_sql",
     "StepCheckpoint",
     "make_checkpoint",

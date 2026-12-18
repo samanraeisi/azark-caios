@@ -22,6 +22,28 @@ _SECRET_ENV_NAMES = (
     "AZARK_STEP_UP_TOTP_SECRET",
 )
 
+# Execution profiles: write-capable profiles always require OS isolation on
+# Linux (fail closed when bubblewrap is absent); diagnostics stay opt-in.
+PROFILE_BUILDER = "builder"
+PROFILE_UNTRUSTED_WRITE = "untrusted_write"
+PROFILE_READONLY_DIAGNOSTIC = "readonly_diagnostic"
+WRITE_CAPABLE_PROFILES = frozenset({PROFILE_BUILDER, PROFILE_UNTRUSTED_WRITE})
+READONLY_PROFILES = frozenset({PROFILE_READONLY_DIAGNOSTIC})
+KNOWN_EXECUTION_PROFILES = WRITE_CAPABLE_PROFILES | READONLY_PROFILES
+
+
+def normalize_execution_profile(value: Any) -> Optional[str]:
+    """Normalize/validate an execution profile (None means legacy default)."""
+    if value is None:
+        return None
+    normalized = str(value).strip().lower()
+    if normalized not in KNOWN_EXECUTION_PROFILES:
+        raise ValueError(
+            f"Unknown execution profile {value!r}; expected one of "
+            f"{sorted(KNOWN_EXECUTION_PROFILES)}."
+        )
+    return normalized
+
 
 def sanitize_environment(environment: Mapping[str, str]) -> dict[str, str]:
     """Returns an environment without known credentials or secret-suffixed values."""
@@ -52,11 +74,16 @@ class ExecutionSandbox:
         session_taint: Any = None,
         session_label: Any = None,
         staging_dir: Optional[str | os.PathLike[str]] = None,
+        execution_profile: Optional[str] = None,
     ):
         self.workspace = Path(workspace).expanduser().resolve()
         if not self.workspace.is_dir():
             raise ValueError("Execution sandbox workspace must be an existing directory.")
-        self.require_os_sandbox = require_os_sandbox
+        self.execution_profile = normalize_execution_profile(execution_profile)
+        # Write-capable/builder profiles are always OS-sandbox mandatory.
+        self.require_os_sandbox = bool(require_os_sandbox) or (
+            self.execution_profile in WRITE_CAPABLE_PROFILES
+        )
         self.platform = platform or sys.platform
         self.bwrap_path = (
             shutil.which("bwrap")
@@ -79,6 +106,10 @@ class ExecutionSandbox:
             Path(staging_dir).expanduser().resolve() if staging_dir is not None else None
         )
         self._last_command_metadata: dict[str, Any] = {}
+
+    @property
+    def is_write_capable(self) -> bool:
+        return self.execution_profile in WRITE_CAPABLE_PROFILES
 
     @property
     def session_is_tainted(self) -> bool:
@@ -125,6 +156,7 @@ class ExecutionSandbox:
         allow_network: bool = False,
         network: Optional[bool] = None,
         staging_dir: Optional[str | os.PathLike[str]] = None,
+        execution_profile: Optional[str] = None,
     ) -> list[str]:
         """Builds argv without shell interpolation for deterministic policy checks.
 
@@ -132,6 +164,8 @@ class ExecutionSandbox:
         checked (fail-closed). A tainted session always gets ``--unshare-net``
         (when bubblewrap is available), even if the caller requested network.
         ``staging_dir`` (or the constructor default) adds a staging bind mount.
+        Write-capable profiles (``builder``/``untrusted_write``) mandate the OS
+        sandbox on Linux and fail closed when bubblewrap is unavailable.
         """
         if not argv or any(not isinstance(arg, str) or "\x00" in arg for arg in argv):
             raise ValueError("Sandbox commands must be a non-empty sequence of valid strings.")
@@ -140,6 +174,10 @@ class ExecutionSandbox:
             raise PermissionError("Commands are restricted to the configured mission workspace.")
 
         self._flowsh_preflight(argv, root, propagate=False)
+        effective_profile = normalize_execution_profile(execution_profile) or self.execution_profile
+        effective_require_os_sandbox = bool(self.require_os_sandbox) or (
+            effective_profile in WRITE_CAPABLE_PROFILES
+        )
         requested_network = bool(allow_network) or bool(network)
         tainted = self.session_is_tainted
         network_allowed = requested_network and not tainted
@@ -161,6 +199,8 @@ class ExecutionSandbox:
             "staging_dir": str(staging_path) if staging_path is not None else "",
             "overlay_staging": staging_path is not None,
             "flowsh_guard": self.flowsh_guard is not None,
+            "execution_profile": effective_profile or "",
+            "require_os_sandbox": effective_require_os_sandbox,
         }
 
         if self.platform.startswith("linux") and self.bwrap_path:
@@ -214,7 +254,7 @@ class ExecutionSandbox:
             self._last_command_metadata = dict(metadata)
             return command
 
-        if self.require_os_sandbox and self.platform.startswith("linux"):
+        if effective_require_os_sandbox and self.platform.startswith("linux"):
             raise RuntimeError("OS sandboxing was required, but bubblewrap (bwrap) is unavailable.")
         self._last_command_metadata = dict(metadata)
         return list(argv)
@@ -228,13 +268,18 @@ class ExecutionSandbox:
         allow_network: bool = False,
         network: Optional[bool] = None,
         staging_dir: Optional[str | os.PathLike[str]] = None,
+        execution_profile: Optional[str] = None,
         **kwargs,
     ) -> subprocess.CompletedProcess:
         """Runs an argv-only command with workspace cwd and a sanitized environment."""
         if "shell" in kwargs or "cwd" in kwargs or "env" in kwargs:
             raise ValueError("Shell, cwd, and env overrides are controlled by ExecutionSandbox.")
         command = self.build_command(
-            argv, allow_network=allow_network, network=network, staging_dir=staging_dir
+            argv,
+            allow_network=allow_network,
+            network=network,
+            staging_dir=staging_dir,
+            execution_profile=execution_profile,
         )
         if self.flowsh_guard is not None:
             self._flowsh_preflight(argv, self.workspace, propagate=True)
