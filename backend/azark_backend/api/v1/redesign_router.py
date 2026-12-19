@@ -13,7 +13,7 @@ import re
 import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -71,6 +71,7 @@ class RedesignStartRequest(BaseModel):
     target_slice: str = Field(min_length=1, max_length=240)
     goal: str = Field(default="", max_length=12000)
     dry_run: StrictBool = True
+    model_profile: Literal["auto", "fast", "deep"] = "auto"
 
     @field_validator("target_slice")
     @classmethod
@@ -375,10 +376,12 @@ async def start_redesign_run(
         if not isinstance(built, RedesignTaskSpec):
             raise TypeError("Redesign task builder must return RedesignTaskSpec.")
         _run_params = inspect.signature(orchestrator.run).parameters
+        run_kwargs: dict[str, Any] = {}
         if "dry_run" in _run_params:
-            run = await asyncio.to_thread(orchestrator.run, built, dry_run=body.dry_run)
-        else:
-            run = await asyncio.to_thread(orchestrator.run, built)
+            run_kwargs["dry_run"] = body.dry_run
+        if "model_profile" in _run_params:
+            run_kwargs["model_profile"] = body.model_profile
+        run = await asyncio.to_thread(orchestrator.run, built, **run_kwargs)
     except HTTPException:
         raise
     except (ValueError, TypeError) as exc:
