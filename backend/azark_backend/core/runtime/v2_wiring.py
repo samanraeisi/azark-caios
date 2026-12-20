@@ -53,6 +53,9 @@ class V2DefenseRuntime:
         bitemporal_mode: Optional[str] = None,
         bitemporal_sqlite_path: Optional[str | Path] = None,
         neo4j_driver: Any = None,
+        bitemporal_memory: Any = None,
+        nightly_evolution: Any = None,
+        ifc_guard: Any = None,
     ) -> None:
         self._env: Optional[Mapping[str, str]] = env
         self.workspace = (
@@ -123,6 +126,60 @@ class V2DefenseRuntime:
         except Exception as exc:
             logger.warning("SleepGate unavailable during wiring: %s", exc)
             self.sleep_gate = None
+
+        # -- Phase 3 & 4 wired runtime handles (additive, fail-closed safe) --
+        if bitemporal_memory is not None:
+            self.bitemporal_memory: Any = bitemporal_memory
+        else:
+            try:
+                from core.memory.bitemporal import BiTemporalMemoryStore
+
+                mem_sqlite = self._env_get("AZARK_BITEMPORAL_MEMORY_SQLITE_PATH")
+                self.bitemporal_memory = (
+                    BiTemporalMemoryStore(db_path=mem_sqlite)
+                    if mem_sqlite
+                    else BiTemporalMemoryStore()
+                )
+            except Exception as exc:
+                logger.warning("BiTemporalMemoryStore unavailable during wiring: %s", exc)
+                self.bitemporal_memory = None
+
+        if nightly_evolution is not None:
+            self.nightly_evolution: Any = nightly_evolution
+        else:
+            try:
+                from core.evolution.pipeline import FileProposalStore, NightlyEvolutionPipeline
+
+                evo_dir = self._env_get("AZARK_EVOLUTION_STATE_DIR")
+                if evo_dir:
+                    evo_path = Path(evo_dir).expanduser() / "evolution_proposals.json"
+                else:
+                    evo_path = _backend_root() / ".azark_evolution_state" / "evolution_proposals.json"
+                self.nightly_evolution = NightlyEvolutionPipeline(
+                    proposal_store=FileProposalStore(evo_path)
+                )
+            except Exception as exc:
+                logger.warning("NightlyEvolutionPipeline unavailable during wiring: %s", exc)
+                self.nightly_evolution = None
+
+        try:
+            from core.agents.sandbox.hardening import get_hardened_sandbox_status
+
+            self.hardened_sandbox: Any = get_hardened_sandbox_status
+        except Exception as exc:
+            logger.warning("Hardened sandbox status unavailable during wiring: %s", exc)
+            self.hardened_sandbox = None
+
+        if ifc_guard is not None:
+            self.ifc_guard: Any = ifc_guard
+        else:
+            try:
+                from core.security.ifc.runtime_guard import get_ifc_runtime_guard
+
+                self.ifc_guard = get_ifc_runtime_guard()
+            except Exception as exc:
+                logger.warning("IFCRuntimeGuard unavailable during wiring: %s", exc)
+                self.ifc_guard = None
 
     # -- environment helpers ---------------------------------------------------
 
@@ -211,8 +268,131 @@ class V2DefenseRuntime:
             logger.warning("MCP pin store unreadable (%s); reporting 0 pins fail-closed.", exc)
             return 0
 
+    def _phase3_4_engines_status(self) -> dict[str, Any]:
+        """Truthful additive status for Phase 3/4 wired engines (fail-closed degraded)."""
+        # 1. Bi-temporal live memory
+        bitemp_status: dict[str, Any]
+        if self.bitemporal_memory is None:
+            bitemp_status = {"available": False, "degraded": True, "fail_closed": True}
+        else:
+            try:
+                entries = getattr(self.bitemporal_memory, "_entries", None)
+                record_count = len(entries) if isinstance(entries, dict) else 0
+                bitemp_status = {
+                    "available": True,
+                    "backend_mode": getattr(self.bitemporal_memory, "backend_mode", "memory"),
+                    "persistent": bool(getattr(self.bitemporal_memory, "is_persistent", False)),
+                    "record_count": int(record_count),
+                    "fail_closed_acl": True,
+                }
+            except Exception as exc:
+                logger.warning("BiTemporalMemoryStore status check failed: %s", exc)
+                bitemp_status = {
+                    "available": False,
+                    "degraded": True,
+                    "fail_closed": True,
+                    "error": type(exc).__name__,
+                }
+
+        # 2. Nightly evolution (strictly non-autonomous)
+        evo_status: dict[str, Any]
+        if self.nightly_evolution is None:
+            evo_status = {
+                "available": False,
+                "degraded": True,
+                "auto_apply_enabled": False,
+            }
+        else:
+            try:
+                pending_count = 0
+                approved_count = 0
+                rejected_count = 0
+                store = getattr(self.nightly_evolution, "proposal_store", None)
+                list_fn = getattr(store, "list_proposals", None)
+                if callable(list_fn):
+                    for prop in list_fn():
+                        st = str(
+                            getattr(prop, "status", "")
+                            or (prop.get("status", "") if isinstance(prop, dict) else "")
+                        )
+                        if st == "PENDING_OWNER_APPROVAL":
+                            pending_count += 1
+                        elif st == "APPROVED":
+                            approved_count += 1
+                        elif st == "REJECTED":
+                            rejected_count += 1
+                evo_status = {
+                    "available": True,
+                    "enabled": self._nightly_enabled(),
+                    "auto_apply_enabled": False,
+                    "pending_count": pending_count,
+                    "approved_count": approved_count,
+                    "rejected_count": rejected_count,
+                }
+            except Exception as exc:
+                logger.warning("NightlyEvolutionPipeline status check failed: %s", exc)
+                evo_status = {
+                    "available": False,
+                    "degraded": True,
+                    "auto_apply_enabled": False,
+                    "error": type(exc).__name__,
+                }
+
+        # 3. Hardened sandbox
+        sandbox_status: dict[str, Any]
+        if self.hardened_sandbox is None:
+            sandbox_status = {"available": False, "degraded": True, "fail_closed": True}
+        else:
+            try:
+                raw_sb = (
+                    self.hardened_sandbox()
+                    if callable(self.hardened_sandbox)
+                    else dict(self.hardened_sandbox)
+                )
+                sandbox_status = {"available": True, **dict(raw_sb)}
+            except Exception as exc:
+                logger.warning("Hardened sandbox status check failed: %s", exc)
+                sandbox_status = {
+                    "available": False,
+                    "degraded": True,
+                    "fail_closed": True,
+                    "error": type(exc).__name__,
+                }
+
+        # 4. IFC & data lineage guard
+        ifc_status: dict[str, Any]
+        if self.ifc_guard is None:
+            ifc_status = {"available": False, "degraded": True, "chain_valid": False}
+        else:
+            try:
+                snap = self.ifc_guard.status_snapshot()
+                ifc_status = {
+                    "available": True,
+                    "chain_valid": bool(snap.get("chain_valid", False)),
+                    "total_nodes": int(snap.get("total_nodes", 0)),
+                    "total_decisions": int(snap.get("total_decisions", 0)),
+                    "denied_count": int(snap.get("denied_count", 0)),
+                    "declassified_count": int(snap.get("declassified_count", 0)),
+                    "registered_sink_ids": list(snap.get("registered_sink_ids", ())),
+                }
+            except Exception as exc:
+                logger.warning("IFCRuntimeGuard status check failed: %s", exc)
+                ifc_status = {
+                    "available": False,
+                    "degraded": True,
+                    "chain_valid": False,
+                    "error": type(exc).__name__,
+                }
+
+        return {
+            "bitemporal_memory": bitemp_status,
+            "nightly_evolution": evo_status,
+            "hardened_sandbox": sandbox_status,
+            "ifc_lineage": ifc_status,
+        }
+
     def defense_status(self) -> dict[str, Any]:
-        """Exact v2.0 defense-status contract consumed by the frontend."""
+        """Exact v2.0 defense-status contract consumed by the frontend (+ additive phase3_4_engines)."""
         nightly_enabled = self._nightly_enabled()
         nightly_mode = self._env_get("AZARK_NIGHTLY_EVOLUTION_MODE") or (
             "execute" if nightly_enabled else "dry_run"
@@ -256,6 +436,7 @@ class V2DefenseRuntime:
                     "sleep_gate_ready": self.sleep_gate is not None,
                 },
             },
+            "phase3_4_engines": self._phase3_4_engines_status(),
         }
 
     get_status = defense_status
@@ -276,6 +457,9 @@ def get_v2_defense_runtime(
     bitemporal_mode: Optional[str] = None,
     bitemporal_sqlite_path: Optional[str | Path] = None,
     neo4j_driver: Any = None,
+    bitemporal_memory: Any = None,
+    nightly_evolution: Any = None,
+    ifc_guard: Any = None,
 ) -> V2DefenseRuntime:
     """Return the singleton runtime, (re)building it when overrides are given."""
     global _DEFAULT_RUNTIME
@@ -288,6 +472,9 @@ def get_v2_defense_runtime(
         or bitemporal_mode is not None
         or bitemporal_sqlite_path is not None
         or neo4j_driver is not None
+        or bitemporal_memory is not None
+        or nightly_evolution is not None
+        or ifc_guard is not None
     )
     with _RUNTIME_LOCK:
         if _DEFAULT_RUNTIME is None or overrides_given:
@@ -300,6 +487,9 @@ def get_v2_defense_runtime(
                 bitemporal_mode=bitemporal_mode,
                 bitemporal_sqlite_path=bitemporal_sqlite_path,
                 neo4j_driver=neo4j_driver,
+                bitemporal_memory=bitemporal_memory,
+                nightly_evolution=nightly_evolution,
+                ifc_guard=ifc_guard,
             )
         return _DEFAULT_RUNTIME
 

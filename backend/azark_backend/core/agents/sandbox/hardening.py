@@ -14,7 +14,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Sequence, Set, Tuple
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -38,11 +38,14 @@ class SandboxProfile(str, Enum):
 LOCAL_READONLY_ALLOWED = "local_readonly_allowed"
 
 DEFAULT_GRANT_SECRET = "azark-sandbox-network-grant-v1"
+DEFAULT_GATEWAY_POLICY = "airllm_only"
+DEFAULT_NETWORK_MODE = "none"
+DEFAULT_SANDBOX_USER = "1000:1000"
 
 _SECRET_ENV_SUBSTRINGS = ("TOKEN", "KEY", "SECRET", "PASSWORD", "COOKIE", "AUTH")
 
 _SENSITIVE_POSIX_PREFIXES = ("/etc/", "/proc/", "/sys/", "/var/run/docker.sock")
-_SENSITIVE_POSIX_EXACT = ("/var/run/docker.sock",)
+_SENSITIVE_POSIX_EXACT = ("/etc", "/proc", "/sys", "/var/run/docker.sock")
 _SENSITIVE_POSIX_COMPONENTS = (".ssh", ".gnupg", ".env")
 
 _SENSITIVE_WINDOWS_PREFIXES = (
@@ -171,7 +174,7 @@ def scrub_sandbox_env(env_vars: Optional[Dict[str, str]]) -> Dict[str, str]:
             continue
         cleaned[str(k)] = str(v)
     # Pin AirLLM-only gateway policy inside every launched container.
-    cleaned["AZARK_LLM_GATEWAY_POLICY"] = "airllm_only"
+    cleaned["AZARK_LLM_GATEWAY_POLICY"] = DEFAULT_GATEWAY_POLICY
     return cleaned
 
 
@@ -241,13 +244,21 @@ class WorkspaceMountGuard:
             self._reject("sensitive host path detected")
 
         allowed_root = self.allowed_workspace_root
-        if not allowed_root.is_absolute():
-            allowed_root = allowed_root.resolve()
+        try:
+            allowed_root = allowed_root.resolve(strict=False)
+        except (OSError, RuntimeError):
+            if not allowed_root.is_absolute():
+                allowed_root = allowed_root.resolve()
 
         try:
             resolved_host = Path(raw).resolve(strict=False)
         except (OSError, RuntimeError):
             resolved_host = Path(raw)
+
+        resolved_raw = str(resolved_host)
+        resolved_parsed, resolved_is_windows = self._parse(resolved_raw)
+        if self._is_sensitive(resolved_raw, list(resolved_parsed.parts), resolved_is_windows):
+            self._reject("resolved path targets sensitive host path")
 
         try:
             if resolved_host.is_relative_to(allowed_root):
@@ -273,12 +284,12 @@ def build_hardened_docker_args(
     command_args: Optional[List[str]] = None,
     resource_limits: Optional[ResourceLimits] = None,
     sandbox_profile: SandboxProfile = SandboxProfile.STRICT,
-    network_mode: str = "none",
+    network_mode: str = DEFAULT_NETWORK_MODE,
     network_grant: Optional[NetworkEgressGrant] = None,
     grant_secret: str = DEFAULT_GRANT_SECRET,
     env_vars: Optional[Dict[str, str]] = None,
     workspace_mount: Optional[Tuple[str, str, str]] = None,
-    user_uid_gid: str = "1000:1000",
+    user_uid_gid: str = DEFAULT_SANDBOX_USER,
     container_name: Optional[str] = None,
     labels: Optional[Dict[str, str]] = None,
     tmpfs_override_mb: Optional[int] = None,
@@ -347,9 +358,12 @@ class SandboxRuntimeGate:
     """Fail-closed availability guard for container runtime execution."""
 
     def __init__(self, docker_bin: Optional[str] = None) -> None:
+        self._explicit_docker_bin = docker_bin
         self.docker_bin = docker_bin or shutil.which("docker")
 
     def is_available(self) -> bool:
+        if self._explicit_docker_bin:
+            return shutil.which(self._explicit_docker_bin) is not None
         return shutil.which("docker") is not None
 
     def enforce(
@@ -376,3 +390,35 @@ class SandboxRuntimeGate:
                 "Container runtime (docker) is unavailable; fail-closed: "
                 "refusing host subprocess fallback."
             )
+
+
+def get_hardened_sandbox_status(
+    *,
+    docker_available_check: Optional[Callable[[], bool]] = None,
+    docker_bin: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return canonical Phase 4 hardened sandbox defaults and runtime availability.
+
+    Checks Docker presence safely via ``shutil.which`` (or an injected predicate)
+    without invoking the Docker daemon or blocking when Docker is absent.
+    """
+    if docker_available_check is not None:
+        try:
+            docker_available = bool(docker_available_check())
+        except Exception:
+            docker_available = False
+    else:
+        target_bin = docker_bin if docker_bin is not None else "docker"
+        docker_available = shutil.which(target_bin) is not None
+
+    return {
+        "fail_closed": True,
+        "default_network_mode": DEFAULT_NETWORK_MODE,
+        "cap_drop": "ALL",
+        "read_only_root": True,
+        "no_new_privileges": True,
+        "gateway_policy": DEFAULT_GATEWAY_POLICY,
+        "default_user": DEFAULT_SANDBOX_USER,
+        "default_profile": SandboxProfile.STRICT.value,
+        "docker_available": docker_available,
+    }

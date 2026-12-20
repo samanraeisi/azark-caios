@@ -193,7 +193,8 @@ def test_mission_runner_wires_flowsh_guard_and_sandbox_by_default(tmp_path: Path
 def test_defense_status_exact_schema_and_dynamic_fields(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path)
     status = get_v2_defense_status(runtime)
-    assert status == _expected_status(bwrap_available=shutil.which("bwrap") is not None)
+    assert "phase3_4_engines" in status
+    assert {k: v for k, v in status.items() if k != "phase3_4_engines"} == _expected_status(bwrap_available=shutil.which("bwrap") is not None)
 
     dynamic = _runtime(
         tmp_path,
@@ -249,6 +250,7 @@ def test_v2_defense_status_endpoint_fail_closed_and_exact_schema(_endpoint_env: 
         headers={"X-AZARK-API-KEY": VIEWER_KEY},
     )
     assert authorized.status_code == 200
-    assert authorized.json() == _expected_status(
+    assert "phase3_4_engines" in authorized.json()
+    assert {k: v for k, v in authorized.json().items() if k != "phase3_4_engines"} == _expected_status(
         bwrap_available=shutil.which("bwrap") is not None
     )

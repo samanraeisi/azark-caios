@@ -17,7 +17,10 @@ from core.agents.sandbox.docker_backend import (
     SecurityError,
 )
 from core.agents.sandbox.hardening import (
+    DEFAULT_GATEWAY_POLICY,
     DEFAULT_GRANT_SECRET,
+    DEFAULT_NETWORK_MODE,
+    DEFAULT_SANDBOX_USER,
     LOCAL_READONLY_ALLOWED,
     NetworkEgressGrant,
     ResourceLimits,
@@ -27,6 +30,7 @@ from core.agents.sandbox.hardening import (
     SandboxPolicyError,
     WorkspaceMountGuard,
     build_hardened_docker_args,
+    get_hardened_sandbox_status,
     scrub_sandbox_env,
 )
 from core.agents.sandbox.launcher import SandboxProcessLauncher
@@ -40,7 +44,10 @@ __all__ = [
     "SecurityError",
     "SandboxProcessLauncher",
     # Phase 4 hardened execution guard
+    "DEFAULT_GATEWAY_POLICY",
     "DEFAULT_GRANT_SECRET",
+    "DEFAULT_NETWORK_MODE",
+    "DEFAULT_SANDBOX_USER",
     "LOCAL_READONLY_ALLOWED",
     "NetworkEgressGrant",
     "ResourceLimits",
@@ -50,5 +57,6 @@ __all__ = [
     "SandboxPolicyError",
     "WorkspaceMountGuard",
     "build_hardened_docker_args",
+    "get_hardened_sandbox_status",
     "scrub_sandbox_env",
 ]

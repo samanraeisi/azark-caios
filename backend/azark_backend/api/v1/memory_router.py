@@ -7,14 +7,17 @@ import asyncio
 import inspect
 import logging
 import os
+import threading
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
 
+from core.memory.bitemporal import BiTemporalMemoryStore, RetrievalACL
 from core.memory.schemas import EpisodicRecord
 from core.security.api_auth import AuthPrincipal, Role, get_runtime_tenant_id, require_role
 from core.security.redaction import redact_sensitive_data, redact_string
@@ -693,4 +696,263 @@ async def rollback_memory_promotion(
     return {
         "status": "rolled_back",
         "promotion": rec.model_dump(mode="json"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 Bi-Temporal Live Memory Endpoints (strictly additive)
+# ---------------------------------------------------------------------------
+
+ENV_BITEMPORAL_MEMORY_SQLITE_PATH = "AZARK_BITEMPORAL_MEMORY_SQLITE_PATH"
+_DEFAULT_BITEMPORAL_MEMORY_DB = (
+    Path(__file__).resolve().parents[2] / "azark_data" / "bitemporal_memory.sqlite3"
+)
+
+_bitemporal_store_lock = threading.RLock()
+_bitemporal_store: Optional[BiTemporalMemoryStore] = None
+_bitemporal_store_owned: bool = False
+
+
+def _resolve_bitemporal_db_path() -> Optional[Path]:
+    """Resolve the configured SQLite path for bi-temporal memory, or None for in-memory."""
+    raw = os.getenv(ENV_BITEMPORAL_MEMORY_SQLITE_PATH, "").strip()
+    if raw:
+        if raw.lower() in {":memory:", "memory"}:
+            return None
+        return Path(raw).expanduser()
+    return _DEFAULT_BITEMPORAL_MEMORY_DB
+
+
+def get_bitemporal_memory_store() -> BiTemporalMemoryStore:
+    """Return the active thread-safe BiTemporalMemoryStore, lazily initializing on first use."""
+    global _bitemporal_store, _bitemporal_store_owned
+    with _bitemporal_store_lock:
+        if _bitemporal_store is None:
+            db_path = _resolve_bitemporal_db_path()
+            _bitemporal_store = BiTemporalMemoryStore(db_path=db_path)
+            _bitemporal_store_owned = True
+        return _bitemporal_store
+
+
+def set_bitemporal_memory_store(store: BiTemporalMemoryStore) -> None:
+    """Override the runtime BiTemporalMemoryStore (intended for startup wiring or tests)."""
+    global _bitemporal_store, _bitemporal_store_owned
+    if not isinstance(store, BiTemporalMemoryStore):
+        raise TypeError("store must be a BiTemporalMemoryStore instance.")
+    with _bitemporal_store_lock:
+        previous = _bitemporal_store
+        previous_owned = _bitemporal_store_owned
+        _bitemporal_store = store
+        _bitemporal_store_owned = False
+        if previous is not None and previous_owned and previous is not store:
+            previous.close()
+
+
+def reset_bitemporal_memory_store() -> None:
+    """Clear the active BiTemporalMemoryStore reference, closing it if module-owned."""
+    global _bitemporal_store, _bitemporal_store_owned
+    with _bitemporal_store_lock:
+        previous = _bitemporal_store
+        previous_owned = _bitemporal_store_owned
+        _bitemporal_store = None
+        _bitemporal_store_owned = False
+        if previous is not None and previous_owned:
+            previous.close()
+
+
+class BiTemporalIngestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fact_key: str = Field(..., min_length=1, max_length=512)
+    content: str
+    valid_from: datetime
+    valid_to: Optional[datetime] = None
+    ingested_at: Optional[datetime] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    source_ref: str = ""
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    acl: RetrievalACL
+    record_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
+class BiTemporalRetractRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fact_key: str = Field(..., min_length=1, max_length=512)
+    as_of: Optional[datetime] = None
+    reason: str = ""
+    actor: str = ""
+    retracted_at: Optional[datetime] = None
+    scope_filter: Optional[str] = None
+
+
+class BiTemporalQueryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    valid_at: datetime
+    known_at: datetime
+    caller_principal: str
+    caller_clearance: str
+    purpose: str
+    scope_filter: Optional[str] = None
+    fact_key: Optional[str] = None
+    owner_clearance: bool = False
+
+
+@router.post("/bitemporal/ingest")
+async def ingest_bitemporal_fact(
+    payload: BiTemporalIngestRequest,
+    _principal: AuthPrincipal = Depends(require_role(Role.OPERATOR)),
+) -> Dict[str, Any]:
+    """Append a bi-temporal fact with mandatory RetrievalACL envelope."""
+    store = get_bitemporal_memory_store()
+    try:
+        record = store.ingest(
+            payload.fact_key,
+            payload.content,
+            acl=payload.acl,
+            valid_from=payload.valid_from,
+            valid_to=payload.valid_to,
+            ingested_at=payload.ingested_at,
+            metadata=payload.metadata,
+            source_ref=payload.source_ref,
+            confidence=payload.confidence,
+            record_id=payload.record_id,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Bi-temporal memory store is unavailable.") from exc
+
+    return {
+        "status": "ingested",
+        "record": record.model_dump(mode="json"),
+    }
+
+
+@router.post("/bitemporal/retract")
+async def retract_bitemporal_fact(
+    payload: BiTemporalRetractRequest,
+    _principal: AuthPrincipal = Depends(require_role(Role.OPERATOR)),
+) -> Dict[str, Any]:
+    """Non-destructively retract active bi-temporal validity windows for fact_key."""
+    store = get_bitemporal_memory_store()
+    actor = payload.actor.strip() or (_principal.principal_id or _principal.actor)
+    try:
+        records = store.retract(
+            payload.fact_key,
+            as_of=payload.as_of,
+            reason=payload.reason,
+            actor=actor,
+            retracted_at=payload.retracted_at,
+            scope_filter=payload.scope_filter,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Bi-temporal memory store is unavailable.") from exc
+
+    return {
+        "status": "retracted" if records else "no_matching_records",
+        "count": len(records),
+        "records": [rec.model_dump(mode="json") for rec in records],
+    }
+
+
+@router.post("/bitemporal/query")
+async def query_bitemporal_memory(
+    payload: BiTemporalQueryRequest,
+    _principal: AuthPrincipal = Depends(require_role(Role.READ)),
+) -> Dict[str, Any]:
+    """Point-in-time bi-temporal query with fail-closed RetrievalACL audit counts."""
+    store = get_bitemporal_memory_store()
+    try:
+        decision = store.query_at(
+            valid_at=payload.valid_at,
+            known_at=payload.known_at,
+            caller_principal=payload.caller_principal,
+            caller_clearance=payload.caller_clearance,
+            purpose=payload.purpose,
+            scope_filter=payload.scope_filter,
+            fact_key=payload.fact_key,
+            owner_clearance=payload.owner_clearance,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Bi-temporal memory store is unavailable.") from exc
+
+    return decision.model_dump(mode="json")
+
+
+@router.get("/bitemporal/history/{fact_key}")
+async def get_bitemporal_history(
+    fact_key: str,
+    caller_principal: str = Query(...),
+    caller_clearance: str = Query(...),
+    purpose: str = Query(...),
+    scope_filter: Optional[str] = Query(default=None),
+    owner_clearance: bool = Query(default=False),
+    _principal: AuthPrincipal = Depends(require_role(Role.READ)),
+) -> Dict[str, Any]:
+    """Return the chronological version chain for fact_key, strictly ACL-filtered."""
+    store = get_bitemporal_memory_store()
+    try:
+        chain = store.history(
+            fact_key,
+            caller_principal=caller_principal,
+            caller_clearance=caller_clearance,
+            purpose=purpose,
+            scope_filter=scope_filter,
+            owner_clearance=owner_clearance,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Bi-temporal memory store is unavailable.") from exc
+
+    return {
+        "fact_key": fact_key,
+        "count": len(chain),
+        "records": [rec.model_dump(mode="json") for rec in chain],
+    }
+
+
+@router.get("/bitemporal/status")
+async def get_bitemporal_status(
+    _principal: AuthPrincipal = Depends(require_role(Role.READ)),
+) -> Dict[str, Any]:
+    """Return bi-temporal store readiness, storage mode, and aggregate counts without content."""
+    store = get_bitemporal_memory_store()
+    with store._lock:
+        ready = store.backend_mode in {"memory", "json"} or (
+            store.backend_mode == "sqlite" and store._conn is not None
+        )
+        total_records = len(store._entries)
+        distinct_fact_keys = len(
+            {entry.fact_key for entry in store._entries.values() if entry.fact_key}
+        )
+        retracted_records = sum(
+            1
+            for entry in store._entries.values()
+            if entry.record is not None and entry.record.retracted
+        )
+        malformed_records = sum(
+            1 for entry in store._entries.values() if entry.malformed or entry.record is None
+        )
+        total_slices = len(store._slices)
+        active_slices = sum(1 for slc in store._slices if slc.invalidated_at is None)
+
+    return {
+        "ready": ready,
+        "status": "online" if ready else "offline",
+        "backend_mode": store.backend_mode,
+        "is_persistent": store.is_persistent,
+        "counts": {
+            "records": total_records,
+            "retracted_records": retracted_records,
+            "malformed_records": malformed_records,
+            "distinct_fact_keys": distinct_fact_keys,
+            "slices": total_slices,
+            "active_slices": active_slices,
+        },
+        "timestamp": _iso_now(),
     }

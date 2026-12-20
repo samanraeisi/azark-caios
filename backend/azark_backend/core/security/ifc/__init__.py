@@ -23,14 +23,24 @@ from core.security.ifc.policy import (
     SinkDescriptor,
     issue_declassification_token,
 )
+from core.security.ifc.runtime_guard import (
+    CANONICAL_SINK_IDS,
+    IFCRuntimeGuard,
+    build_default_sinks,
+    get_ifc_runtime_guard,
+    reset_ifc_runtime_guard,
+    set_ifc_runtime_guard,
+)
 
 __all__ = [
+    "CANONICAL_SINK_IDS",
     "GENESIS_HASH",
     "Confidentiality",
     "DataLineageGraph",
     "FlowDecision",
     "FlowLabel",
     "IFCBlockedError",
+    "IFCRuntimeGuard",
     "InformationFlowPolicy",
     "Integrity",
     "LedgerAction",
@@ -40,6 +50,10 @@ __all__ = [
     "OwnerDeclassificationToken",
     "SinkDescriptor",
     "TaintEnvelope",
+    "build_default_sinks",
     "compute_payload_sha256",
+    "get_ifc_runtime_guard",
     "issue_declassification_token",
+    "reset_ifc_runtime_guard",
+    "set_ifc_runtime_guard",
 ]

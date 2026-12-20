@@ -83,6 +83,12 @@ def worker_enabled_from_env(env: Optional[Dict[str, str]] = None) -> bool:
     return str(source.get("AZARK_24X7_WORKER_ENABLED", "")).strip().lower() in _TRUTHY
 
 
+def nightly_evolution_enabled_from_env(env: Optional[Dict[str, str]] = None) -> bool:
+    """True only when AZARK_NIGHTLY_EVOLUTION_ENABLED is an explicit truthy value."""
+    source = os.environ if env is None else env
+    return str(source.get("AZARK_NIGHTLY_EVOLUTION_ENABLED", "")).strip().lower() in _TRUTHY
+
+
 def default_queue_path() -> Path:
     """Durable queue store path (env override, else per-user data dir)."""
     return default_atomic_json_path()
@@ -135,6 +141,9 @@ class WorkerQueueState(BaseModel):
     last_observer_tick_at: Optional[str] = None
     observer_cycles: int = 0
     last_observer_error: str = ""
+    last_evolution_cycle_id: Optional[str] = None
+    last_evolution_run_at: Optional[str] = None
+    last_evolution_error: str = ""
     tasks: List[WorkerTaskRecord] = Field(default_factory=list)
 
 
@@ -157,6 +166,10 @@ class MissionWorker:
         backend_root: Optional[str | Path] = None,
         durable_store: Optional[DurableMissionStore] = None,
         step_plan_provider: Optional[Callable[[MissionSpec], Sequence[Any]]] = None,
+        evolution_pipeline: Optional[Any] = None,
+        evolution_max_traces_per_cycle: int = 100,
+        evolution_max_proposals_per_cycle: int = 5,
+        evolution_max_runtime_seconds: float = 30.0,
     ) -> None:
         if durable_store is not None:
             self._store: DurableMissionStore = durable_store
@@ -179,6 +192,10 @@ class MissionWorker:
         self._backend_root = Path(backend_root) if backend_root else None
         self._runner: Optional[AutonomousMissionRunner] = None
         self._observer: Any = None
+        self._evolution_pipeline: Optional[Any] = evolution_pipeline
+        self._evolution_max_traces_per_cycle = max(0, int(evolution_max_traces_per_cycle))
+        self._evolution_max_proposals_per_cycle = max(0, int(evolution_max_proposals_per_cycle))
+        self._evolution_max_runtime_seconds = max(0.0, float(evolution_max_runtime_seconds))
         self._lock = asyncio.Lock()
         self._listener_active: bool = False
 
@@ -329,6 +346,98 @@ class MissionWorker:
 
             self._observer = get_default_proactive_observer()
         return await self._observer.get_next_cycle(limit=1, use_system_one=False)
+
+    @staticmethod
+    def _default_evolution_state_dir() -> Path:
+        explicit = os.getenv("AZARK_EVOLUTION_STATE_DIR", "").strip()
+        if explicit:
+            return Path(explicit).expanduser()
+        if os.name == "nt":
+            local_app_data = os.getenv("LOCALAPPDATA", "").strip()
+            if local_app_data:
+                return Path(local_app_data) / "azark-core" / "evolution"
+        xdg_data_home = os.getenv("XDG_DATA_HOME", "").strip()
+        if xdg_data_home:
+            return Path(xdg_data_home) / "azark-core" / "evolution"
+        return Path(__file__).resolve().parents[2] / ".azark_evolution_state"
+
+    def _get_or_create_evolution_pipeline(self) -> Any:
+        if self._evolution_pipeline is not None:
+            return self._evolution_pipeline
+        from core.evolution.pipeline import FileProposalStore, NightlyEvolutionPipeline
+
+        store_path = self._default_evolution_state_dir() / "evolution_proposals.json"
+        self._evolution_pipeline = NightlyEvolutionPipeline(
+            proposal_store=FileProposalStore(store_path),
+            max_traces_per_cycle=self._evolution_max_traces_per_cycle,
+            max_proposals_per_cycle=self._evolution_max_proposals_per_cycle,
+            max_runtime_seconds=self._evolution_max_runtime_seconds,
+        )
+        return self._evolution_pipeline
+
+    async def maybe_run_nightly_evolution(
+        self,
+        *,
+        cycle_id: Optional[str] = None,
+        force: bool = False,
+        env: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Opt-in, budget-capped nightly evolution hook (strictly non-autonomous).
+
+        Runs only when ``AZARK_NIGHTLY_EVOLUTION_ENABLED`` is explicitly enabled
+        (or ``force=True``). Passing candidates remain ``PENDING_OWNER_APPROVAL``;
+        live skills, playbooks, and prompts are never auto-applied.
+        All exceptions are caught so worker ticks never crash.
+        """
+        if not force and not nightly_evolution_enabled_from_env(env):
+            return {
+                "ran": False,
+                "reason": "disabled",
+                "cycle_id": None,
+                "auto_applied": False,
+            }
+
+        resolved_cycle_id = (
+            str(cycle_id).strip()
+            if cycle_id is not None and str(cycle_id).strip()
+            else f"nightly-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+        )
+        try:
+            pipeline = self._get_or_create_evolution_pipeline()
+            report = await asyncio.to_thread(pipeline.run_cycle, resolved_cycle_id)
+            report_dict = (
+                report.model_dump(mode="json")
+                if hasattr(report, "model_dump")
+                else (dict(report) if isinstance(report, dict) else {"status": str(report)})
+            )
+            errors = report_dict.get("errors") or []
+            idempotent_replay = any("idempotent_rerun" in str(item) for item in errors)
+            return {
+                "ran": not idempotent_replay,
+                "idempotent_replay": idempotent_replay,
+                "cycle_id": resolved_cycle_id,
+                "status": str(report_dict.get("status", "COMPLETED")),
+                "proposals_created": int(report_dict.get("proposals_created", 0) or 0),
+                "proposals_blocked_by_eval": int(
+                    report_dict.get("proposals_blocked_by_eval", 0) or 0
+                ),
+                "budget_exhausted": bool(report_dict.get("budget_exhausted", False)),
+                "auto_applied": False,
+                "error": "",
+            }
+        except Exception as exc:
+            logger.warning("Nightly evolution hook failed (non-fatal): %s", exc)
+            return {
+                "ran": False,
+                "idempotent_replay": False,
+                "cycle_id": resolved_cycle_id,
+                "status": "FAILED",
+                "proposals_created": 0,
+                "proposals_blocked_by_eval": 0,
+                "budget_exhausted": False,
+                "auto_applied": False,
+                "error": str(exc)[:500],
+            }
 
     # -- loop ---------------------------------------------------------------
 
@@ -565,6 +674,19 @@ class MissionWorker:
                                 await self._save_state_async(state)
                                 await self._notify_approval(task, report.mission_id, report.reason)
                     state.heartbeat_at = _utc_now_iso()
+
+            if (
+                not state.paused
+                and dispatched_id is None
+                and nightly_evolution_enabled_from_env()
+            ):
+                today_cycle_id = f"nightly-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+                if state.last_evolution_cycle_id != today_cycle_id:
+                    evo_result = await self.maybe_run_nightly_evolution(cycle_id=today_cycle_id)
+                    state.last_evolution_run_at = _utc_now_iso()
+                    state.last_evolution_error = str(evo_result.get("error", ""))[:500]
+                    if evo_result.get("status") in ("COMPLETED", "BUDGET_EXHAUSTED"):
+                        state.last_evolution_cycle_id = today_cycle_id
 
             await self._save_state_async(state)
             return {
