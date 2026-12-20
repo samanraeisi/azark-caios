@@ -474,7 +474,10 @@ def test_live_edit_unmatched_search_never_corrupts_and_blocks(tmp_path: Path) ->
 
     assert run.status.value == "BLOCKED"
     assert run.discovery["props_contracts_preserved"] is False
-    assert "must match exactly once" in (run.failure_reason or "")
+    assert (run.failure_reason or "") == (
+        f"Search snippet not found verbatim (0 matches) in {FILE_REL}. "
+        "Copy exact lines from the provided excerpt."
+    )
     assert _worktree_file(run).read_text(encoding="utf-8") == ORIGINAL_TSX
     assert _main_file(repo) == ORIGINAL_TSX
     assert _main_status(repo) == ""

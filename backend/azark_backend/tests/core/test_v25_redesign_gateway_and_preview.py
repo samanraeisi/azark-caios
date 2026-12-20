@@ -9,18 +9,26 @@ preview auto-stop on apply/rollback, and additive run serialization.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import subprocess
+import urllib.request
 from pathlib import Path
+from typing import Self
 
+import core.redesign.live_adapter as live_adapter_module
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from api.v1.redesign_router import router as redesign_router
-from core.redesign.live_adapter import LiveWorktreeRedesignAdapter, _goal_aware_excerpt
+from core.redesign.live_adapter import (
+    LiveWorktreeRedesignAdapter,
+    _apply_search_replace,
+    _goal_aware_excerpt,
+)
 from core.redesign.models import RedesignTaskSpec
 from core.redesign.preview_manager import PreviewManager
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SLICE_REL = "components/overview"
@@ -124,6 +132,7 @@ def _adapter(
     ollama_base_url: str | None = None,
     preview_manager: PreviewManager | None = None,
     dry_run: bool = True,
+    model_profile: str = "auto",
 ) -> LiveWorktreeRedesignAdapter:
     return LiveWorktreeRedesignAdapter(
         repo,
@@ -134,6 +143,7 @@ def _adapter(
         preview_manager=preview_manager,
         edge_model=EDGE_MODEL,
         dry_run=dry_run,
+        model_profile=model_profile,  # type: ignore[arg-type]
     )
 
 
@@ -205,6 +215,62 @@ class _FakeGateway:
                 ],
             }
         )
+
+
+class _FlakyGateway:
+    """Async gateway failing attempt 1, succeeding attempt 2, on one loop."""
+
+    def __init__(self) -> None:
+        self.profile = "fast"
+        self.model_name = "fake-flaky-gateway-model"
+        self.calls: list[dict[str, object]] = []
+        self.loop_ids: list[int] = []
+
+    async def generate(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        options: dict | None = None,
+        gpu_priority: object = None,
+    ) -> str:
+        self.loop_ids.append(id(asyncio.get_running_loop()))
+        self.calls.append({"prompt": prompt})
+        # A pending task left behind on failure must not poison retry 2.
+        asyncio.create_task(asyncio.sleep(0))
+        if len(self.calls) == 1:
+            raise RuntimeError("simulated gateway failure on attempt 1")
+        return json.dumps(
+            {
+                "summary": "Flaky gateway recovered.",
+                "edits": [
+                    {
+                        "path": FILE_REL,
+                        "search": SUCCESS_OLD,
+                        "replace": SUCCESS_NEW,
+                        "rationale": "Second attempt.",
+                    }
+                ],
+            }
+        )
+
+
+class _FakeOllamaResponse:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> bool:
+        return False
+
+
+class _NullGovernor:
+    def sync_acquire(self, *args: object, **kwargs: object):
+        return contextlib.nullcontext()
 
 
 @pytest.fixture
@@ -472,3 +538,409 @@ def test_router_apply_requires_confirmation_and_owner(
     )
     assert unapproved.status_code == 403
     assert _main_file(repo) == ORIGINAL_TSX
+
+
+def test_goal_aware_excerpt_prioritizes_jsx_return_over_imports() -> None:
+    lines = [
+        'import { Status } from "./status-pill";',
+        'import { Button } from "./button-status";',
+    ]
+    lines.extend(f"const filler{index} = {index};" for index in range(200))
+    lines.extend(
+        [
+            "export function OverviewCard() {",
+            "  return (",
+            '    <section className="overview-card">',
+            '      <span className="status-pill">Status</span>',
+            '      <button type="button" className="status-action">Action</button>',
+            "    </section>",
+            "  );",
+            "}",
+        ]
+    )
+    excerpt = _goal_aware_excerpt("\n".join(lines), "status pill button", 900)
+    assert len(excerpt) <= 900
+    assert "return (" in excerpt
+    assert "status-pill" in excerpt
+    assert "<button" in excerpt
+    assert "import { Status }" not in excerpt
+
+
+def test_apply_search_replace_zero_and_multiple_messages_are_distinct() -> None:
+    new_content, failure = _apply_search_replace(
+        ORIGINAL_TSX, "string", "text", FILE_REL
+    )
+    assert new_content is None
+    assert failure == (
+        f"Search snippet matched 3 times in {FILE_REL}. "
+        "Include 2-3 surrounding lines so it matches uniquely."
+    )
+    new_zero, failure_zero = _apply_search_replace(
+        ORIGINAL_TSX, "this snippet never exists", "x", FILE_REL
+    )
+    assert new_zero is None
+    assert failure_zero == (
+        f"Search snippet not found verbatim (0 matches) in {FILE_REL}. "
+        "Copy exact lines from the provided excerpt."
+    )
+    assert failure != failure_zero
+
+
+def test_apply_search_replace_normalized_crlf_and_trailing_whitespace() -> None:
+    content = 'const a = 1;\r\n  <div className="old">   \r\nconst b = 2;\r\n'
+    new_content, failure = _apply_search_replace(
+        content,
+        '  <div className="old">\n',
+        '  <div className="new">\n',
+        "example.tsx",
+    )
+    assert failure is None
+    assert new_content == (
+        'const a = 1;\r\n  <div className="new">\r\nconst b = 2;\r\n'
+    )
+
+    indented = 'function f() {\n    <div className="old">  \n}\n'
+    new_indented, failure_indented = _apply_search_replace(
+        indented,
+        '    <div className="old">\n',
+        '<div className="new">\n',
+        "example.tsx",
+    )
+    assert failure_indented is None
+    assert new_indented is not None
+    assert '    <div className="new">\n' in new_indented
+
+    multi = "  <span>hi</span>  \n  <span>hi</span>\t\n"
+    new_multi, failure_multi = _apply_search_replace(
+        multi,
+        "  <span>hi</span>\n",
+        "  <span>bye</span>\n",
+        "example.tsx",
+    )
+    assert new_multi is None
+    assert failure_multi == (
+        "Search snippet matched 2 times in example.tsx. "
+        "Include 2-3 surrounding lines so it matches uniquely."
+    )
+
+
+@pytest.mark.parametrize("requested,resolved", [("fast", "fast"), ("auto", "fast")])
+def test_runtime_fast_and_auto_route_to_ollama_not_airllm(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    requested: str,
+    resolved: str,
+) -> None:
+    from core.llm import gpu_arbiter
+
+    repo = _make_repo(tmp_path)
+    factory_calls: list[str] = []
+
+    def fake_factory(profile: str) -> _FakeGateway:
+        factory_calls.append(profile)
+        return _FakeGateway(profile="deep", model_name="must-not-be-used")
+
+    monkeypatch.setattr(
+        live_adapter_module, "_default_gateway_for_profile", fake_factory
+    )
+    monkeypatch.setattr(gpu_arbiter, "get_gpu_governor", lambda: _NullGovernor())
+    captured: dict[str, object] = {}
+
+    def fake_urlopen(request: object, timeout: float | None = None):
+        captured["url"] = getattr(request, "full_url", "")
+        captured["body"] = json.loads(request.data.decode("utf-8"))  # type: ignore[union-attr]
+        mocked = {
+            "summary": "Offline Ollama seam edit.",
+            "edits": [
+                {
+                    "path": FILE_REL,
+                    "search": SUCCESS_OLD,
+                    "replace": SUCCESS_NEW,
+                    "rationale": "Runtime fast/auto seam.",
+                }
+            ],
+        }
+        return _FakeOllamaResponse(
+            json.dumps({"response": json.dumps(mocked)}).encode("utf-8")
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    adapter = _adapter(repo, tmp_path, model_profile=requested)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert factory_calls == []
+    assert run.discovery["model_used"] == EDGE_MODEL
+    assert run.discovery["model_profile"] == resolved
+    assert run.discovery["requested_model_profile"] == requested
+    assert run.discovery["resolved_model_profile"] == resolved
+    body = captured["body"]
+    assert isinstance(body, dict)
+    assert body["model"] == EDGE_MODEL
+    assert "/api/generate" in str(captured["url"])
+    assert _main_file(repo) == ORIGINAL_TSX
+
+
+def test_runtime_deep_routes_to_airllm_gateway_not_ollama(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_repo(tmp_path)
+    factory_calls: list[str] = []
+    fake_gateway = _FakeGateway(profile="deep", model_name="fake-deep-model")
+
+    def fake_factory(profile: str) -> _FakeGateway:
+        factory_calls.append(profile)
+        return fake_gateway
+
+    monkeypatch.setattr(
+        live_adapter_module, "_default_gateway_for_profile", fake_factory
+    )
+    ollama_calls: list[object] = []
+
+    def fake_urlopen(request: object, timeout: float | None = None):
+        ollama_calls.append(request)
+        raise AssertionError("Ollama seam must not be used for deep profile.")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    adapter = _adapter(repo, tmp_path)
+    run = adapter.run(_task(), dry_run=False, model_profile="deep")
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert factory_calls == ["deep"]
+    assert fake_gateway.calls
+    assert ollama_calls == []
+    assert run.discovery["model_used"] == "fake-deep-model"
+    assert run.discovery["model_profile"] == "deep"
+    assert run.discovery["requested_model_profile"] == "deep"
+    assert Path(run.worktree_path, WORKSPACE_REL).read_text(
+        encoding="utf-8"
+    ) == ORIGINAL_TSX.replace(SUCCESS_OLD, SUCCESS_NEW)
+    assert _main_file(repo) == ORIGINAL_TSX
+
+
+def test_injected_deep_gateway_is_honored_without_default_factory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _make_repo(tmp_path)
+    gateway = _FakeGateway(profile="deep", model_name="injected-deep-model")
+    factory_calls: list[str] = []
+
+    def fake_factory(profile: str) -> _FakeGateway:
+        factory_calls.append(profile)
+        return _FakeGateway(profile=profile, model_name="must-not-be-used")
+
+    monkeypatch.setattr(
+        live_adapter_module, "_default_gateway_for_profile", fake_factory
+    )
+    adapter = _adapter(repo, tmp_path, llm_gateway=gateway)
+    run = adapter.run(_task(), dry_run=False, model_profile="deep")
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert factory_calls == []
+    assert gateway.calls
+    assert run.discovery["model_used"] == "injected-deep-model"
+    assert run.discovery["model_profile"] == "deep"
+
+
+def test_async_gateway_retries_share_one_persistent_loop(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    gateway = _FlakyGateway()
+    adapter = _adapter(repo, tmp_path, llm_gateway=gateway)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert run.discovery["mode"] == "live_edit"
+    assert run.discovery["model_used"] == "fake-flaky-gateway-model"
+    assert run.discovery["iterations_used_attempts"] == 2
+    assert len(gateway.calls) == 2
+    assert len(gateway.loop_ids) == 2
+    assert len(set(gateway.loop_ids)) == 1
+    assert "Event loop is closed" not in (run.failure_reason or "")
+
+
+def test_empty_edits_retry_with_feedback_then_succeeds(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    payloads: list[dict] = []
+
+    def llm_edit(payload: dict) -> dict:
+        payloads.append(dict(payload))
+        if len(payloads) == 1:
+            return {"summary": "No change proposed.", "edits": []}
+        return {
+            "summary": "Second attempt edit.",
+            "edits": [
+                {
+                    "path": FILE_REL,
+                    "search": SUCCESS_OLD,
+                    "replace": SUCCESS_NEW,
+                    "rationale": "Retry.",
+                }
+            ],
+        }
+
+    adapter = _adapter(repo, tmp_path, llm_edit_fn=llm_edit)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert len(payloads) == 2
+    assert "no edits" in (payloads[1].get("previous_failure_reason") or "")
+    assert run.discovery["iterations_used_attempts"] == 2
+
+
+def test_noop_edit_retry_with_feedback_then_succeeds(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    payloads: list[dict] = []
+
+    def llm_edit(payload: dict) -> dict:
+        payloads.append(dict(payload))
+        if len(payloads) == 1:
+            return {
+                "summary": "No-op attempt.",
+                "edits": [
+                    {
+                        "path": FILE_REL,
+                        "search": SUCCESS_OLD,
+                        "replace": SUCCESS_OLD,
+                        "rationale": "No-op.",
+                    }
+                ],
+            }
+        return {
+            "summary": "Real edit on retry.",
+            "edits": [
+                {
+                    "path": FILE_REL,
+                    "search": SUCCESS_OLD,
+                    "replace": SUCCESS_NEW,
+                    "rationale": "Retry.",
+                }
+            ],
+        }
+
+    adapter = _adapter(repo, tmp_path, llm_edit_fn=llm_edit)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert len(payloads) == 2
+    assert payloads[1].get("previous_failure_reason") == (
+        "replace is identical to search; provide a real visual/className change."
+    )
+    assert Path(run.worktree_path, WORKSPACE_REL).read_text(
+        encoding="utf-8"
+    ) == ORIGINAL_TSX.replace(SUCCESS_OLD, SUCCESS_NEW)
+
+
+def test_multi_match_search_blocks_with_distinct_message(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+
+    def llm_edit(_payload: dict) -> dict:
+        return {
+            "summary": "Ambiguous snippet.",
+            "edits": [
+                {
+                    "path": FILE_REL,
+                    "search": "string",
+                    "replace": "text",
+                    "rationale": "Matches three times.",
+                }
+            ],
+        }
+
+    adapter = _adapter(repo, tmp_path, llm_edit_fn=llm_edit)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "BLOCKED"
+    assert (run.failure_reason or "") == (
+        f"Search snippet matched 3 times in {FILE_REL}. "
+        "Include 2-3 surrounding lines so it matches uniquely."
+    )
+    assert (
+        Path(run.worktree_path, WORKSPACE_REL).read_text(encoding="utf-8")
+        == ORIGINAL_TSX
+    )
+    assert _main_file(repo) == ORIGINAL_TSX
+
+
+def test_trailing_whitespace_search_applies_and_preserves_indentation(
+    tmp_path: Path,
+) -> None:
+    repo = _make_repo(tmp_path)
+
+    def llm_edit(_payload: dict) -> dict:
+        return {
+            "summary": "Trailing-space tolerant edit.",
+            "edits": [
+                {
+                    "path": FILE_REL,
+                    "search": SUCCESS_OLD + "   ",
+                    "replace": SUCCESS_NEW,
+                    "rationale": "Normalized match.",
+                }
+            ],
+        }
+
+    adapter = _adapter(repo, tmp_path, llm_edit_fn=llm_edit)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    worktree_text = Path(run.worktree_path, WORKSPACE_REL).read_text(encoding="utf-8")
+    assert worktree_text == ORIGINAL_TSX.replace(SUCCESS_OLD, SUCCESS_NEW)
+    assert f"  {SUCCESS_NEW}" in worktree_text
+    assert _main_file(repo) == ORIGINAL_TSX
+
+
+def test_per_file_excerpt_budget_exceeds_legacy_4000(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path)
+    large_rel = f"{SLICE_REL}/LargePanel.tsx"
+    large_lines = [
+        "export interface LargePanelProps {",
+        "  label: string;",
+        "}",
+        "export function LargePanel(props: LargePanelProps) {",
+    ]
+    large_lines.extend(
+        f"  const statusValue{index} = props.label; // status pill colour"
+        for index in range(110)
+    )
+    large_lines.extend(
+        [
+            "  return (",
+            '    <section className="status-pill">{props.label}</section>',
+            "  );",
+            "}",
+        ]
+    )
+    large_text = "\n".join(large_lines) + "\n"
+    assert 4000 < len(large_text) < 9000
+    large_path = repo / "frontend" / "azark_frontend" / large_rel
+    large_path.write_text(large_text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "chore: seed large panel fixture")
+
+    captured: dict[str, str] = {}
+
+    def llm_edit(payload: dict) -> dict:
+        captured.update(
+            {item["path"]: item["content"] for item in payload.get("files") or []}
+        )
+        return {
+            "summary": "Edit the small card; large file is context only.",
+            "edits": [
+                {
+                    "path": FILE_REL,
+                    "search": SUCCESS_OLD,
+                    "replace": SUCCESS_NEW,
+                    "rationale": "Budget probe.",
+                }
+            ],
+        }
+
+    adapter = _adapter(repo, tmp_path, llm_edit_fn=llm_edit)
+    run = adapter.run(_task(), dry_run=False)
+
+    assert run.status.value == "PENDING_OWNER_APPROVAL"
+    assert len(captured[large_rel]) > 4000
+    assert len(captured[large_rel]) <= 9000
+    assert "status-pill" in captured[large_rel]

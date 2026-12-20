@@ -121,10 +121,68 @@ def _goal_aware_excerpt(content: str, goal: str, budget: int) -> str:
         else None
     )
 
+    # Locate actual JSX ``return (...)`` / ``return <...>`` blocks so goal
+    # keywords inside the rendered markup outrank top-of-file imports.
+    return_starts: list[int] = [
+        idx
+        for idx, line in enumerate(lines)
+        if "return (" in line or re.search(r"\breturn\s*<", line)
+    ]
+    in_return: dict[int, int] = {}
+    return_ranges: list[tuple[int, int]] = []
+    keyword_block_starts: set[int] = set()
+    for start in return_starts:
+        first = lines[start]
+        if "return (" in first:
+            depth = 0
+            seen_open = False
+            cursor = start
+            while cursor < len(lines):
+                chunk = lines[cursor]
+                depth += chunk.count("(") - chunk.count(")")
+                if "(" in chunk:
+                    seen_open = True
+                cursor += 1
+                if seen_open and depth <= 0:
+                    break
+                if cursor - start >= 120:
+                    break
+            end = min(len(lines), cursor)
+        elif "<" in first and first.rstrip().endswith(";"):
+            end = start + 1
+        else:
+            cursor = start + 1
+            end = start + 1
+            while cursor < len(lines) and cursor - start < 120:
+                end = cursor + 1
+                stripped_cursor = lines[cursor].strip()
+                if stripped_cursor.endswith(";") or stripped_cursor in {
+                    ");",
+                    "}",
+                    "};",
+                }:
+                    break
+                cursor += 1
+        return_ranges.append((start, end))
+        if keyword_re is not None and keyword_re.search("\n".join(lines[start:end])):
+            keyword_block_starts.add(start)
+        for pos in range(start, end):
+            in_return.setdefault(pos, start)
+
     scored: list[tuple[int, int]] = []
     for index, line in enumerate(lines):
         lowered = line.lower()
         score = len(keyword_re.findall(line)) * 4 if keyword_re is not None else 0
+        stripped = line.lstrip()
+        if re.match(r"import\b", stripped):
+            score -= 12
+        elif index < 120 and re.match(r"(?:export\s+)?(?:interface|type)\b", stripped):
+            score -= 6
+        block_start = in_return.get(index)
+        if block_start is not None:
+            score += 6 if block_start in keyword_block_starts else 2
+            if index == block_start and block_start in keyword_block_starts:
+                score += 4
         if "return (" in lowered or re.search(r"\breturn\s*<", line):
             score += 3
         if (
@@ -132,26 +190,40 @@ def _goal_aware_excerpt(content: str, goal: str, budget: int) -> str:
             or "class=" in lowered
             or line.lstrip().startswith(("<", "."))
         ):
-            score += 1
-        if re.search(r"\b(?:import|interface|type)\b", line) and index < 120:
-            score -= 2
+            score += 2
         if score > 0:
             scored.append((score, index))
 
     if not scored:
-        fallback_indexes = list(range(min(16, len(lines))))
-        fallback_indexes.extend(
-            index
-            for index, line in enumerate(lines)
-            if "return (" in line or re.search(r"\breturn\s*<", line)
-        )
-        scored = [(1, index) for index in dict.fromkeys(fallback_indexes)]
+        fallback_indexes = list(return_starts)
+        fallback_indexes.extend(range(min(16, len(lines))))
+        return_start_set = set(return_starts)
+        scored = [
+            (5 if index in return_start_set else 1, index)
+            for index in dict.fromkeys(fallback_indexes)
+        ]
 
     candidates: list[tuple[int, int, int]] = []
     for score, index in scored:
         start = max(0, index - 5)
         end = min(len(lines), index + 8)
+        block_start = in_return.get(index)
+        if block_start is not None and block_start in keyword_block_starts:
+            start = min(start, block_start)
         candidates.append((score, start, end))
+    # Whole goal-matching JSX return blocks are the highest-value windows.
+    scored_by_index = {idx: sc for sc, idx in scored}
+    for r_start, r_end in return_ranges:
+        if r_start not in keyword_block_starts:
+            continue
+        b_start = max(0, r_start - 1)
+        b_end = r_end
+        if b_end < len(lines) and lines[b_end].strip() == "}":
+            b_end += 1
+        block_score = 100 + sum(
+            scored_by_index.get(pos, 0) for pos in range(r_start, r_end)
+        )
+        candidates.append((block_score, b_start, b_end))
     candidates.sort(key=lambda item: (-item[0], item[1]))
 
     selected: list[tuple[int, int]] = []
@@ -185,6 +257,260 @@ def _goal_aware_excerpt(content: str, goal: str, budget: int) -> str:
             return excerpt
         selected.pop()
     return ""
+
+
+class _PersistentGatewayLoop:
+    """One dedicated event loop for every async gateway retry in a run.
+
+    Started lazily on a dedicated thread so callers with or without a
+    running loop in this thread share the same loop across attempts.
+    ``close()`` cancels pending tasks on that loop, then stops and closes
+    it, so no task remains bound to a closed loop for a later retry.
+    """
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._ready = threading.Event()
+
+    def _thread_main(self, loop: asyncio.AbstractEventLoop) -> None:
+        asyncio.set_event_loop(loop)
+        self._ready.set()
+        try:
+            loop.run_forever()
+        finally:
+            asyncio.set_event_loop(None)
+            loop.close()
+
+    def _ensure_started(self) -> asyncio.AbstractEventLoop:
+        if self._loop is not None:
+            return self._loop
+        loop = asyncio.new_event_loop()
+        thread = threading.Thread(
+            target=self._thread_main,
+            args=(loop,),
+            name="redesign-gateway-loop",
+            daemon=True,
+        )
+        self._loop = loop
+        self._thread = thread
+        self._ready.clear()
+        thread.start()
+        if not self._ready.wait(timeout=5):
+            raise RuntimeError("Dedicated gateway event loop did not start.")
+        return loop
+
+    def run_awaitable(self, awaitable: Any) -> Any:
+        async def _await_value() -> Any:
+            return await awaitable
+
+        coro = awaitable if inspect.iscoroutine(awaitable) else _await_value()
+        loop = self._ensure_started()
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+        return future.result()
+
+    def close(self) -> None:
+        loop = self._loop
+        thread = self._thread
+        self._loop = None
+        self._thread = None
+        if loop is None:
+            return
+        try:
+
+            async def _cancel_pending() -> None:
+                current = asyncio.current_task()
+                pending = [task for task in asyncio.all_tasks() if task is not current]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+            if loop.is_running():
+                asyncio.run_coroutine_threadsafe(_cancel_pending(), loop).result(
+                    timeout=10
+                )
+        except Exception:
+            logger.warning("Gateway loop pending-task cleanup failed.", exc_info=True)
+        finally:
+            try:
+                if loop.is_running():
+                    loop.call_soon_threadsafe(loop.stop)
+            except Exception:
+                logger.warning("Gateway loop stop failed.", exc_info=True)
+            if thread is not None:
+                thread.join(timeout=10)
+                if thread.is_alive():
+                    logger.warning("Gateway loop thread did not stop within timeout.")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc: object) -> bool:
+        self.close()
+        return False
+
+
+def _run_awaitable_on_loop(awaitable: Any, loop_runner: Any = None) -> Any:
+    """Run ``awaitable`` on the run-wide loop, or a one-off loop if no caller loop."""
+    if loop_runner is not None:
+        return loop_runner.run_awaitable(awaitable)
+    with _PersistentGatewayLoop() as runner:
+        return runner.run_awaitable(awaitable)
+
+
+def _leading_whitespace(text: str) -> str:
+    stripped = text.lstrip(" \t")
+    return text[: len(text) - len(stripped)]
+
+
+def _split_line_ending(line_keep: str) -> tuple[str, str]:
+    if line_keep.endswith("\r\n"):
+        return line_keep[:-2], "\r\n"
+    if line_keep.endswith(("\n", "\r")):
+        return line_keep[:-1], line_keep[-1]
+    return line_keep, ""
+
+
+def _apply_normalized_search_replace(
+    content: str, search: str, replace: str
+) -> tuple[str | None, int]:
+    """CRLF/trailing-whitespace-normalized fallback; returns (new, match_count)."""
+    lines_keep = content.splitlines(keepends=True)
+    texts: list[str] = []
+    endings: list[str] = []
+    for line_keep in lines_keep:
+        text, ending = _split_line_ending(line_keep)
+        texts.append(text)
+        endings.append(ending)
+    search_lines = search.splitlines()
+    if not search_lines or not lines_keep:
+        return None, 0
+    norm_content = [text.rstrip() for text in texts]
+    norm_search = [line.rstrip() for line in search_lines]
+    width = len(norm_search)
+    starts = [
+        index
+        for index in range(len(norm_content) - width + 1)
+        if norm_content[index : index + width] == norm_search
+    ]
+    if len(starts) > 1:
+        return None, len(starts)
+    if len(starts) == 1:
+        start = starts[0]
+        replace_lines = replace.splitlines()
+        if not replace_lines:
+            return (
+                "".join(lines_keep[:start] + lines_keep[start + width :]),
+                1,
+            )
+        orig_indents = [
+            _leading_whitespace(text) for text in texts[start : start + width]
+        ]
+        orig_endings = endings[start : start + width]
+        search_indents = [_leading_whitespace(line) for line in search_lines]
+        out_lines: list[str] = []
+        for idx, rline in enumerate(replace_lines):
+            if idx == len(replace_lines) - 1 and len(replace_lines) < width:
+                ending = orig_endings[-1] if orig_endings else "\n"
+            elif idx < len(orig_endings):
+                ending = orig_endings[idx]
+            else:
+                ending = orig_endings[-1] if orig_endings else "\n"
+            if not ending and idx < len(replace_lines) - 1:
+                ending = "\r\n" if "\r\n" in orig_endings else "\n"
+            if not rline.strip():
+                text = ""
+            else:
+                r_indent = _leading_whitespace(rline)
+                s_indent = (
+                    search_indents[idx]
+                    if idx < len(search_indents)
+                    else (search_indents[0] if search_indents else "")
+                )
+                extra = (
+                    r_indent[len(s_indent) :] if r_indent.startswith(s_indent) else ""
+                )
+                o_indent = (
+                    orig_indents[idx]
+                    if idx < len(orig_indents)
+                    else (orig_indents[0] if orig_indents else "")
+                )
+                text = o_indent + extra + rline.lstrip(" \t")
+            out_lines.append(text + ending)
+        return (
+            "".join(lines_keep[:start] + out_lines + lines_keep[start + width :]),
+            1,
+        )
+    # Single-line partial snippet (e.g. model omitted the original indent
+    # or added trailing spaces): only when it occurs exactly once overall.
+    if len(search_lines) == 1 and len(replace.splitlines()) <= 1:
+        core = search_lines[0].strip()
+        if not core:
+            return None, 0
+        occurrences: list[tuple[int, int]] = []
+        for idx, norm_line in enumerate(norm_content):
+            pos = norm_line.find(core)
+            while pos != -1:
+                occurrences.append((idx, pos))
+                pos = norm_line.find(core, pos + len(core))
+        if len(occurrences) > 1:
+            return None, len(occurrences)
+        if len(occurrences) == 1:
+            idx, pos = occurrences[0]
+            orig_text = texts[idx]
+            prefix = orig_text[:pos]
+            suffix = orig_text[pos + len(core) :]
+            new_text = prefix + replace.strip() + (suffix if suffix.strip() else "")
+            new_lines = list(lines_keep)
+            new_lines[idx] = new_text + endings[idx]
+            return "".join(new_lines), 1
+    return None, 0
+
+
+def _apply_search_replace(
+    content: str, search: str, replace: str, rel_path: str
+) -> tuple[str | None, str | None]:
+    """Exact match first, then the guarded normalized fallback. Returns (new, failure)."""
+    count = content.count(search)
+    if count == 1:
+        return content.replace(search, replace, 1), None
+    if count > 1:
+        return (
+            None,
+            (
+                f"Search snippet matched {count} times in {rel_path}. "
+                "Include 2-3 surrounding lines so it matches uniquely."
+            ),
+        )
+    new_content, norm_count = _apply_normalized_search_replace(content, search, replace)
+    if new_content is not None:
+        return new_content, None
+    if norm_count > 1:
+        return (
+            None,
+            (
+                f"Search snippet matched {norm_count} times in {rel_path}. "
+                "Include 2-3 surrounding lines so it matches uniquely."
+            ),
+        )
+    return (
+        None,
+        (
+            f"Search snippet not found verbatim (0 matches) in {rel_path}. "
+            "Copy exact lines from the provided excerpt."
+        ),
+    )
+
+
+def _read_text_preserving_newlines(path: Path) -> str:
+    with path.open("r", encoding="utf-8", errors="ignore", newline="") as handle:
+        return handle.read()
+
+
+def _write_text_preserving_newlines(path: Path, text: str) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
 
 
 class LiveAdapterUnavailableError(RuntimeError):
@@ -593,11 +919,16 @@ class LiveWorktreeRedesignAdapter:
         if self._edge_model:
             return str(self._edge_model)
         try:
-            from core.llm.providers.ollama import resolve_edge_4b_model
+            from core.llm.providers.ollama import (
+                DEFAULT_EDGE_4B_MODEL,
+                resolve_edge_4b_model,
+            )
 
-            return resolve_edge_4b_model()
+            return resolve_edge_4b_model() or DEFAULT_EDGE_4B_MODEL
         except Exception:
-            return "azark-4b-artemis-textonly:latest"
+            from core.llm.providers.ollama import DEFAULT_EDGE_4B_MODEL
+
+            return DEFAULT_EDGE_4B_MODEL
 
     @staticmethod
     def _resolve_model_profile(model_profile: ModelProfile) -> str:
@@ -622,6 +953,30 @@ class LiveWorktreeRedesignAdapter:
         if not callable(getattr(selected, "generate", None)):
             raise TypeError("Injected LLM gateway must expose generate().")
         return selected
+
+    def _resolve_gateway(self, profile: str) -> Any:
+        """Resolve the gateway for a profile without touching ``gateway.py``.
+
+        Injected seams win for every profile: an explicit ``llm_edit_fn``
+        needs no gateway (``None``) and an explicit ``llm_gateway`` is
+        honored via :meth:`_gateway_for_profile` (including its profile
+        mismatch check). At runtime with no injected seam, ``deep`` uses
+        the strict AirLLM ``UniversalLLMProvider`` while ``fast``/``auto``
+        return ``None`` here, meaning the local Ollama edge seam in
+        :meth:`_ollama_llm_edit` (``Priority.P2_MISSION`` via the governor).
+        """
+        resolved = (
+            self._resolve_model_profile(profile)  # type: ignore[arg-type]
+            if profile in {"auto", "fast", "deep"}
+            else str(profile)
+        )
+        if self._llm_edit_fn is not None:
+            return None
+        if self._llm_gateway is not None:
+            return self._gateway_for_profile(resolved)
+        if resolved == "deep":
+            return _default_gateway_for_profile("deep")
+        return None
 
     @staticmethod
     def _gateway_model_name(gateway: Any) -> str | None:
@@ -681,16 +1036,32 @@ class LiveWorktreeRedesignAdapter:
         return json.loads(strip_think_blocks(text))
 
     def _default_llm_edit(
-        self, prompt_payload: dict[str, Any], gateway: Any = None
+        self,
+        prompt_payload: dict[str, Any],
+        gateway: Any = None,
+        loop_runner: Any = None,
     ) -> Any:
-        """Route local edits to the explicit Ollama seam or the governed gateway."""
-        if self._ollama_base_url:
+        """Route edits by profile: injected gateway, Ollama (fast/auto), or AirLLM (deep).
+
+        ``loop_runner`` is the single run-wide loop created by
+        :meth:`_apply_live_edits`; direct callers without one get a
+        one-off persistent loop for that single call, never a fresh
+        per-retry event loop.
+        """
+        profile = str(
+            prompt_payload.get("resolved_model_profile")
+            or prompt_payload.get("model_profile")
+            or "fast"
+        )
+        if gateway is None:
+            gateway = self._resolve_gateway(profile)
+        if gateway is None:
+            # Runtime fast/auto (or an injected edit seam handled by
+            # _call_llm_edit): local Ollama edge model, P2_MISSION.
             return self._ollama_llm_edit(prompt_payload)
 
         from core.llm.gpu_arbiter import Priority
 
-        profile = str(prompt_payload.get("resolved_model_profile") or "fast")
-        gateway = gateway or self._gateway_for_profile(profile)
         options = {
             "temperature": 0.1,
             "max_input_tokens": 4096,
@@ -710,15 +1081,20 @@ class LiveWorktreeRedesignAdapter:
             gpu_priority=Priority.P2_MISSION,
         )
         if inspect.isawaitable(result):
-            result = asyncio.run(result)
+            result = _run_awaitable_on_loop(result, loop_runner)
         text = result if isinstance(result, str) else str(result)
         text = re.sub(r"</?think\b[^>]*>", "", text, flags=re.IGNORECASE).strip()
         return json.loads(text)
 
-    def _call_llm_edit(self, prompt_payload: dict[str, Any]) -> Any:
+    def _call_llm_edit(
+        self, prompt_payload: dict[str, Any], loop_runner: Any = None
+    ) -> Any:
         if self._llm_edit_fn is not None:
-            return self._llm_edit_fn(prompt_payload)
-        return self._default_llm_edit(prompt_payload)
+            result = self._llm_edit_fn(prompt_payload)
+            if inspect.isawaitable(result):
+                result = _run_awaitable_on_loop(result, loop_runner)
+            return result
+        return self._default_llm_edit(prompt_payload, loop_runner=loop_runner)
 
     @staticmethod
     def _parse_llm_edits(raw: Any) -> tuple[str, list[dict[str, Any]]]:
@@ -898,15 +1274,65 @@ class LiveWorktreeRedesignAdapter:
         logic_snapshot: dict[str, str],
         design_text: str,
     ) -> tuple[bool, str]:
+        """Apply edits on ONE persistent gateway loop spanning all retries."""
+        with _PersistentGatewayLoop() as loop_runner:
+            return self._apply_live_edits_inner(
+                run=run,
+                task=task,
+                handle=handle,
+                frontend_root=frontend_root,
+                slice_dir=slice_dir,
+                slice_rel=slice_rel,
+                inventory=inventory,
+                props_snapshot=props_snapshot,
+                logic_snapshot=logic_snapshot,
+                design_text=design_text,
+                loop_runner=loop_runner,
+            )
+
+    def _apply_live_edits_inner(
+        self,
+        *,
+        run: RedesignRun,
+        task: RedesignTaskSpec,
+        handle: WorktreeHandle,
+        frontend_root: Path,
+        slice_dir: Path,
+        slice_rel: str,
+        inventory: list[str],
+        props_snapshot: dict[str, str],
+        logic_snapshot: dict[str, str],
+        design_text: str,
+        loop_runner: Any = None,
+    ) -> tuple[bool, str]:
         """Apply bounded local-model edits with contract verification (max 3 tries)."""
-        model_profile = str(run.discovery.get("model_profile") or "fast")
-        use_explicit_ollama = bool(self._ollama_base_url)
-        if self._llm_edit_fn is not None or use_explicit_ollama:
+        requested_profile = str(
+            run.discovery.get("requested_model_profile")
+            or run.discovery.get("model_profile")
+            or self._default_model_profile
+            or "auto"
+        )
+        if requested_profile not in {"auto", "fast", "deep"}:
+            requested_profile = "fast"
+        model_profile = self._resolve_model_profile(requested_profile)  # type: ignore[arg-type]
+        run.discovery["requested_model_profile"] = requested_profile
+        run.discovery["resolved_model_profile"] = model_profile
+        run.discovery["model_profile"] = model_profile
+        if self._llm_edit_fn is not None:
             gateway = None
             model_name = self._edge_model_name()
-        else:
+        elif self._llm_gateway is not None:
+            # Injected gateway is honored for every profile (tests), and
+            # its profile-mismatch check still fails closed before retries.
             gateway = self._gateway_for_profile(model_profile)
             model_name = self._gateway_model_name(gateway) or self._edge_model_name()
+        elif model_profile == "deep":
+            gateway = self._resolve_gateway(model_profile)
+            model_name = self._gateway_model_name(gateway) or "qwen3.8-27b"
+        else:
+            # Runtime fast/auto: local Ollama edge seam, not AirLLM gateway.
+            gateway = None
+            model_name = self._edge_model_name()
         # Compact design-token context (frontmatter + token-bearing lines).
         token_lines = [
             line
@@ -918,7 +1344,10 @@ class LiveWorktreeRedesignAdapter:
         ][:30]
         design_tokens = "\n".join(token_lines)[:3000]
         file_payloads: list[dict[str, Any]] = []
+        # 4 GB VRAM-safe total; per-file cap raised from 4000 to 9000 so a
+        # real JSX return block is not truncated to imports/basic lines.
         budget = 24000
+        per_file_budget = 9000
         for rel in inventory:
             if not rel.endswith((".tsx", ".ts", ".css")):
                 continue
@@ -929,7 +1358,9 @@ class LiveWorktreeRedesignAdapter:
                 continue
             if budget <= 0:
                 break
-            piece = _goal_aware_excerpt(content, task.proposal, min(4000, budget))
+            piece = _goal_aware_excerpt(
+                content, task.proposal, min(per_file_budget, budget)
+            )
             budget -= len(piece)
             file_payloads.append({"path": rel, "content": piece})
 
@@ -938,7 +1369,7 @@ class LiveWorktreeRedesignAdapter:
         def _revert() -> None:
             for path, text in originals.items():
                 try:
-                    path.write_text(text, encoding="utf-8")
+                    _write_text_preserving_newlines(path, text)
                 except OSError:
                     pass
             if originals:
@@ -965,6 +1396,8 @@ class LiveWorktreeRedesignAdapter:
                 {
                     "model": model_name or f"gateway-profile:{model_profile}",
                     "model_profile": model_profile,
+                    "requested_model_profile": requested_profile,
+                    "resolved_model_profile": model_profile,
                     "attempt": attempt,
                     "target_slice": slice_rel,
                 },
@@ -990,6 +1423,7 @@ class LiveWorktreeRedesignAdapter:
                 "target_slice": slice_rel,
                 "model": model_name,
                 "model_profile": model_profile,
+                "requested_model_profile": requested_profile,
                 "resolved_model_profile": model_profile,
                 "design_tokens": design_tokens,
                 "skills": run.compiled_skills,
@@ -999,9 +1433,11 @@ class LiveWorktreeRedesignAdapter:
             }
             try:
                 raw_response = (
-                    self._default_llm_edit({**payload, "prompt": prompt}, gateway)
+                    self._default_llm_edit(
+                        {**payload, "prompt": prompt}, gateway, loop_runner
+                    )
                     if gateway is not None
-                    else self._call_llm_edit({**payload, "prompt": prompt})
+                    else self._call_llm_edit({**payload, "prompt": prompt}, loop_runner)
                 )
                 summary, edits = self._parse_llm_edits(raw_response)
             except Exception as exc:
@@ -1021,14 +1457,20 @@ class LiveWorktreeRedesignAdapter:
                 continue
 
             if not edits:
-                run.discovery["props_contracts_preserved"] = False
+                feedback = (
+                    "Local model returned no edits. Provide at least one "
+                    "exact search/replace edit inside the target slice."
+                )
                 logger.warning(
                     "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
                     run.run_id,
                     attempt,
-                    "Local model returned no edits.",
+                    feedback,
                 )
-                return False, "Local model returned no edits."
+                if attempt >= 3:
+                    run.discovery["props_contracts_preserved"] = False
+                    return False, feedback
+                continue
 
             # Fail-closed pre-validation: confinement first (immediate block on escape).
             validated: list[tuple[Path, str, str, str]] = []
@@ -1071,19 +1513,42 @@ class LiveWorktreeRedesignAdapter:
                     return False, failure
                 continue
 
-            # Apply with exact-match verification; revert the attempt on any mismatch.
+            # No-op edits are rejected immediately (after confinement, so
+            # slice escapes still block with their escape reason first).
+            if any(search == replace for _t, search, replace, _r in validated):
+                feedback = (
+                    "replace is identical to search; provide a real "
+                    "visual/className change."
+                )
+                logger.warning(
+                    "Redesign live-edit failed run_id=%s attempt=%s failure_reason=%s",
+                    run.run_id,
+                    attempt,
+                    feedback,
+                )
+                if attempt >= 3:
+                    run.discovery["props_contracts_preserved"] = False
+                    return False, feedback
+                continue
+
+            # Apply with exact-match verification (guarded normalized
+            # fallback inside helper); revert the attempt on any mismatch.
             applied: list[Path] = []
             attempt_failure: str | None = None
             for target, search, replace, _rel in validated:
-                content = target.read_text(encoding="utf-8", errors="ignore")
+                content = _read_text_preserving_newlines(target)
                 if target not in originals:
                     originals[target] = content
-                if content.count(search) != 1:
-                    attempt_failure = (
-                        f"Search snippet must match exactly once in {_rel}"
+                new_content, match_failure = _apply_search_replace(
+                    content, search, replace, _rel
+                )
+                if match_failure is not None or new_content is None:
+                    attempt_failure = match_failure or (
+                        "Search snippet not found verbatim (0 matches) "
+                        f"in {_rel}. Copy exact lines from the provided excerpt."
                     )
                     break
-                target.write_text(content.replace(search, replace, 1), encoding="utf-8")
+                _write_text_preserving_newlines(target, new_content)
                 applied.append(target)
             if attempt_failure:
                 _revert()
@@ -1162,6 +1627,8 @@ class LiveWorktreeRedesignAdapter:
                     "mode": "live_edit",
                     "model_used": model_name,
                     "model_profile": model_profile,
+                    "requested_model_profile": requested_profile,
+                    "resolved_model_profile": model_profile,
                     "changed_files": changed_files,
                     "diff_preview": preview,
                     "diff_stats": diff_stats,
@@ -1189,12 +1656,25 @@ class LiveWorktreeRedesignAdapter:
         return False, feedback or "Live edits failed verification."
 
     def run(
-        self, task: RedesignTaskSpec, *, dry_run: bool | None = None
+        self,
+        task: RedesignTaskSpec,
+        *,
+        dry_run: bool | None = None,
+        model_profile: ModelProfile | None = None,
     ) -> RedesignRun:
         from uuid import uuid4
 
+        requested_model_profile: ModelProfile = (
+            self._default_model_profile if model_profile is None else model_profile
+        )
+        if requested_model_profile not in {"auto", "fast", "deep"}:
+            raise ValueError("model_profile must be auto, fast, or deep.")
+        resolved_model_profile = self._resolve_model_profile(requested_model_profile)
         effective_dry_run = self._default_dry_run if dry_run is None else bool(dry_run)
         run = RedesignRun(run_id=uuid4().hex, task=task)
+        run.discovery["requested_model_profile"] = requested_model_profile
+        run.discovery["resolved_model_profile"] = resolved_model_profile
+        run.discovery["model_profile"] = resolved_model_profile
         self._save(run)
         handle: WorktreeHandle | None = None
         branch = f"redesign/{run.run_id}"
