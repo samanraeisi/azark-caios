@@ -251,7 +251,10 @@ def test_workspace_mount_guard_blocks_windows_system32(tmp_path: Path):
 def test_workspace_mount_guard_blocks_real_symlink_escape(tmp_path: Path):
     guard = WorkspaceMountGuard(tmp_path)
     link = tmp_path / "escape_link"
-    link.symlink_to("/tmp")
+    try:
+        link.symlink_to("/tmp")
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
     with pytest.raises(SandboxPolicyError, match="escapes|sensitive|traversal"):
         guard.validate(str(link))
 

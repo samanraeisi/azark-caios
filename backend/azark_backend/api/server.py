@@ -183,10 +183,23 @@ async def lifespan(app: FastAPI):
 
     distillation_dsn = postgres_dsn_from_env() if docker_dbs_enabled() else None
     distillation_store = DistillationStore(dsn=distillation_dsn)
-    await distillation_store.connect()
+    app.state.distillation_store_degraded = False
+    try:
+        await distillation_store.connect()
+    except Exception as exc:
+        if require_persistent_stores:
+            raise RuntimeError(
+                "Persistent distillation storage is required but unavailable."
+            ) from exc
+        app.state.distillation_store_degraded = True
+        logger.warning(
+            ">>> [AZARK OS] DistillationStore unavailable; continuing in degraded offline mode: %s",
+            exc,
+        )
+    else:
+        connected_stores.append(distillation_store)
     app.state.distillation_store = distillation_store
     app.state.distillation_harvester = TeacherHarvester(distillation_store)
-    connected_stores.append(distillation_store)
 
     # Initialize LocalFusionRouter for azark-fusion & employee aliases
     fast_provider = OllamaProvider()

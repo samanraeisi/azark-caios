@@ -37,7 +37,7 @@ jobs:
       - name: Install minimal test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings cryptography httpx pyyaml psutil asyncpg redis neo4j qdrant-client pandas "numpy>=2.2.6,<2.3.0" mcp==2.3.0 pydantic-ai sqlalchemy python-dotenv python-multipart websockets jsonschema aiosqlite
+          python -m pip install pytest pytest-asyncio fastapi uvicorn pydantic pydantic-settings cryptography httpx pyyaml psutil asyncpg redis neo4j qdrant-client pandas "numpy>=2.2.6,<2.3.0" mcp==2.3.0 pydantic-ai sqlalchemy python-dotenv python-multipart websockets jsonschema aiosqlite pillow
       - name: Run offline backend and voice tests
         shell: bash
         env:
@@ -62,6 +62,25 @@ jobs:
               "backend/azark_backend/tests/security/test_p1_hardening_r11_r15.py",
               "backend/azark_backend/tests/core/test_skills_catalog_integrity.py",
               "backend/azark_backend/tests/core/test_v12_durable_loop.py",
+              "backend/azark_backend/tests/core/test_24x7_mission_worker.py",
+              "backend/azark_backend/tests/core/test_no_production_mocks.py",
+              "backend/azark_backend/tests/core/test_p1_audit_durability.py",
+              "backend/azark_backend/tests/core/test_p1_audit_founder_promotion.py",
+              "backend/azark_backend/tests/core/test_p1_audit_memory_sandbox.py",
+              "backend/azark_backend/tests/core/test_p2_audit_ci_coverage.py",
+              "backend/azark_backend/tests/core/test_p3_bitemporal_memory.py",
+              "backend/azark_backend/tests/core/test_p3_bitemporal_wiring.py",
+              "backend/azark_backend/tests/core/test_p3_nightly_evolution.py",
+              "backend/azark_backend/tests/core/test_p3_nightly_evolution_wiring.py",
+              "backend/azark_backend/tests/core/test_p3_p4_runtime_integration.py",
+              "backend/azark_backend/tests/core/test_p4_hardened_sandbox.py",
+              "backend/azark_backend/tests/core/test_p4_ifc_wiring.py",
+              "backend/azark_backend/tests/core/test_p4_information_flow.py",
+              "backend/azark_backend/tests/core/test_p4_sandbox_wiring.py",
+              "backend/azark_backend/tests/core/test_p5_perception_guard.py",
+              "backend/azark_backend/tests/core/test_p5_perception_integration.py",
+              "backend/azark_backend/tests/core/test_p5_perception_sensors.py",
+              "backend/azark_backend/tests/core/test_p5_screen_capture.py",
               "backend/azark_backend/tests/core/test_v15_learning_skill_compiler.py",
               "backend/azark_backend/tests/core/test_v15_nightly_evolution.py",
               "backend/azark_backend/tests/core/test_v20_live_wiring.py",
@@ -75,6 +94,7 @@ jobs:
               "backend/azark_backend/tests/core/test_v23_benchmark_and_ci.py",
               "backend/azark_backend/tests/security/test_v12_privacy_gate.py",
               "backend/azark_backend/tests/security/test_v12_founder_sandbox.py",
+              "backend/azark_backend/tests/security/test_agent_sandbox.py",
               "backend/azark_backend/tests/security/test_v15_living_memory.py",
               "backend/azark_backend/tests/security/test_v20_ifc_policy_gate.py",
               "backend/azark_backend/tests/security/test_v20_flowsh_shell_ifc.py",
@@ -91,7 +111,18 @@ jobs:
           missing = [path for path in required if not Path(path).is_file()]
           if missing:
               raise SystemExit(f"Required offline test files are missing: {missing}")
-          selected = required + [path for path in optional if Path(path).is_file()]
+          dynamic_p2 = [
+              path.as_posix()
+              for path in sorted(Path("backend/azark_backend/tests/core").glob("test_p2_audit_*.py"))
+              if path.is_file()
+          ]
+          selected = list(
+              dict.fromkeys(
+                  required
+                  + [path for path in optional if Path(path).is_file()]
+                  + dynamic_p2
+              )
+          )
           print("Running:", *selected, sep="\n  ")
           if not os.environ.get("AZARK_AIRLLM_PYTHON"):
               os.environ["AZARK_AIRLLM_PYTHON"] = sys.executable
@@ -127,20 +158,8 @@ jobs:
           AZARK_AIRLLM_PYTHON: ${{ steps.setup_python.outputs['python-path'] }}
         run: python -m core.cli.azark_ctl doctor --no-network --json
 
-      - name: Run OSS hygiene check when available
-        shell: bash
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          import subprocess
-          import sys
-
-          script = Path("scripts/check_oss_hygiene.py")
-          if script.is_file():
-              subprocess.run([sys.executable, str(script), "--strict"], check=True)
-          else:
-              print("OSS hygiene script not present; skipping.")
-          PY
+      - name: Run OSS hygiene check
+        run: python scripts/check_oss_hygiene.py --strict
 
   frontend-check:
     name: Frontend checks

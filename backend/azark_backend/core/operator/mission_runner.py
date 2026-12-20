@@ -402,11 +402,18 @@ class AutonomousMissionRunner:
     @staticmethod
     def _unload_ollama(model_name: str) -> None:
         try:
-            with httpx.Client(trust_env=False, timeout=20.0) as cli:
-                cli.post(
-                    f"{OLLAMA_URL}/api/generate",
-                    json={"model": model_name, "prompt": "", "keep_alive": 0},
-                )
+            with get_gpu_governor().sync_acquire(
+                priority=Priority.P2_MISSION,
+                caller_id="mission_runner_unload",
+                backend_kind="ollama",
+                timeout_s=10.0,
+                evict_other=False,
+            ):
+                with httpx.Client(trust_env=False, timeout=20.0) as cli:
+                    cli.post(
+                        f"{OLLAMA_URL}/api/generate",
+                        json={"model": model_name, "prompt": "", "keep_alive": 0},
+                    )
         except Exception:
             evict_ollama_models_sync()
 

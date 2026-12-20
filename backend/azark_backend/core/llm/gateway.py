@@ -103,6 +103,9 @@ class UniversalLLMProvider(BaseLLMProvider):
 
         try:
             governor = self._gpu_governor or get_gpu_governor()
+            # Accept either a UnifiedGPUGovernor directly or a facade wrapping one.
+            if hasattr(governor, "governor"):
+                governor = governor.governor
             target_lower = target.strip().lower()
             backend_kind = (
                 "ollama"

@@ -3,6 +3,24 @@ design_system:
   name: AZARK Frontend (AZARK Jade)
   version: 2
   color_format: hex-with-semantic-css-vars
+  colors:
+    canvas: "oklch(97.63% 0.0041 157.2)"  # #f5f8f6
+    surface: "oklch(100.00% 0 0)"  # #ffffff
+    surface_elevated: "oklch(94.95% 0.0083 157.1)"  # #eaf0ec
+    surface_subtle: "oklch(96.25% 0.0066 160.1)"  # #eff4f1
+    border_subtle: "oklch(84.43% 0.0196 157.8)"  # #c2d0c7
+    border_strong: "oklch(58.87% 0.0268 158.7)"  # #708277
+    text_primary: "oklch(23.65% 0.0237 162.2)"  # #14221b
+    text_secondary: "oklch(42.00% 0.0279 160.6)"  # #405248
+    text_muted: "oklch(47.68% 0.0290 159.7)"  # #4f6257
+    accent_primary: "oklch(48.34% 0.0855 180.7)"  # #076e61
+    accent_warning: "oklch(49.60% 0.1180 58.6)"  # #924e00
+    accent_danger: "oklch(50.54% 0.1905 27.5)"  # #b91c1c
+    accent_secondary: "oklch(49.07% 0.2412 292.6)"  # #6d28d9
+    dark_canvas: "oklch(18.96% 0.0087 169.2)"  # #101513
+    dark_surface: "oklch(23.66% 0.0162 168.5)"  # #17211d
+    dark_surface_elevated: "oklch(28.30% 0.0209 165.0)"  # #202d27
+    dark_accent_primary: "oklch(72.37% 0.1258 180.2)"  # #20bfa9
   contrast:
     normal_text_minimum: "4.5:1"
     large_text_and_ui_minimum: "3:1"
@@ -174,11 +192,23 @@ mode stays soft and legible without harsh blackouts.
   with semantic elements, labels, keyboard interaction, and `axe-core` WCAG 2.2
   AA verification.
 
+## Shapes
+
+Use consistent radii across both themes and directions matching `radii:` above:
+
+- Controls, inputs, and buttons: `8px`.
+- Cards and workspace panels: `12px`.
+- Dialogs and modal drawers: `16px`.
+- Base radius token: `0.625rem`, with pill capsules reserved for the floating
+  desktop dock and compact status badges.
+
 ## Components & Governance
 
 Prefer accessible shared components with explicit props and states. Keep API,
 React Query, and domain state in hooks or services, not presentation components.
-Compile token changes through Tailwind v4 `@theme inline`.
+Compile token changes through Tailwind v4 `@theme inline`, and register custom
+font-size, radius, border, and shadow utilities with `extendTailwindMerge` so
+class merging never drops semantic styling.
 
 ## Do's and Don'ts
 

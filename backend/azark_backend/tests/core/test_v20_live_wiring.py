@@ -40,7 +40,7 @@ from core.skills.skill_compiler import SkillRouter
 VIEWER_KEY = "viewer-test-key-123456789"
 
 
-def _expected_status(*, bwrap_available: bool) -> dict:
+def _expected_status(*, bwrap_available: bool, backend_mode: str = "in_memory") -> dict:
     return {
         "version": "2.0.0-mit",
         "defenses": {
@@ -56,8 +56,8 @@ def _expected_status(*, bwrap_available: bool) -> dict:
                 "bitemporal_enabled": True,
                 "amemguard_enabled": True,
                 "retrieval_acl_enabled": True,
-                "backend_mode": "in_memory",
-                "persistent": False,
+                "backend_mode": backend_mode,
+                "persistent": backend_mode in {"sqlite", "neo4j"},
             },
             "skill_router": {
                 "enabled": True,
@@ -261,4 +261,7 @@ def test_v2_defense_status_endpoint_fail_closed_and_exact_schema(_endpoint_env: 
         k: v
         for k, v in authorized.json().items()
         if k not in ("phase3_4_engines", "desktop_perception")
-    } == _expected_status(bwrap_available=shutil.which("bwrap") is not None)
+    } == _expected_status(
+        bwrap_available=shutil.which("bwrap") is not None,
+        backend_mode="sqlite",
+    )

@@ -86,16 +86,41 @@ class V2DefenseRuntime:
         self.amemguard = ConsensusMemoryValidator()
         self.consensus_memory_validator = self.amemguard
         self.amem_guard = self.amemguard
-        # Persistent bi-temporal store via the explicit factory. With the
-        # default (auto + no Neo4j/SQLite env) this honestly reports
-        # in_memory/persistent=False and performs no disk or network IO.
         if bitemporal_store is not None:
             self.bitemporal_store = bitemporal_store
         else:
+            selected_mode = (
+                bitemporal_mode or self._env_get("AZARK_BITEMPORAL_BACKEND") or None
+            )
+            sqlite_path = (
+                bitemporal_sqlite_path
+                or self._env_get("AZARK_BITEMPORAL_SQLITE_PATH")
+                or None
+            )
+            has_explicit_backend = bool(
+                selected_mode
+                or sqlite_path
+                or neo4j_driver is not None
+                or self._env_get("AZARK_NEO4J_URI")
+                or self._env_get("NEO4J_URI")
+            )
+            if selected_mode is None:
+                # An injected environment with no storage settings is an
+                # explicit offline/test override; normal runtime or explicit
+                # backend hints (driver/URI/sqlite_path) default to auto.
+                selected_mode = (
+                    "auto" if (self._env is None or has_explicit_backend) else "memory"
+                )
+            if (
+                selected_mode.strip().lower() in {"auto", "sqlite"}
+                and not sqlite_path
+                and (self._env is None or has_explicit_backend)
+            ):
+                sqlite_path = self.workspace / "azark_data" / "bitemporal_facts.sqlite3"
             self.bitemporal_store = create_bitemporal_store(
-                bitemporal_mode,
+                selected_mode,
                 neo4j_driver=neo4j_driver,
-                sqlite_path=bitemporal_sqlite_path,
+                sqlite_path=sqlite_path,
                 env=self._env,
             )
         self.bitemporal_graph_store = self.bitemporal_store

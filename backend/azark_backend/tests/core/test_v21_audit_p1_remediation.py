@@ -273,7 +273,15 @@ async def test_worker_run_forever_starts_and_stops_listener() -> None:
 
 
 @pytest.mark.asyncio
-async def test_worker_run_forever_reconnects_listener_after_failure() -> None:
+async def test_worker_run_forever_reconnects_listener_after_failure(monkeypatch) -> None:
+    from types import SimpleNamespace
+    import core.operator.mission_worker as mission_worker_module
+
+    clock = [100.0]
+    monkeypatch.setattr(
+        mission_worker_module, "time", SimpleNamespace(monotonic=lambda: clock[0])
+    )
+
     store = _FakeWorkerStore(fail_first_start=True)
     worker = MissionWorker(
         durable_store=store,
@@ -281,6 +289,13 @@ async def test_worker_run_forever_reconnects_listener_after_failure() -> None:
         observer_interval_seconds=3600.0,
         poll_seconds=0.05,
     )
+    orig_wait = worker._wait_for_next_wakeup
+
+    async def _wait_and_advance_backoff(stop_event):
+        await orig_wait(stop_event)
+        clock[0] += mission_worker_module.LISTENER_RETRY_BASE_SECONDS + 0.1
+
+    monkeypatch.setattr(worker, "_wait_for_next_wakeup", _wait_and_advance_backoff)
     ticks = await worker.run_forever(max_ticks=2)
     assert ticks == 2
     assert store.start_calls >= 2  # initial failure, then reconnect succeeded
@@ -406,7 +421,7 @@ def _distillation_client(monkeypatch, registry, gate):
 
     app = FastAPI()
     app.include_router(router_module.router)
-    app.dependency_overrides[router_module.OPERATOR_AUTH] = lambda: object()
+    app.dependency_overrides[router_module.ADMIN_AUTH] = lambda: object()
     monkeypatch.setattr(router_module, "_get_registry", lambda: registry)
     monkeypatch.setattr(router_module, "_get_founder_gate", lambda request: gate)
     return TestClient(app, raise_server_exceptions=False)
@@ -536,8 +551,18 @@ def test_promote_tampered_digest_expired_and_wrong_action_rejected(
 
 def test_rollback_requires_and_accepts_founder_grant(tmp_path: Path, monkeypatch) -> None:
     registry = _registry_with_passing_eval(tmp_path)
-    # Legacy direct promotion sets up previous_student for rollback binding.
-    promoted = registry.promote("eval-1", owner_approved=True)
+    # Initial promotion uses a signed single-use FounderGate grant to set up
+    # previous_student for rollback binding.
+    promote_gate, promote_priv = _make_founder_gate()
+    promote_bindings = registry.promotion_bindings("eval-1")
+    promote_artifact = _promote_artifact(promote_priv, promote_bindings)
+    promoted = registry.promote(
+        "eval-1",
+        owner_approved=False,
+        founder_gate=promote_gate,
+        founder_artifact=promote_artifact,
+        candidate_model_digest=promote_bindings["candidate_model_digest"],
+    )
     assert promoted["active_student"] == "azark-engineer:v3"
 
     gate, priv = _make_founder_gate()
