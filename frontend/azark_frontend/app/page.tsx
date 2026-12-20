@@ -56,6 +56,7 @@ import PrimarySidebar, {
   type PrimarySidebarItem,
   type PrimarySidebarTab,
 } from "@/components/shell/PrimarySidebar";
+import BottomDock from "@/components/shell/BottomDock";
 import { fetchOverviewTelemetry, subscribeOverviewSnapshot } from "@/services/overviewApi";
 import { HardwareMetrics } from "@/types/overview";
 import { EmptyPlaceholder, StatusBadge } from "@/components/ui/primitives";
@@ -283,6 +284,14 @@ const EventBusInspectorContent = memo(function EventBusInspectorContent({
     setTimeout(() => setCopiedId((prev) => (prev === ev.id ? null : prev)), 1500);
   }, []);
 
+  const closeBtnRef = React.useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (isDrawer) {
+      closeBtnRef.current?.focus();
+    }
+  }, [isDrawer]);
+
   return (
     <>
       <div className="azark-eventbus-header flex items-center justify-between gap-3">
@@ -291,9 +300,11 @@ const EventBusInspectorContent = memo(function EventBusInspectorContent({
             <Radio className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <p className="azark-eventbus-eyebrow">{locale === "fa" ? "هرمس / زنده" : "HERMES / LIVE"}</p>
-            <h3 className="truncate text-sm font-semibold text-ink-primary">
-              {locale === "fa" ? "جریان رویدادها" : "Event stream"}
+            <p className="azark-eventbus-eyebrow">
+              {locale === "fa" ? "جریان رویدادهای سیستم" : "SYSTEM EVENT STREAM"}
+            </p>
+            <h3 className="truncate text-sm font-semibold text-foreground">
+              {locale === "fa" ? "بازرس عملیاتی" : "Operational Inspector"}
             </h3>
           </div>
           <StatusBadge tone="neutral" className="azark-eventbus-count">
@@ -308,18 +319,19 @@ const EventBusInspectorContent = memo(function EventBusInspectorContent({
             onClick={clearEvents}
             aria-label={locale === "fa" ? "پاک‌کردن جریان رویدادها" : "Clear event stream"}
             title={locale === "fa" ? "پاک کردن رویدادها" : "Clear event stream"}
-            className="azark-eventbus-clear"
+            className="azark-eventbus-clear focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
           {isDrawer && onCloseDrawer && (
             <Button
+              ref={closeBtnRef}
               type="button"
               variant="ghost"
               size="icon-sm"
               onClick={onCloseDrawer}
-              aria-label={locale === "fa" ? "بستن کشوی رویدادها" : "Close EventBus drawer"}
-              className="azark-eventbus-icon-button"
+              aria-label={locale === "fa" ? "بستن کشوی بازرس عملیاتی" : "Close Operational Inspector drawer"}
+              className="azark-eventbus-icon-button size-9 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               <X className="h-4 w-4" />
             </Button>
@@ -329,14 +341,14 @@ const EventBusInspectorContent = memo(function EventBusInspectorContent({
 
       <div className="azark-eventbus-filter">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="text"
             aria-label={locale === "fa" ? "فیلتر جریان رویدادها" : "Filter event stream"}
             value={eventSearch}
             onChange={(e) => setEventSearch(e.target.value)}
             placeholder={locale === "fa" ? "جستجو در رویدادها..." : "Filter event stream..."}
-            className="azark-eventbus-input pl-9"
+            className="azark-eventbus-input ps-9"
           />
         </div>
       </div>
@@ -645,10 +657,19 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
 
   return (
     <>
-      <div className="azark-shell flex h-svh w-full max-w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0A0A0C]">
+      <PrimarySidebar
+      items={navItems}
+      activeId={activeWorkspace}
+      ramUsedGb={ramUsedGb}
+      ramTotalGb={ramTotalGb}
+      ramPercent={ramPercent}
+      telemetryUnavailable={telemetryUnavailable}
+      gpuLeaseLocked={gpuLeaseLocked}
+      airllmShard={airllmShard}
+      onSelect={handleSelectTab}
+    />
+    <div className="azark-shell flex h-svh min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas text-foreground">
         <TopNavBar
-          items={navItems}
-          activeId={activeWorkspace}
           activeTitle={locale === "fa" ? TAB_HEADER_TEXT[activeWorkspace].fa : TAB_HEADER_TEXT[activeWorkspace].en}
           locale={locale}
           streamStatus={streamStatus}
@@ -656,18 +677,15 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
           streamError={streamError}
           pendingRequests={pendingRequests}
           isDesktopInspectorOpen={isDesktopInspectorOpen}
-          busCountDesktop={<EventBusCount prefix={locale === "fa" ? "رویدادها" : "Bus"} />}
+          busCountDesktop={<EventBusCount prefix={locale === "fa" ? "رویدادها" : "Events"} />}
           busCountMobile={<EventBusCount />}
-          onSelect={handleSelectTab}
-          onToggleLocale={toggleLocale}
           onOpenQuickSwitcher={() => setIsQuickSwitcherOpen(true)}
           onOpenApprovalRequest={openRequestModal}
           onReconnectWs={reconnectNow}
           onToggleDesktopInspector={() => setIsDesktopInspectorOpen((prev) => !prev)}
           onOpenMobileInspector={() => setIsMobileInspectorOpen(true)}
+          onToggleLocale={toggleLocale}
           onLogout={onLogout}
-          azarkCodeOpen={isShellDrawerOpen}
-          onToggleAzarkCode={() => setIsShellDrawerOpen((prev) => !prev)}
         />
         <Group
           orientation="horizontal"
@@ -675,25 +693,25 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
           className="flex min-h-0 min-w-0 flex-1"
         >
           <Panel id="central-workspace" defaultSize="74%" minSize="52%" className="min-w-0 overflow-hidden">
-            <div className="@container/workspace flex h-full min-w-0 flex-col overflow-hidden bg-[#0A0A0C]">
+            <div className="@container/workspace flex h-full min-w-0 flex-col overflow-hidden bg-canvas">
               <KeepAliveTabPane active={activeWorkspace === "CHAT"} activeTab={activeWorkspace}>
                 <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                   <ChatConsole />
-                  {/* Quick toggle pill for the AZARK Code drawer (Ctrl+`) — primary entry lives in the top nav */}
+                  {/* Quick toggle pill for the AZARK Code drawer (Ctrl+`) on larger screens; mobile uses BottomDock */}
                   <button
                     type="button"
                     onClick={() => setIsShellDrawerOpen((prev) => !prev)}
                     title={locale === "fa" ? "AZARK Code — باز کردن ترمینال (Ctrl+`)" : "Toggle AZARK Code terminal (Ctrl+`)"}
                     className={cn(
-                      "absolute bottom-3 start-3 z-30 inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[11px] backdrop-blur-md transition-colors cursor-pointer",
+                      "hidden sm:inline-flex absolute bottom-3 start-3 z-30 h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[11px] backdrop-blur-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                       isShellDrawerOpen
-                        ? "border-[#34D399]/60 bg-[#34D399]/15 text-[#34D399]"
-                        : "border-white/10 bg-[#121214]/90 text-ink-secondary hover:border-[#34D399]/45 hover:text-[#EDEDEF]"
+                        ? "border-primary/60 bg-primary/15 text-primary"
+                        : "border-border-subtle bg-surface/90 text-muted-foreground hover:border-primary/50 hover:text-foreground"
                     )}
                   >
-                    <Terminal className="h-3.5 w-3.5 text-[#34D399]" />
+                    <Terminal className="h-3.5 w-3.5 text-primary" />
                     <span>AZARK Code</span>
-                    <kbd className="hidden rounded border border-white/10 bg-[#0A0A0C] px-1 py-0.5 text-[9px] text-ink-muted sm:inline">
+                    <kbd className="rounded border border-border-subtle bg-surface-elevated px-1 py-0.5 text-[9px] text-muted-foreground">
                       Ctrl+`
                     </kbd>
                   </button>
@@ -714,16 +732,16 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                       }
                       topologySlot={
                         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#121214] px-4 py-2">
-                            <div className="flex items-center gap-1.5">
+                          <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setDagMode("LIVE")}
                                 className={cn(
-                                  "rounded-lg border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer",
+                                  "rounded-lg border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                                   dagMode === "LIVE"
-                                    ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]"
-                                    : "border-transparent text-ink-secondary hover:bg-white/5 hover:text-[#EDEDEF]"
+                                    ? "border-primary/45 bg-primary/12 text-primary"
+                                    : "border-transparent text-muted-foreground hover:bg-surface-elevated hover:text-foreground"
                                 )}
                               >
                                 {locale === "fa" ? "گراف اجرای زنده" : "Live Execution Graph"}
@@ -732,10 +750,10 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                                 type="button"
                                 onClick={() => setDagMode("BLUEPRINT")}
                                 className={cn(
-                                  "rounded-lg border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer",
+                                  "rounded-lg border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                                   dagMode === "BLUEPRINT"
-                                    ? "border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#38BDF8]"
-                                    : "border-transparent text-ink-secondary hover:bg-white/5 hover:text-[#EDEDEF]"
+                                    ? "border-primary/45 bg-primary/12 text-primary"
+                                    : "border-transparent text-muted-foreground hover:bg-surface-elevated hover:text-foreground"
                                 )}
                               >
                                 {locale === "fa" ? "نقشه توپولوژی سیستم" : "System Topology Blueprint"}
@@ -744,10 +762,10 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                                 type="button"
                                 onClick={() => setDagMode("SKILLS_MCP")}
                                 className={cn(
-                                  "rounded-lg border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer",
+                                  "rounded-lg border px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                                   dagMode === "SKILLS_MCP"
-                                    ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]"
-                                    : "border-transparent text-ink-secondary hover:bg-white/5 hover:text-[#EDEDEF]"
+                                    ? "border-primary/45 bg-primary/12 text-primary"
+                                    : "border-transparent text-muted-foreground hover:bg-surface-elevated hover:text-foreground"
                                 )}
                               >
                                 {locale === "fa" ? "مهارت‌ها و MCP" : "Skills & MCP Engine"}
@@ -800,26 +818,38 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
 
           {isDesktopInspectorOpen && isWideViewport && (
             <Panel id="eventbus-inspector" defaultSize="26%" minSize="18%" maxSize="38%" className="min-w-0">
-              <aside className="azark-eventbus-panel flex h-full min-w-0 flex-col overflow-hidden border-s border-border-subtle">
+              <aside
+                aria-label={locale === "fa" ? "جریان رویدادهای سیستم / بازرس عملیاتی" : "System Event Stream / Operational Inspector"}
+                className="azark-eventbus-panel flex h-full min-w-0 flex-col overflow-hidden border-s border-border-subtle"
+              >
                 <EventBusInspectorContent />
               </aside>
             </Panel>
           )}
         </Group>
+
+        <BottomDock
+          activeTab={activeTab}
+          isShellDrawerOpen={isShellDrawerOpen}
+          onSelectTab={handleSelectTab}
+          onToggleAzarkCode={() => setIsShellDrawerOpen((prev) => !prev)}
+          locale={locale}
+          pendingApprovalCount={pendingRequests.length}
+        />
             </div>
 
       {isMobileInspectorOpen && (
         <div className="fixed inset-0 z-50 xl:hidden flex justify-end">
           <div
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-[var(--az-overlay-bg)] backdrop-blur-[1px]"
             onClick={closeMobileInspector}
             aria-hidden="true"
           />
           <aside
             role="dialog"
             aria-modal="true"
-            aria-label={locale === "fa" ? "بازرس رویدادهای هرمس" : "Hermes EventBus Inspector"}
-            className="azark-eventbus-panel relative z-10 w-80 max-w-[90vw] h-full border-s border-border-strong flex flex-col overflow-hidden"
+            aria-label={locale === "fa" ? "جریان رویدادهای سیستم — بازرس عملیاتی" : "System Event Stream — Operational Inspector"}
+            className="azark-eventbus-panel relative z-10 w-80 max-w-[90vw] h-full border-s border-border-strong flex flex-col overflow-hidden shadow-[var(--az-shadow-dialog)]"
           >
             <EventBusInspectorContent isDrawer onCloseDrawer={closeMobileInspector} />
           </aside>
@@ -834,7 +864,7 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
           )}
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-[var(--az-overlay-bg)] backdrop-blur-[1px]"
             onClick={() => setIsShellDrawerOpen(false)}
             aria-hidden="true"
           />
@@ -842,20 +872,21 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
             role="dialog"
             aria-modal={isShellDrawerOpen}
             aria-label="AZARK Code"
-            className="relative z-10 flex h-full w-[min(94vw,1080px)] flex-col overflow-hidden border-s border-white/10 bg-[#0A0A0C] shadow-2xl"
+            className="relative z-10 flex h-full w-[min(94vw,1080px)] flex-col overflow-hidden border-s border-border-strong bg-surface shadow-[var(--az-shadow-dialog)]"
           >
-            <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-[#121214] px-4 py-2 font-mono text-xs">
-              <div className="flex items-center gap-2 text-[#EDEDEF]">
-                <Terminal className="h-3.5 w-3.5 text-[#34D399]" />
+            <div className="flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface px-4 py-2 font-mono text-xs text-foreground">
+              <div className="flex items-center gap-2 text-foreground">
+                <Terminal className="h-3.5 w-3.5 text-primary" />
                 <span className="font-semibold">AZARK Code</span>
-                <kbd className="hidden rounded border border-white/10 bg-[#0A0A0C] px-1 py-0.5 text-[9px] text-ink-muted sm:inline">
+                <kbd className="hidden rounded border border-border-subtle bg-surface-elevated px-1 py-0.5 text-[9px] text-muted-foreground sm:inline">
                   Ctrl+`
                 </kbd>
               </div>
               <button
                 type="button"
                 onClick={() => setIsShellDrawerOpen(false)}
-                className="inline-flex h-7 items-center gap-1 rounded-md border border-white/10 bg-[#0A0A0C] px-2 text-[11px] text-ink-secondary hover:border-white/25 hover:text-[#EDEDEF] cursor-pointer"
+                aria-label={locale === "fa" ? "بستن AZARK Code" : "Close AZARK Code"}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-border-subtle bg-surface-elevated px-2.5 text-[11px] text-foreground hover:border-primary/50 hover:text-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <X className="h-3.5 w-3.5" />
                 <span>Esc</span>

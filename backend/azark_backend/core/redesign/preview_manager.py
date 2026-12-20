@@ -195,6 +195,7 @@ class PreviewManager:
                 executable,
                 "next",
                 "dev",
+                "--webpack",
                 "-H",
                 "127.0.0.1",
                 "-p",
@@ -202,9 +203,22 @@ class PreviewManager:
             ]
             log_path = Path(worktree_path).resolve() / ".azark-preview.log"
             log_handle = log_path.open("ab")
+            preview_env = self._safe_environment()
+            existing_origins = [
+                item.strip()
+                for item in os.environ.get("AZARK_ALLOWED_ORIGINS", "").split(",")
+                if item.strip()
+            ]
+            preview_origins = [
+                f"http://localhost:{self.port}",
+                f"http://127.0.0.1:{self.port}",
+            ]
+            preview_env["AZARK_ALLOWED_ORIGINS"] = ",".join(
+                dict.fromkeys([*existing_origins, *preview_origins])
+            )
             launch_options: dict[str, Any] = {
                 "cwd": str(frontend),
-                "env": self._safe_environment(),
+                "env": preview_env,
                 "stdout": log_handle,
                 "stderr": subprocess.STDOUT,
                 "text": True,

@@ -37,13 +37,13 @@ export default function SystemPolicyHub({
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0A0A0C] text-[#EDEDEF]">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-canvas text-foreground">
       {/* ROW 2: Unified System & Policy Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#121214] px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
         <div
           role="tablist"
           aria-label="System and Policy Views"
-          className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0A0A0C] p-0.5 font-mono text-[11px]"
+          className="flex items-center gap-1 rounded-lg border border-border-subtle bg-surface-elevated p-0.5 font-mono text-[11px]"
         >
           <button
             type="button"
@@ -51,16 +51,16 @@ export default function SystemPolicyHub({
             aria-selected={subView === "security"}
             onClick={() => setSubView("security")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               subView === "security"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>{isFa ? "امنیت و PolicyGate" : "Security & PolicyGate"}</span>
             {pendingApprovalCount > 0 && (
-              <span className="rounded-full bg-[#F59E0B]/20 px-1.5 py-0.2 text-[9px] font-semibold text-[#F59E0B] tabular-nums">
+              <span className="rounded-full bg-accent-warning/15 px-1.5 py-0.2 text-[9px] font-semibold text-accent-warning tabular-nums">
                 {pendingApprovalCount}
               </span>
             )}
@@ -72,10 +72,10 @@ export default function SystemPolicyHub({
             aria-selected={subView === "models"}
             onClick={() => setSubView("models")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               subView === "models"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <Cpu className="h-3.5 w-3.5" />

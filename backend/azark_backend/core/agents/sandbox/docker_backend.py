@@ -19,6 +19,15 @@ from core.agents.sandbox.models import (
     SandboxPolicy,
     SandboxProcessHandle,
 )
+from core.agents.sandbox.hardening import (
+    DEFAULT_GRANT_SECRET,
+    NetworkEgressGrant,
+    ResourceLimits,
+    SandboxProfile,
+    SandboxRuntimeGate,
+    WorkspaceMountGuard,
+    build_hardened_docker_args,
+)
 from core.security.sandbox_readiness import (
     SandboxReadinessChecker,
     SandboxState,
@@ -191,11 +200,27 @@ class DockerSandboxBackend:
         self,
         policy: SandboxPolicy,
         command_args: Optional[List[str]] = None,
+        *,
+        hardened: bool = False,
+        resource_limits: Optional[ResourceLimits] = None,
+        network_grant: Optional[NetworkEgressGrant] = None,
+        sandbox_profile: Optional[SandboxProfile] = None,
+        grant_secret: str = DEFAULT_GRANT_SECRET,
     ) -> DockerProcessHandle:
         """
         Creates, verifies, and executes a containerized agent session.
         Enforces Fail-Closed check before spawning container.
+
+        When ``hardened=True`` the Phase 4 execution guard is applied:
+        fail-closed runtime availability, workspace mount containment, and a
+        deterministic fully-hardened Docker argument list. The default
+        (hardened=False) preserves the legacy AG-03 code path unchanged.
         """
+        # 0. Phase 4 fail-closed execution guard (hardened path only).
+        if hardened:
+            SandboxRuntimeGate(docker_bin=self.docker_bin).enforce(requires_container=True)
+            WorkspaceMountGuard(policy.workspace_dir).validate(policy.workspace_dir)
+
         # 1. Enforce live readiness check
         report = self.checker.check_readiness(policy.image_name)
         if report.state != SandboxState.READY:
@@ -209,52 +234,72 @@ class DockerSandboxBackend:
         # 2. Validate workspace containment
         canonical_workspace = self.validate_workspace_path(policy.workspace_dir)
 
+        # Phase 3: Pin container creation to verified immutable image ID if verified
+        target_image = report.image_id if (report.image_verified and report.image_id) else policy.image_name
+
         # 3. Construct docker create command
         mount_mode = "ro" if policy.access_mode == SandboxAccessMode.READ_ONLY else "rw"
         container_name = f"azark-agent-{policy.session_id[:16]}-{uuid4().hex[:6]}"
 
-        create_cmd = [
-            self.docker_bin, "create",
-            "-i",
-            "--name", container_name,
-            "--user", policy.user,
-            "--pids-limit", str(policy.pids_limit),
-            "--memory", policy.memory_limit,
-            "--cpus", str(policy.cpu_limit),
-            "--shm-size", policy.shm_size,
-            "-v", f"{canonical_workspace}:{policy.container_workspace_mount}:{mount_mode}",
-            # Mount ephemeral writable tmpfs for unprivileged agent home/cache
-            "--tmpfs", "/home/agent:rw,noexec,nosuid,size=128m,uid=1000,gid=1000,mode=1777",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000,mode=1777",
-        ]
+        if hardened:
+            create_cmd = build_hardened_docker_args(
+                docker_bin=self.docker_bin,
+                image=target_image,
+                command_args=command_args,
+                resource_limits=resource_limits,
+                network_grant=network_grant,
+                grant_secret=grant_secret,
+                env_vars=policy.env_vars,
+                workspace_mount=(
+                    str(canonical_workspace),
+                    policy.container_workspace_mount,
+                    mount_mode,
+                ),
+                user_uid_gid=policy.user,
+                container_name=container_name,
+                labels=policy.labels,
+            )
+        else:
+            create_cmd = [
+                self.docker_bin, "create",
+                "-i",
+                "--name", container_name,
+                "--user", policy.user,
+                "--pids-limit", str(policy.pids_limit),
+                "--memory", policy.memory_limit,
+                "--cpus", str(policy.cpu_limit),
+                "--shm-size", policy.shm_size,
+                "-v", f"{canonical_workspace}:{policy.container_workspace_mount}:{mount_mode}",
+                # Mount ephemeral writable tmpfs for unprivileged agent home/cache
+                "--tmpfs", "/home/agent:rw,noexec,nosuid,size=128m,uid=1000,gid=1000,mode=1777",
+                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m,uid=1000,gid=1000,mode=1777",
+            ]
 
-        target_net = "bridge" if policy.network_enabled and policy.network_mode == "none" else policy.network_mode
-        if not policy.network_enabled and policy.network_mode == "none":
-            target_net = "none"
-        create_cmd.extend(["--network", target_net])
+            target_net = "bridge" if policy.network_enabled and policy.network_mode == "none" else policy.network_mode
+            if not policy.network_enabled and policy.network_mode == "none":
+                target_net = "none"
+            create_cmd.extend(["--network", target_net])
 
-        safe_env = sanitize_sandbox_env(policy.env_vars)
-        for env_k, env_v in safe_env.items():
-            create_cmd.extend(["-e", f"{env_k}={env_v}"])
+            safe_env = sanitize_sandbox_env(policy.env_vars)
+            for env_k, env_v in safe_env.items():
+                create_cmd.extend(["-e", f"{env_k}={env_v}"])
 
-        if policy.read_only_root:
-            create_cmd.append("--read-only")
+            if policy.read_only_root:
+                create_cmd.append("--read-only")
 
-        if policy.drop_all_caps:
-            create_cmd.append("--cap-drop=ALL")
+            if policy.drop_all_caps:
+                create_cmd.append("--cap-drop=ALL")
 
-        if policy.no_new_privileges:
-            create_cmd.append("--security-opt=no-new-privileges:true")
+            if policy.no_new_privileges:
+                create_cmd.append("--security-opt=no-new-privileges:true")
 
-        for k, v in policy.labels.items():
-            create_cmd.extend(["--label", f"{k}={v}"])
-        create_cmd.extend(["--label", f"azark.session_id={policy.session_id}"])
+            for k, v in policy.labels.items():
+                create_cmd.extend(["--label", f"{k}={v}"])
+            create_cmd.extend(["--label", f"azark.session_id={policy.session_id}"])
 
-        # Phase 3: Pin container creation to verified immutable image ID if verified
-        target_image = report.image_id if (report.image_verified and report.image_id) else policy.image_name
-        create_cmd.append(target_image)
-        if command_args:
-            create_cmd.extend(command_args)
+            create_cmd.append(target_image)
+            if command_args:
+                create_cmd.extend(command_args)
 
         # 4. Create container
         create_proc = await asyncio.create_subprocess_exec(

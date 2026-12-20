@@ -88,42 +88,42 @@ function formatShortTime(iso: string): string {
 function getStatusBadgeClasses(status: AutonomousRunStatus): string {
   switch (status) {
     case "RUNNING":
-      return "border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]";
+      return "border-primary/40 bg-primary/15 text-primary";
     case "PAUSED_OWNER":
-      return "border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#38BDF8]";
+      return "border-primary/40 bg-primary/15 text-primary";
     case "PAUSED_THERMAL":
     case "PAUSED_POLICY":
-      return "border-[#F59E0B]/45 bg-[#F59E0B]/15 text-[#F59E0B]";
+      return "border-accent-warning/45 bg-accent-warning/15 text-accent-warning";
     case "FAILED":
     case "STOPPED":
-      return "border-[#F87171]/40 bg-[#F87171]/15 text-[#F87171]";
+      return "border-accent-danger/40 bg-accent-danger/15 text-accent-danger";
     case "COMPLETED":
-      return "border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]";
+      return "border-primary/35 bg-primary/10 text-primary";
     default:
-      return "border-white/15 bg-white/5 text-ink-secondary";
+      return "border-border-strong bg-surface-elevated text-ink-secondary";
   }
 }
 
 function getEventAccent(eventType: string): { label: string; colorClass: string } {
   if (eventType.includes("rollback")) {
-    return { label: "ROLLBACK", colorClass: "text-[#F87171] border-[#F87171]/35 bg-[#F87171]/10" };
+    return { label: "ROLLBACK", colorClass: "text-accent-danger border-accent-danger/35 bg-accent-danger/10" };
   }
   if (eventType.includes("policy")) {
-    return { label: "POLICYGATE", colorClass: "text-[#F59E0B] border-[#F59E0B]/35 bg-[#F59E0B]/10" };
+    return { label: "POLICYGATE", colorClass: "text-accent-warning border-accent-warning/35 bg-accent-warning/10" };
   }
   if (eventType.includes("commit")) {
-    return { label: "COMMIT", colorClass: "text-[#34D399] border-[#34D399]/35 bg-[#34D399]/10" };
+    return { label: "COMMIT", colorClass: "text-primary border-primary/35 bg-primary/10" };
   }
   if (eventType.includes("thermal")) {
-    return { label: "GPU", colorClass: "text-[#38BDF8] border-[#38BDF8]/35 bg-[#38BDF8]/10" };
+    return { label: "GPU", colorClass: "text-primary border-primary/35 bg-primary/10" };
   }
   if (eventType.includes("cycle.started")) {
-    return { label: "CYCLE", colorClass: "text-[#34D399] border-[#34D399]/30 bg-[#34D399]/10" };
+    return { label: "CYCLE", colorClass: "text-primary border-primary/30 bg-primary/10" };
   }
   if (eventType.includes("finished")) {
-    return { label: "FINISHED", colorClass: "text-[#EDEDEF] border-white/20 bg-white/10" };
+    return { label: "FINISHED", colorClass: "text-foreground border-border-strong bg-surface-elevated" };
   }
-  return { label: "STEP", colorClass: "text-ink-secondary border-white/10 bg-white/5" };
+  return { label: "STEP", colorClass: "text-ink-secondary border-border-subtle bg-surface-elevated" };
 }
 
 function summarizeEventPayload(ev: AutonomousEventEnvelope): string {
@@ -450,19 +450,19 @@ export default function AutonomousLabConsole({
       : 0;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0A0A0C] text-[#EDEDEF]">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-canvas text-foreground">
       {/* ROW 2: Workspace Action Bar (strict 2-row global budget) */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-white/10 bg-[#121214] px-4 py-2.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-border-subtle bg-surface px-4 py-2.5">
         {/* Sub-view Switcher: Sandbox (Primary) | Overview | Topology */}
-        <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0A0A0C] p-0.5 font-mono text-[11px]">
+        <div className="flex items-center gap-1 rounded-lg border border-border-subtle bg-canvas p-0.5 font-mono text-[11px]">
           <button
             type="button"
             onClick={() => setSubView("sandbox")}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
               subView === "sandbox"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-ink-muted hover:text-foreground"
             )}
           >
             <Terminal className="h-3.5 w-3.5" />
@@ -474,8 +474,8 @@ export default function AutonomousLabConsole({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
               subView === "artifacts"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-ink-muted hover:text-foreground"
             )}
           >
             <GitCommitHorizontal className="h-3.5 w-3.5" />
@@ -488,8 +488,8 @@ export default function AutonomousLabConsole({
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
                 subView === "overview"
-                  ? "bg-[#34D399]/15 text-[#34D399]"
-                  : "text-ink-muted hover:text-[#EDEDEF]"
+                  ? "bg-primary/15 text-primary"
+                  : "text-ink-muted hover:text-foreground"
               )}
             >
               <Activity className="h-3.5 w-3.5" />
@@ -503,8 +503,8 @@ export default function AutonomousLabConsole({
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
                 subView === "topology"
-                  ? "bg-[#34D399]/15 text-[#34D399]"
-                  : "text-ink-muted hover:text-[#EDEDEF]"
+                  ? "bg-primary/15 text-primary"
+                  : "text-ink-muted hover:text-foreground"
               )}
             >
               <Workflow className="h-3.5 w-3.5" />
@@ -529,13 +529,13 @@ export default function AutonomousLabConsole({
                   ? "پرامپت مأموریت خودمختار روی شاخه ایزوله (مثلاً: تست‌های گراف را ممیزی و تکمیل کن)..."
                   : "Autonomous mission prompt on isolated branch..."
               }
-              className="h-8 min-w-[220px] flex-1 rounded-lg border border-white/10 bg-[#0A0A0C] px-3 font-sans text-xs text-[#EDEDEF] placeholder:text-ink-muted focus:border-[#34D399]/60 focus:outline-none"
+              className="h-8 min-w-[220px] flex-1 rounded-lg border border-border-subtle bg-canvas px-3 font-sans text-xs text-foreground placeholder:text-ink-muted focus:border-primary/60 focus:outline-none"
             />
             <select
               aria-label="Duration budget"
               value={durationMinutes}
               onChange={(e) => setDurationMinutes(Number(e.target.value))}
-              className="h-8 rounded-lg border border-white/10 bg-[#0A0A0C] px-2 font-mono text-[11px] text-[#EDEDEF] tabular-nums focus:border-[#34D399]/60 focus:outline-none"
+              className="h-8 rounded-lg border border-border-subtle bg-canvas px-2 font-mono text-[11px] text-foreground tabular-nums focus:border-primary/60 focus:outline-none"
             >
               {DURATION_OPTIONS.map((m) => (
                 <option key={m} value={m}>
@@ -547,7 +547,7 @@ export default function AutonomousLabConsole({
               aria-label="Max cycles"
               value={maxCycles}
               onChange={(e) => setMaxCycles(Number(e.target.value))}
-              className="h-8 rounded-lg border border-white/10 bg-[#0A0A0C] px-2 font-mono text-[11px] text-[#EDEDEF] tabular-nums focus:border-[#34D399]/60 focus:outline-none"
+              className="h-8 rounded-lg border border-border-subtle bg-canvas px-2 font-mono text-[11px] text-foreground tabular-nums focus:border-primary/60 focus:outline-none"
             >
               {[4, 8, 12, 20].map((c) => (
                 <option key={c} value={c}>
@@ -561,12 +561,12 @@ export default function AutonomousLabConsole({
               value={branchInput}
               onChange={(e) => setBranchInput(e.target.value)}
               title="Isolated branch name (must start with azark/nightly- or azark/bench-)"
-              className="hidden h-8 w-44 rounded-lg border border-white/10 bg-[#0A0A0C] px-2.5 font-mono text-[11px] text-ink-secondary focus:border-[#34D399]/60 focus:text-[#EDEDEF] focus:outline-none xl:block"
+              className="hidden h-8 w-44 rounded-lg border border-border-subtle bg-canvas px-2.5 font-mono text-[11px] text-ink-secondary focus:border-primary/60 focus:text-foreground focus:outline-none xl:block"
             />
             <button
               type="submit"
               disabled={isLaunching || !promptInput.trim()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#34D399] px-3.5 font-mono text-[11px] font-semibold text-[#0A0A0C] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3.5 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               <span>{isLaunching ? "..." : isFa ? "شروع مأموریت" : "Launch"}</span>
@@ -578,7 +578,7 @@ export default function AutonomousLabConsole({
                 if (activeRun) void syncActiveRun(activeRun.run_id, false, selectedCommitSha);
               }}
               aria-label="Refresh autonomous runs"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#0A0A0C] text-ink-secondary hover:border-[#34D399]/40 hover:text-[#34D399] cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-canvas text-ink-secondary hover:border-primary/40 hover:text-primary cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
@@ -602,7 +602,7 @@ export default function AutonomousLabConsole({
       {subView === "sandbox" && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {errorMsg && (
-            <div className="flex shrink-0 items-center justify-between border-b border-[#F87171]/30 bg-[#F87171]/10 px-4 py-2 font-mono text-xs text-[#F87171]">
+            <div className="flex shrink-0 items-center justify-between border-b border-accent-danger/30 bg-accent-danger/10 px-4 py-2 font-mono text-xs text-accent-danger">
               <span className="truncate">{errorMsg}</span>
               <button
                 type="button"
@@ -618,7 +618,7 @@ export default function AutonomousLabConsole({
             {/* LEFT COLUMN (3/12): Run Lifecycle, Safety Controls & GPU Thermal Guard */}
             <section className="flex min-h-0 flex-col gap-3 lg:col-span-3 lg:overflow-y-auto">
               {/* Active Run Card */}
-              <div className="rounded-xl border border-white/10 bg-[#121214] p-3.5">
+              <div className="rounded-xl border border-border-subtle bg-surface p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                     {isFa ? "کنترل اجرای زنده" : "Run & Safety Guard"}
@@ -638,24 +638,24 @@ export default function AutonomousLabConsole({
 
                 {activeRun ? (
                   <>
-                    <p dir="auto" className="mt-2.5 line-clamp-2 font-sans text-xs text-[#EDEDEF]">
+                    <p dir="auto" className="mt-2.5 line-clamp-2 font-sans text-xs text-foreground">
                       {activeRun.prompt}
                     </p>
 
                     {/* Countdown & Cycle Progress */}
-                    <div className="mt-3 space-y-1.5 rounded-lg border border-white/8 bg-[#0A0A0C] p-2.5 font-mono text-[11px] tabular-nums">
+                    <div className="mt-3 space-y-1.5 rounded-lg border border-border-subtle bg-canvas p-2.5 font-mono text-[11px] tabular-nums">
                       <div className="flex items-center justify-between text-ink-secondary">
                         <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3 text-[#34D399]" />
+                          <Clock className="h-3 w-3 text-primary" />
                           {formatDurationClock(liveTimers.elapsed)}
                         </span>
                         <span className="text-ink-muted">
                           -{formatDurationClock(liveTimers.remaining)}
                         </span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
                         <div
-                          className="h-full rounded-full bg-[#34D399] transition-all duration-500"
+                          className="h-full rounded-full bg-primary transition-all duration-500"
                           style={{ width: `${liveTimers.pct}%` }}
                         />
                       </div>
@@ -674,7 +674,7 @@ export default function AutonomousLabConsole({
                           type="button"
                           disabled={busyAction !== null}
                           onClick={() => void handleControlAction("pause")}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#38BDF8]/35 bg-[#38BDF8]/10 text-[#38BDF8] hover:bg-[#38BDF8]/20 disabled:opacity-40 cursor-pointer"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-primary/35 bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-40 cursor-pointer"
                         >
                           <Pause className="h-3 w-3" />
                           <span>Pause</span>
@@ -687,7 +687,7 @@ export default function AutonomousLabConsole({
                             ["COMPLETED", "FAILED", "STOPPED"].includes(activeRun.status)
                           }
                           onClick={() => void handleControlAction("resume")}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#34D399]/35 bg-[#34D399]/12 text-[#34D399] hover:bg-[#34D399]/20 disabled:opacity-40 cursor-pointer"
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-primary/35 bg-primary/12 text-primary hover:bg-primary/20 disabled:opacity-40 cursor-pointer"
                         >
                           <Play className="h-3 w-3" />
                           <span>Resume</span>
@@ -701,7 +701,7 @@ export default function AutonomousLabConsole({
                           ["COMPLETED", "FAILED", "STOPPED"].includes(activeRun.status)
                         }
                         onClick={() => void handleControlAction("stop")}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#F87171]/35 bg-[#F87171]/12 text-[#F87171] hover:bg-[#F87171]/20 disabled:opacity-40 cursor-pointer"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-accent-danger/35 bg-accent-danger/12 text-accent-danger hover:bg-accent-danger/20 disabled:opacity-40 cursor-pointer"
                       >
                         <Square className="h-3 w-3" />
                         <span>Stop</span>
@@ -711,7 +711,7 @@ export default function AutonomousLabConsole({
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => void handleControlAction("rollback", "base")}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#F59E0B] hover:bg-[#F59E0B]/20 disabled:opacity-40 cursor-pointer"
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-accent-warning/35 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 cursor-pointer"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>Base</span>
@@ -728,20 +728,20 @@ export default function AutonomousLabConsole({
               </div>
 
               {/* GPU Thermal & VRAM Circuit Breaker Card */}
-              <div className="rounded-xl border border-white/10 bg-[#121214] p-3.5">
+              <div className="rounded-xl border border-border-subtle bg-surface p-3.5">
                 <div className="flex items-center justify-between font-mono text-[10px]">
                   <span className="inline-flex items-center gap-1.5 uppercase tracking-wider text-ink-muted">
-                    <Flame className="h-3.5 w-3.5 text-[#F59E0B]" />
+                    <Flame className="h-3.5 w-3.5 text-accent-warning" />
                     GPU Thermal Guard
                   </span>
                   <span
                     className={cn(
                       "font-semibold",
                       activeRun?.gpu.thermal_state === "CRITICAL_PAUSE"
-                        ? "text-[#F87171]"
+                        ? "text-accent-danger"
                         : activeRun?.gpu.thermal_state === "WARM"
-                          ? "text-[#F59E0B]"
-                          : "text-[#34D399]"
+                          ? "text-accent-warning"
+                          : "text-primary"
                     )}
                   >
                     {activeRun?.gpu.thermal_state ?? "STANDBY"}
@@ -752,19 +752,19 @@ export default function AutonomousLabConsole({
                   <div>
                     <div className="mb-1 flex justify-between">
                       <span className="text-ink-muted">Temperature</span>
-                      <span className="text-[#EDEDEF]">
+                      <span className="text-foreground">
                         {gpuTemp != null ? `${gpuTemp.toFixed(1)}°C` : "--"} / {gpuPauseLimit}°C
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
                       <div
                         className={cn(
                           "h-full rounded-full transition-all duration-300",
                           gpuTempPct >= 92
-                            ? "bg-[#F87171]"
+                            ? "bg-accent-danger"
                             : gpuTempPct >= 82
-                              ? "bg-[#F59E0B]"
-                              : "bg-[#34D399]"
+                              ? "bg-accent-warning"
+                              : "bg-primary"
                         )}
                         style={{ width: `${gpuTempPct}%` }}
                       />
@@ -776,15 +776,15 @@ export default function AutonomousLabConsole({
                       <span className="inline-flex items-center gap-1 text-ink-muted">
                         <Cpu className="h-3 w-3" /> VRAM
                       </span>
-                      <span className="text-[#EDEDEF]">
+                      <span className="text-foreground">
                         {vramUsed != null && vramTotal
                           ? `${(vramUsed / 1024).toFixed(1)} / ${(vramTotal / 1024).toFixed(1)} GB`
                           : "-- / 4.0 GB"}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
                       <div
-                        className="h-full rounded-full bg-[#38BDF8] transition-all duration-300"
+                        className="h-full rounded-full bg-primary transition-all duration-300"
                         style={{ width: `${vramPct}%` }}
                       />
                     </div>
@@ -793,25 +793,25 @@ export default function AutonomousLabConsole({
               </div>
 
               {/* PolicyGate Fail-Closed Guard Card */}
-              <div className="rounded-xl border border-white/10 bg-[#121214] p-3.5">
+              <div className="rounded-xl border border-border-subtle bg-surface p-3.5">
                 <div className="flex items-center justify-between font-mono text-[10px]">
                   <span className="inline-flex items-center gap-1.5 uppercase tracking-wider text-ink-muted">
                     {activeRun?.pending_approval ? (
-                      <ShieldAlert className="h-3.5 w-3.5 text-[#F59E0B]" />
+                      <ShieldAlert className="h-3.5 w-3.5 text-accent-warning" />
                     ) : (
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+                      <ShieldCheck className="h-3.5 w-3.5 text-primary" />
                     )}
                     PolicyGate
                   </span>
-                  <span className="text-[#34D399]">FAIL-CLOSED</span>
+                  <span className="text-primary">FAIL-CLOSED</span>
                 </div>
 
                 {activeRun?.pending_approval ? (
-                  <div className="mt-2.5 space-y-2 rounded-lg border border-[#F59E0B]/35 bg-[#F59E0B]/10 p-2.5 font-mono text-[10px]">
-                    <div className="font-semibold text-[#F59E0B]">
+                  <div className="mt-2.5 space-y-2 rounded-lg border border-accent-warning/35 bg-accent-warning/10 p-2.5 font-mono text-[10px]">
+                    <div className="font-semibold text-accent-warning">
                       {activeRun.pending_approval.action}
                     </div>
-                    <div className="truncate text-[#EDEDEF]">
+                    <div className="truncate text-foreground">
                       {activeRun.pending_approval.command_or_path}
                     </div>
                     <div className="flex gap-1.5 pt-1">
@@ -819,7 +819,7 @@ export default function AutonomousLabConsole({
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => void handleGateDecision("approve")}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-[#34D399] py-1 font-semibold text-[#0A0A0C] cursor-pointer"
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-primary py-1 font-semibold text-primary-foreground cursor-pointer"
                       >
                         <CheckCircle2 className="h-3 w-3" /> Approve
                       </button>
@@ -827,7 +827,7 @@ export default function AutonomousLabConsole({
                         type="button"
                         disabled={busyAction !== null}
                         onClick={() => void handleGateDecision("deny")}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-[#F87171]/40 bg-[#F87171]/15 py-1 text-[#F87171] cursor-pointer"
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-accent-danger/40 bg-accent-danger/15 py-1 text-accent-danger cursor-pointer"
                       >
                         <XCircle className="h-3 w-3" /> Deny
                       </button>
@@ -844,7 +844,7 @@ export default function AutonomousLabConsole({
 
               {/* Recent Runs Switcher */}
               {runs.length > 1 && (
-                <div className="rounded-xl border border-white/10 bg-[#121214] p-3">
+                <div className="rounded-xl border border-border-subtle bg-surface p-3">
                   <div className="mb-2 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                     Recent Runs ({runs.length})
                   </div>
@@ -857,8 +857,8 @@ export default function AutonomousLabConsole({
                         className={cn(
                           "flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-start font-mono text-[10px] transition-colors cursor-pointer",
                           r.run_id === activeRun?.run_id
-                            ? "border-[#34D399]/45 bg-[#34D399]/10 text-[#EDEDEF]"
-                            : "border-white/8 bg-[#0A0A0C] text-ink-secondary hover:border-white/20"
+                            ? "border-primary/45 bg-primary/10 text-foreground"
+                            : "border-border-subtle bg-canvas text-ink-secondary hover:border-border-strong"
                         )}
                       >
                         <span className="truncate">{r.branch}</span>
@@ -871,18 +871,18 @@ export default function AutonomousLabConsole({
             </section>
 
             {/* CENTER COLUMN (5/12): Live Sequenced Cycle Event Spine */}
-            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#121214] lg:col-span-5">
-              <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5 font-mono text-[11px]">
+            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface lg:col-span-5">
+              <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5 font-mono text-[11px]">
                 <div className="flex items-center gap-2">
                   <Activity
                     className={cn(
                       "h-3.5 w-3.5",
                       activeRun?.status === "RUNNING"
-                        ? "text-[#34D399] animate-pulse"
+                        ? "text-primary animate-pulse"
                         : "text-ink-muted"
                     )}
                   />
-                  <span className="font-semibold text-[#EDEDEF]">
+                  <span className="font-semibold text-foreground">
                     {isFa ? "خط زمانی زنده چرخه‌ها" : "Live Cycle Event Spine"}
                   </span>
                 </div>
@@ -908,7 +908,7 @@ export default function AutonomousLabConsole({
                       return (
                         <li
                           key={`${ev.run_id}-${ev.seq}`}
-                          className="rounded-lg border border-white/8 bg-[#0A0A0C] px-3 py-2"
+                          className="rounded-lg border border-border-subtle bg-canvas px-3 py-2"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
@@ -928,7 +928,7 @@ export default function AutonomousLabConsole({
                               {formatShortTime(ev.ts)}
                             </span>
                           </div>
-                          <p className="mt-1.5 break-words text-[11px] leading-relaxed text-[#EDEDEF]">
+                          <p className="mt-1.5 break-words text-[11px] leading-relaxed text-foreground">
                             {summarizeEventPayload(ev)}
                           </p>
                         </li>
@@ -940,10 +940,10 @@ export default function AutonomousLabConsole({
             </section>
 
             {/* RIGHT COLUMN (4/12): Isolated Git Branch Commits & Diff Inspector */}
-            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/10 bg-[#121214] lg:col-span-4">
-              <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5 font-mono text-[11px]">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#EDEDEF]">
-                  <GitBranch className="h-3.5 w-3.5 text-[#34D399]" />
+            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface lg:col-span-4">
+              <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5 font-mono text-[11px]">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                  <GitBranch className="h-3.5 w-3.5 text-primary" />
                   {isFa ? "شاخه ایزوله و کامیت‌ها" : "Isolated Git & Diff"}
                 </span>
                 {activeRun && (
@@ -957,9 +957,9 @@ export default function AutonomousLabConsole({
                 {activeRun && (
                   <div
                     dir="ltr"
-                    className="mb-3 rounded-lg border border-white/8 bg-[#0A0A0C] px-3 py-2 font-mono text-[10px]"
+                    className="mb-3 rounded-lg border border-border-subtle bg-canvas px-3 py-2 font-mono text-[10px]"
                   >
-                    <div className="truncate text-[#34D399]">{activeRun.branch}</div>
+                    <div className="truncate text-primary">{activeRun.branch}</div>
                     <div className="mt-0.5 truncate text-ink-muted" title={activeRun.worktree_path || ""}>
                       worktree: {activeRun.worktree_path || "isolated"}
                     </div>
@@ -978,18 +978,18 @@ export default function AutonomousLabConsole({
                           className={cn(
                             "rounded-lg border p-2 font-mono text-[10px] transition-colors cursor-pointer",
                             isSel
-                              ? "border-[#34D399]/50 bg-[#34D399]/10"
-                              : "border-white/8 bg-[#0A0A0C] hover:border-white/20"
+                              ? "border-primary/50 bg-primary/10"
+                              : "border-border-subtle bg-canvas hover:border-border-strong"
                           )}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#EDEDEF] tabular-nums">
-                              <GitCommitHorizontal className="h-3 w-3 text-[#34D399]" />
+                            <span className="inline-flex items-center gap-1 font-semibold text-foreground tabular-nums">
+                              <GitCommitHorizontal className="h-3 w-3 text-primary" />
                               {c.commit_hash}
                             </span>
                             <div className="flex items-center gap-1.5 tabular-nums">
-                              <span className="text-[#34D399]">+{c.insertions}</span>
-                              <span className="text-[#F87171]">-{c.deletions}</span>
+                              <span className="text-primary">+{c.insertions}</span>
+                              <span className="text-accent-danger">-{c.deletions}</span>
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -997,7 +997,7 @@ export default function AutonomousLabConsole({
                                   void handleControlAction("rollback", c.commit_hash);
                                 }}
                                 title={`Rollback branch to ${c.commit_hash}`}
-                                className="rounded border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-1.5 py-0.5 text-[9px] text-[#F59E0B] hover:bg-[#F59E0B]/20 cursor-pointer"
+                                className="rounded border border-accent-warning/35 bg-accent-warning/10 px-1.5 py-0.5 text-[9px] text-accent-warning hover:bg-accent-warning/20 cursor-pointer"
                               >
                                 Rollback
                               </button>
@@ -1008,7 +1008,7 @@ export default function AutonomousLabConsole({
                       );
                     })
                   ) : (
-                    <div className="rounded-lg border border-dashed border-white/10 p-3 text-center font-mono text-[10px] text-ink-muted">
+                    <div className="rounded-lg border border-dashed border-border-subtle p-3 text-center font-mono text-[10px] text-ink-muted">
                       {isFa
                         ? "هنوز کامیتی روی این شاخه ایزوله ثبت نشده است."
                         : "No commits recorded on isolated branch yet."}
@@ -1017,8 +1017,8 @@ export default function AutonomousLabConsole({
                 </div>
 
                 {/* Live Patch / Diff Preview */}
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/8 bg-[#0A0A0C]">
-                  <div className="shrink-0 border-b border-white/8 px-3 py-1.5 font-mono text-[10px] text-ink-muted">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-canvas">
+                  <div className="shrink-0 border-b border-border-subtle px-3 py-1.5 font-mono text-[10px] text-ink-muted">
                     Patch Preview {selectedCommitSha ? `(${selectedCommitSha})` : ""}
                   </div>
                   <pre
@@ -1031,11 +1031,11 @@ export default function AutonomousLabConsole({
                             key={idx}
                             className={cn(
                               line.startsWith("+") && !line.startsWith("+++")
-                                ? "text-[#34D399]"
+                                ? "text-primary"
                                 : line.startsWith("-") && !line.startsWith("---")
-                                  ? "text-[#F87171]"
+                                  ? "text-accent-danger"
                                   : line.startsWith("@@")
-                                    ? "text-[#38BDF8]"
+                                    ? "text-primary"
                                     : "text-ink-secondary"
                             )}
                           >

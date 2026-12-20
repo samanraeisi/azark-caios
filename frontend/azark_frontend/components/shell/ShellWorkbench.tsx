@@ -395,7 +395,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
     : ["azark-auto", "azark-fast", "azark-deep"];
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[#0A0A0C]">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas">
       {error && (
         <div className="border-b border-border-subtle px-4 py-2.5">
           <InlineAlert message={error} onRetry={refreshData} />
@@ -409,11 +409,11 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       >
         {/* 70% Left Pane: Live xterm.js PTY Terminal */}
         <Panel id="shell-terminal-pane" defaultSize="70%" minSize="45%" className="min-w-0">
-          <div className="flex h-full min-h-0 flex-col bg-[#0A0A0C]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-[#121214] px-3.5 py-2 font-mono text-xs">
+          <div className="flex h-full min-h-0 flex-col bg-canvas">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-2 font-mono text-xs">
               <div className="flex min-w-0 items-center gap-2">
-                <TerminalIcon className="h-4 w-4 shrink-0 text-[#34D399]" />
-                <span className="truncate font-semibold text-[#EDEDEF]">
+                <TerminalIcon className="h-4 w-4 shrink-0 text-primary" />
+                <span className="truncate font-semibold text-foreground">
                   {activeSession
                     ? `${activeSession.session_id} · ${activeSession.model_id}`
                     : isFa
@@ -486,12 +486,12 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
               </div>
             </div>
 
-            {/* Always LTR for POSIX ANSI escape sequences */}
+            {/* Always LTR dark PTY emulator viewport for POSIX ANSI escape sequences */}
             <div
               dir="ltr"
               style={{ unicodeBidi: "isolate" }}
               ref={termContainerRef}
-              className="min-h-0 flex-1 overflow-hidden p-2 text-left"
+              className="min-h-0 flex-1 overflow-hidden bg-[#0A0A0C] p-2 text-left"
               onClick={() => termRef.current?.focus()}
             />
           </div>
@@ -503,7 +503,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
 
             {/* 30% Right Pane: Session Inspector & Launcher */}
             <Panel id="shell-inspector-pane" defaultSize="30%" minSize="22%" maxSize="45%" className="min-w-0">
-          <aside className="flex h-full min-h-0 flex-col overflow-y-auto border-s border-border-subtle bg-[#0E0E11] p-3.5 font-mono text-xs">
+          <aside className="flex h-full min-h-0 flex-col overflow-y-auto border-s border-border-subtle bg-canvas p-3.5 font-mono text-xs">
             <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-3">
               <div className="min-w-0">
                 <p className="text-[9px] uppercase tracking-wider text-ink-muted">
@@ -525,13 +525,13 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
             </div>
 
             {/* Runtime Telemetry Strip */}
-            <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#0A0A0C] p-2.5 text-[10px] tabular-nums">
+            <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-border-subtle bg-canvas p-2.5 text-[10px] tabular-nums">
               <div>
                 <span className="block text-[9px] text-ink-muted">{isFa ? "تصویر" : "IMAGE"}</span>
                 <span
                   className={cn(
                     "block truncate font-semibold",
-                    shellMeta?.image_ready ? "text-[#34D399]" : "text-amber-300"
+                    shellMeta?.image_ready ? "text-primary" : "text-amber-300"
                   )}
                   title={shellMeta?.image}
                 >
@@ -540,26 +540,26 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
               </div>
               <div>
                 <span className="block text-[9px] text-ink-muted">{isFa ? "نشست‌ها" : "SESSIONS"}</span>
-                <span className="block font-semibold text-[#EDEDEF]">
+                <span className="block font-semibold text-foreground">
                   {shellMeta ? `${shellMeta.active_sessions}/${shellMeta.max_sessions}` : "--/--"}
                 </span>
               </div>
               <div>
                 <span className="block text-[9px] text-ink-muted">{isFa ? "پل MCP" : "MCP BRIDGE"}</span>
-                <span className="block font-semibold text-[#34D399]">
+                <span className="block font-semibold text-primary">
                   <span dir="ltr">/api/v1/mcp {shellMeta?.mcp_bridge_enabled ? (isFa ? "فعال" : "ON") : (isFa ? "خاموش" : "OFF")}</span>
                 </span>
               </div>
               <div>
                 <span className="block text-[9px] text-ink-muted">{isFa ? "احراز هویت" : "AUTH"}</span>
-                <span className="block font-semibold text-[#EDEDEF]">{isFa ? "لبه PTY" : "EDGE PTY"}</span>
+                <span className="block font-semibold text-foreground">{isFa ? "لبه PTY" : "EDGE PTY"}</span>
               </div>
             </div>
 
             {/* New Session Launcher */}
-            <div className="mt-3 space-y-2.5 rounded-xl border border-white/10 bg-[#121214] p-3">
+            <div className="mt-3 space-y-2.5 rounded-xl border border-border-subtle bg-surface p-3">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase text-ink-secondary">
-                <Play className="h-3 w-3 text-[#34D399]" />
+                <Play className="h-3 w-3 text-primary" />
                 <span>{isFa ? "ایجاد نشست جدید PTY" : "Launch PTY Session"}</span>
               </div>
 
@@ -570,7 +570,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                 <select
                   value={modelId}
                   onChange={(e) => setModelId(e.target.value)}
-                  className="w-full rounded border border-border-strong bg-[#0A0A0C] px-2 py-1.5 text-xs text-[#EDEDEF]"
+                  className="w-full rounded border border-border-strong bg-canvas px-2 py-1.5 text-xs text-foreground"
                 >
                   {availableModels.map((m) => (
                     <option key={m} value={m}>
@@ -590,7 +590,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                   value={projectDir}
                   onChange={(e) => setProjectDir(e.target.value)}
                   placeholder="~/AZARK"
-                  className="w-full rounded border border-border-strong bg-[#0A0A0C] px-2 py-1.5 text-[11px] text-[#EDEDEF] placeholder:text-ink-muted"
+                  className="w-full rounded border border-border-strong bg-canvas px-2 py-1.5 text-[11px] text-foreground placeholder:text-ink-muted"
                 />
               </label>
 
@@ -617,10 +617,10 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
 
             {/* Active Session Details */}
             {activeSession && (
-              <div className="mt-3 space-y-1.5 rounded-xl border border-white/10 bg-[#0A0A0C] p-3 text-[10px] tabular-nums">
+              <div className="mt-3 space-y-1.5 rounded-xl border border-border-subtle bg-canvas p-3 text-[10px] tabular-nums">
                 <div className="flex items-center justify-between text-ink-secondary">
                   <span className="flex items-center gap-1 font-semibold uppercase">
-                    <Activity className="h-3 w-3 text-[#34D399]" />
+                    <Activity className="h-3 w-3 text-primary" />
                     {isFa ? "نشست متصل" : "Attached Telemetry"}
                   </span>
                   <StatusBadge tone={activeSession.status === "RUNNING" ? "emerald" : "neutral"}>
@@ -655,7 +655,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
               </div>
 
               {sessions.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-white/15 p-4 text-center text-[11px] text-ink-muted">
+                <div className="rounded-xl border border-dashed border-border-strong p-4 text-center text-[11px] text-ink-muted">
                   {isFa
                     ? "هیچ نشست PTY فعالی وجود ندارد."
                     : "No PTY sessions spawned yet."}
@@ -670,12 +670,12 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                       className={cn(
                         "space-y-1.5 rounded-xl border p-2.5 transition-colors",
                         isSelected
-                          ? "border-[#34D399]/45 bg-[#34D399]/[0.08]"
-                          : "border-white/10 bg-[#121214]"
+                          ? "border-primary/45 bg-primary/[0.08]"
+                          : "border-border-subtle bg-surface"
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold text-[#EDEDEF]">
+                        <span className="truncate font-semibold text-foreground">
                           {sess.session_id}
                         </span>
                         <StatusBadge tone={isRunning ? "emerald" : "neutral"}>
@@ -719,14 +719,14 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
 
             {/* Collapsible MCP Connectors Telemetry (tucked below active PTY sessions) */}
             {statusData?.mcp_servers && (
-              <div className="mt-4 overflow-hidden rounded-xl border border-white/10 bg-[#0A0A0C] text-[10px] tabular-nums">
+              <div className="mt-4 overflow-hidden rounded-xl border border-border-subtle bg-canvas text-[10px] tabular-nums">
                 <button
                   type="button"
                   onClick={() => setMcpExpanded((v) => !v)}
-                  className="flex w-full items-center justify-between px-3 py-2.5 text-ink-secondary transition-colors hover:bg-white/[0.03] hover:text-[#EDEDEF] cursor-pointer"
+                  className="flex w-full items-center justify-between px-3 py-2.5 text-ink-secondary transition-colors hover:bg-white/[0.03] hover:text-foreground cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5 font-semibold uppercase">
-                    <Plug className="h-3 w-3 text-[#34D399]" />
+                    <Plug className="h-3 w-3 text-primary" />
                     {isFa ? "کانکتورهای MCP" : "MCP Connectors"}
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-ink-muted">
@@ -742,7 +742,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                 </button>
 
                 {mcpExpanded && (
-                  <div className="border-t border-white/8 p-2.5">
+                  <div className="border-t border-border-subtle p-2.5">
                     {statusData.mcp_servers.servers.length === 0 ? (
                       <div className="text-ink-muted">
                         {isFa ? "هیچ سرور خارجی ثبت نشده است." : "No external MCP servers registered."}
@@ -752,10 +752,10 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                         {statusData.mcp_servers.servers.map((srv) => (
                           <div
                             key={srv.server_id}
-                            className="space-y-1 rounded-lg border border-white/8 bg-[#121214] p-2"
+                            className="space-y-1 rounded-lg border border-border-subtle bg-surface p-2"
                           >
                             <div className="flex items-center justify-between gap-1.5">
-                              <span className="truncate font-semibold text-[#EDEDEF]">{srv.server_id}</span>
+                              <span className="truncate font-semibold text-foreground">{srv.server_id}</span>
                               <div className="flex items-center gap-1">
                                 {srv.read_only && <StatusBadge tone="neutral">{isFa ? "فقط‌خواندنی" : "RO"}</StatusBadge>}
                                 <StatusBadge tone={srv.enabled ? "emerald" : "neutral"}>

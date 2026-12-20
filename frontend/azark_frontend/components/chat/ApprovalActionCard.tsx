@@ -71,7 +71,7 @@ const InlineDiffPreview = memo(function InlineDiffPreview({ diff }: { diff: stri
   return (
     <pre
       dir="ltr"
-      className="max-h-52 overflow-auto rounded-lg border border-white/8 bg-[#0A0A0C] p-2.5 font-mono text-[11px] leading-5"
+      className="max-h-52 overflow-auto rounded-lg border border-border-subtle bg-canvas p-2.5 font-mono text-[11px] leading-5"
     >
       {lines.map((line, idx) => {
         const isAdd = line.startsWith("+") && !line.startsWith("+++");
@@ -82,9 +82,9 @@ const InlineDiffPreview = memo(function InlineDiffPreview({ diff }: { diff: stri
             key={idx}
             className={cn(
               "px-1.5",
-              isAdd && "bg-[#34D399]/10 text-[#34D399]",
-              isDel && "bg-[#F87171]/10 text-[#F87171]",
-              isHunk && "text-[#38BDF8]",
+              isAdd && "bg-primary/10 text-primary",
+              isDel && "bg-accent-danger/10 text-accent-danger",
+              isHunk && "text-primary",
               !isAdd && !isDel && !isHunk && "text-ink-secondary"
             )}
           >
@@ -296,8 +296,8 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
         className={cn(
           "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 font-mono text-[11px]",
           resolvedState === "approved"
-            ? "border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399]"
-            : "border-[#F87171]/30 bg-[#F87171]/10 text-[#F87171]"
+            ? "border-primary/30 bg-primary/10 text-primary"
+            : "border-accent-danger/30 bg-accent-danger/10 text-accent-danger"
         )}
       >
         {resolvedState === "approved" ? <Check className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />}
@@ -313,16 +313,16 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
     config.variant === "crimson"
       ? "border border-[#7F1D1D]/30 bg-[#7F1D1D]/20 text-[#FCA5A5]"
       : config.variant === "rose"
-        ? "border border-[#F87171]/30 bg-[#F87171]/15 text-[#F87171]"
+        ? "border border-accent-danger/30 bg-accent-danger/15 text-accent-danger"
         : "bg-amber-accent/15 text-amber-accent";
 
   return (
     <div
       dir="ltr"
-      className="overflow-hidden rounded-xl border border-amber-accent/35 bg-[#121214] text-xs"
+      className="overflow-hidden rounded-xl border border-amber-accent/35 bg-surface text-xs"
     >
       {/* AI Elements Confirmation Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 bg-amber-accent/[0.06] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-amber-accent/[0.06] px-3.5 py-2.5">
         <div className="flex items-center gap-2 text-amber-accent">
           <ShieldAlert className="h-4 w-4 shrink-0" />
           <span className="font-mono text-[11px] font-semibold tracking-wider uppercase">
@@ -357,7 +357,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
           <code
             dir="ltr"
             title={actionFingerprint}
-            className="font-mono text-[10px] text-ink border border-white/10 rounded px-1.5 bg-[#0A0A0C] truncate max-w-[36ch]"
+            className="font-mono text-[10px] text-ink border border-border-subtle rounded px-1.5 bg-canvas truncate max-w-[36ch]"
           >
             {actionFingerprint.slice(0, 12)}
           </code>
@@ -367,7 +367,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
       {/* Tool Scope & Rationale */}
       <div className="space-y-2.5 px-3.5 py-3">
         <div dir="ltr" className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#0A0A0C] px-2 py-0.5 text-[#34D399]">
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 py-0.5 text-primary">
             <Terminal className="h-3 w-3 shrink-0" />
             <span>{step?.tool_name || "protected_operation"}</span>
           </span>
@@ -376,9 +376,9 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
             <button
               type="button"
               onClick={() => setShowPayload((v) => !v)}
-              className="inline-flex items-center gap-1 text-[10px] text-ink-muted hover:text-[#EDEDEF] cursor-pointer"
+              className="inline-flex items-center gap-1 text-[10px] text-ink-muted hover:text-foreground cursor-pointer"
             >
-              {diffText && <FileDiff className="h-3 w-3 text-[#34D399]" />}
+              {diffText && <FileDiff className="h-3 w-3 text-primary" />}
               <span>{diffText ? "Diff preview" : "Arguments"}</span>
               {showPayload ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
@@ -397,7 +397,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
           ) : (
             <pre
               dir="ltr"
-              className="max-h-40 overflow-auto rounded-lg border border-white/8 bg-[#0A0A0C] p-2.5 font-mono text-[11px] leading-5 text-ink-secondary"
+              className="max-h-40 overflow-auto rounded-lg border border-border-subtle bg-canvas p-2.5 font-mono text-[11px] leading-5 text-ink-secondary"
             >
               {JSON.stringify(argsRecord, null, 2)}
             </pre>
@@ -409,8 +409,8 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
             className={cn(
               "rounded-lg border px-2.5 py-1.5 font-mono text-[11px]",
               feedback.tone === "error"
-                ? "border-[#F87171]/35 bg-[#F87171]/10 text-[#F87171]"
-                : "border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]"
+                ? "border-accent-danger/35 bg-accent-danger/10 text-accent-danger"
+                : "border-primary/35 bg-primary/10 text-primary"
             )}
           >
             {feedback.text}
@@ -419,7 +419,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
       </div>
 
       {/* Confirmation Action Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 bg-[#0E0E11] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-canvas px-3.5 py-2.5">
         <span className="font-mono text-[10px] text-ink-muted">
           Single-use grant · fail-closed
         </span>
@@ -429,7 +429,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
             type="button"
             disabled={disabled || submitting !== null}
             onClick={() => void handleDecision("reject")}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/12 bg-[#121214] px-3 font-mono text-[11px] font-medium text-ink-secondary transition-colors hover:border-[#F87171]/45 hover:bg-[#F87171]/10 hover:text-[#F87171] disabled:opacity-45 cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 font-mono text-[11px] font-medium text-ink-secondary transition-colors hover:border-accent-danger/45 hover:bg-accent-danger/10 hover:text-accent-danger disabled:opacity-45 cursor-pointer"
           >
             {submitting === "reject" ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
             <span>Reject</span>
@@ -442,7 +442,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                   type="button"
                   disabled={disabled || submitting !== null}
                   onClick={() => void initiateStepUp("webauthn")}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#F87171] px-3 font-mono text-[11px] font-semibold text-[#0A0A0C] transition-opacity hover:bg-[#F87171]/90 disabled:opacity-45 cursor-pointer"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-accent-danger px-3 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:bg-accent-danger/90 disabled:opacity-45 cursor-pointer"
                 >
                   {submitting === "approve" ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -457,20 +457,20 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                 type="button"
                 disabled={disabled || submitting !== null}
                 onClick={() => void initiateStepUp("totp_typed")}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-white/20 bg-[#121214] px-3 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-[#1A1A1D] disabled:opacity-45 cursor-pointer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-surface-elevated disabled:opacity-45 cursor-pointer"
               >
                 <RefreshCcw className="h-3 w-3" />
                 <span>Use TOTP + Typed Confirmation</span>
               </button>
 
               {stepUpError && (
-                <div dir="ltr" className="rounded-lg border border-[#F87171]/35 bg-[#F87171]/10 px-2.5 py-1.5 font-mono text-[11px] text-[#F87171] flex items-center gap-1.5">
+                <div dir="ltr" className="rounded-lg border border-accent-danger/35 bg-accent-danger/10 px-2.5 py-1.5 font-mono text-[11px] text-accent-danger flex items-center gap-1.5">
                   <AlertCircle className="h-3 w-3 shrink-0" />
                   {stepUpError}
                 </div>
               )}
               {stepUpInfo && (
-                <div dir="ltr" className="rounded-lg border border-white/10 bg-[#121214] px-2.5 py-1.5 font-mono text-[11px] text-ink-secondary flex items-center gap-1.5">
+                <div dir="ltr" className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-[11px] text-ink-secondary flex items-center gap-1.5">
                   <AlertCircle className="h-3 w-3 shrink-0" />
                   {stepUpInfo}
                 </div>
@@ -478,7 +478,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
 
               {stepUpMethod === "totp_typed" && challenge && (
                 <div dir="ltr" className="flex flex-col gap-2">
-                  <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-white/10 bg-[#0A0A0C]">
+                  <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-border-subtle bg-canvas">
                     <span className="text-[10px] text-ink-muted">Confirm challenge:</span>
                     <code
                       dir="ltr"
@@ -500,14 +500,14 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     placeholder="······"
-                    className="w-20 rounded border border-white/20 bg-[#0A0A0C] px-2 py-1.5 font-mono text-[11px] text-ink"
+                    className="w-20 rounded border border-border-strong bg-canvas px-2 py-1.5 font-mono text-[11px] text-ink"
                   />
                   <input
                     type="text"
                     value={typedConfirmation}
                     onChange={(e) => setTypedConfirmation(e.target.value)}
                     placeholder="Type confirmation phrase"
-                    className="rounded border border-white/20 bg-[#0A0A0C] px-2 py-1.5 font-mono text-[11px] text-ink"
+                    className="rounded border border-border-strong bg-canvas px-2 py-1.5 font-mono text-[11px] text-ink"
                   />
                   <button
                     type="button"
@@ -519,7 +519,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                         `CONFIRM ${challenge.short_fingerprint}`.toUpperCase()
                     }
                     onClick={() => void completeTotp()}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#34D399] px-3 font-mono text-[11px] font-semibold text-[#0A0A0C] transition-opacity hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-45 cursor-pointer"
                   >
                     Submit Step-Up
                   </button>
@@ -533,7 +533,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
               type="button"
               disabled={disabled || submitting !== null}
               onClick={() => void onResumeTask(task.task_id)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-2.5 font-mono text-[11px] text-[#34D399] hover:bg-[#34D399]/20 disabled:opacity-45 cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2.5 font-mono text-[11px] text-primary hover:bg-primary/20 disabled:opacity-45 cursor-pointer"
             >
               <Play className="h-3 w-3" />
               <span>Resume</span>

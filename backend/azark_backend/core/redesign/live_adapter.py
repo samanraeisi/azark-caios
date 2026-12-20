@@ -1004,13 +1004,17 @@ class LiveWorktreeRedesignAdapter:
 
         model = self._edge_model_name()
         base = normalize_ollama_host(self._ollama_base_url)
+        options = build_ollama_edge_options(
+            model, structured_json=True, num_ctx=8192, temperature=0.1
+        )
+        options["num_predict"] = max(int(options.get("num_predict") or 0), 1536)
         body = {
             "model": model,
             "prompt": str(prompt_payload.get("prompt") or ""),
             "stream": False,
             "format": "json",
             "think": False,
-            "options": build_ollama_edge_options(model, structured_json=True),
+            "options": options,
         }
         governor_ctx: Any = contextlib.nullcontext()
         try:
@@ -1033,7 +1037,23 @@ class LiveWorktreeRedesignAdapter:
         with governor_ctx, urllib.request.urlopen(request, timeout=120) as response:
             raw = json.loads(response.read().decode("utf-8", errors="replace"))
         text = str(raw.get("response") or "") if isinstance(raw, dict) else ""
-        return json.loads(strip_think_blocks(text))
+        cleaned = strip_think_blocks(text)
+        if not cleaned:
+            done_reason = raw.get("done_reason") if isinstance(raw, dict) else None
+            eval_count = raw.get("eval_count") if isinstance(raw, dict) else None
+            raise ValueError(
+                f"Ollama returned empty JSON response (done_reason={done_reason}, eval_count={eval_count})."
+            )
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError as exc:
+            done_reason = raw.get("done_reason") if isinstance(raw, dict) else None
+            eval_count = raw.get("eval_count") if isinstance(raw, dict) else None
+            if done_reason == "length":
+                raise ValueError(
+                    f"Ollama JSON truncated at num_predict limit (eval_count={eval_count})."
+                ) from exc
+            raise
 
     def _default_llm_edit(
         self,

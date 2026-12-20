@@ -815,7 +815,7 @@ export default function MemoryConsole() {
                         : `SIM ${(mem.similarity * 100).toFixed(0)}%`}
                     </StatusBadge>
                   </div>
-                  <h3 dir="auto" className="mb-1.5 text-start text-xs font-bold text-white">
+                  <h3 dir="auto" className="mb-1.5 text-start text-xs font-bold text-foreground">
                     {mem.subject}
                   </h3>
                   <p
@@ -824,7 +824,7 @@ export default function MemoryConsole() {
                   >
                     {mem.content}
                   </p>
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-sans text-[10px] text-slate-500">
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-sans text-[10px] text-muted-foreground">
                     <span className="truncate">
                       {isFa ? "گره: " : "Node: "}
                       <span dir="ltr" className="font-mono">{mem.id}</span>

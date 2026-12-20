@@ -317,7 +317,7 @@ export default function SentinelConsole() {
                 : "SENTINEL-CONSOLE :: Network Governance & Egress Mesh"}
             </h2>
           </div>
-          <p className="font-sans text-xs text-slate-400">
+          <p className="font-sans text-xs text-muted-foreground">
             {isFa
               ? "حاکمیت شبکه و کنترل ایزوله خروجی کانتینرها با سیاست قفل امن در برابر خطا"
               : "Authoritative operational posture and fail-closed sandbox network routing."}
@@ -368,7 +368,7 @@ export default function SentinelConsole() {
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="cursor-pointer text-emerald-400 hover:text-white"
+            className="cursor-pointer text-emerald-400 hover:text-foreground"
             aria-label={isFa ? "بستن اعلان" : "Dismiss notification"}
           >
             <X className="h-4 w-4" />
@@ -382,8 +382,8 @@ export default function SentinelConsole() {
         <div
           className={`hud-panel flex flex-col justify-between p-4 transition-all ${
             effectiveProfile === "open_bridge"
-              ? "border-amber-500/60 bg-[#0E1519] shadow-[0_0_15px_rgba(245,158,11,0.1)]"
-              : "border-slate-800/90 bg-[#060911]"
+              ? "border-amber-500/60 bg-surface shadow-[0_0_15px_rgba(245,158,11,0.1)]"
+              : "border-border-subtle/90 bg-canvas"
           }`}
         >
           <div className="space-y-2.5 text-start">
@@ -393,20 +393,20 @@ export default function SentinelConsole() {
                 {isFa ? "پل باز (دسترسی مستقیم)" : "OPEN_BRIDGE"}
               </span>
               {data?.current_default_profile === "open_bridge" && (
-                <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-sans text-[10px] text-slate-300">
+                <span className="rounded border border-border-strong bg-surface-elevated px-2 py-0.5 font-sans text-[10px] text-foreground">
                   {isFa ? "پیش‌فرض سیستم" : "SYSTEM DEFAULT"}
                 </span>
               )}
             </div>
-            <p className="text-xs leading-relaxed text-slate-400">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {isFa
                 ? "شبکه پل استاندارد کانتینر با دسترسی مستقیم به اینترنت برای جریان‌های کاری عمومی؛ بدون فیلترینگ پروکسی سنتینل."
                 : "Standard Docker bridge networking. Direct internet access for general workflows. Not filtered by Sentinel Proxy."}
             </p>
-            <div className="space-y-1 pt-1 font-sans text-[11px] text-slate-400">
+            <div className="space-y-1 pt-1 font-sans text-[11px] text-muted-foreground">
               <div>
                 {isFa ? "حالت: " : "Mode: "}
-                <span className="text-slate-200">{isFa ? "پل مستقیم" : "Bridge (direct)"}</span>
+                <span className="text-foreground">{isFa ? "پل مستقیم" : "Bridge (direct)"}</span>
               </div>
               <div>
                 {isFa ? "فیلترینگ: " : "Filtering: "}
@@ -417,7 +417,7 @@ export default function SentinelConsole() {
             </div>
           </div>
 
-          <div className="mt-4 border-t border-slate-800/80 pt-3">
+          <div className="mt-4 border-t border-border-subtle/80 pt-3">
             {effectiveProfile === "open_bridge" ? (
               <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-amber-400">
                 <CheckCircle2 className="h-4 w-4" />
@@ -428,7 +428,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => setPendingProfile("open_bridge")}
                 disabled={!data || isMutating}
-                className="w-full cursor-pointer border border-slate-700 bg-[#0D1322] py-1.5 font-sans text-xs text-slate-300 transition-all hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isFa ? "فعال‌سازی پل باز" : "Engage Open Bridge"}
               </button>
@@ -440,8 +440,8 @@ export default function SentinelConsole() {
         <div
           className={`hud-panel flex flex-col justify-between p-4 transition-all ${
             effectiveProfile === "sentinel_egress"
-              ? "border-cyan-500/60 bg-[#0E1519] shadow-[0_0_15px_rgba(67,217,232,0.1)]"
-              : "border-slate-800/90 bg-[#060911]"
+              ? "border-cyan-500/60 bg-surface shadow-[0_0_15px_rgba(67,217,232,0.1)]"
+              : "border-border-subtle/90 bg-canvas"
           }`}
         >
           <div className="space-y-2.5 text-start">
@@ -451,20 +451,20 @@ export default function SentinelConsole() {
                 {isFa ? "پروکسی خروجی سنتینل" : "SENTINEL_EGRESS"}
               </span>
               {data?.current_default_profile === "sentinel_egress" && (
-                <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-sans text-[10px] text-slate-300">
+                <span className="rounded border border-border-strong bg-surface-elevated px-2 py-0.5 font-sans text-[10px] text-foreground">
                   {isFa ? "پیش‌فرض سیستم" : "SYSTEM DEFAULT"}
                 </span>
               )}
             </div>
-            <p className="text-xs leading-relaxed text-slate-400">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {isFa
                 ? "اتصال خروجی کنترل‌شده از طریق پروکسی سنتینل؛ فهرست سفید مقصدها و درخواست‌های خروجی را به‌صورت اکید اعتبارسنجی می‌کند."
                 : "Mediated outbound connectivity via SentinelEgressProxy. Strictly enforces destination allowlists and CONNECT validation."}
             </p>
-            <div className="space-y-1 pt-1 font-sans text-[11px] text-slate-400">
+            <div className="space-y-1 pt-1 font-sans text-[11px] text-muted-foreground">
               <div>
                 {isFa ? "حالت: " : "Mode: "}
-                <span className="text-slate-200">{isFa ? "تونل پروکسی" : "Proxy Tunneled"}</span>
+                <span className="text-foreground">{isFa ? "تونل پروکسی" : "Proxy Tunneled"}</span>
               </div>
               <div>
                 {isFa ? "فهرست مجاز: " : "Catalog: "}
@@ -479,7 +479,7 @@ export default function SentinelConsole() {
             </div>
           </div>
 
-          <div className="mt-4 border-t border-slate-800/80 pt-3">
+          <div className="mt-4 border-t border-border-subtle/80 pt-3">
             {effectiveProfile === "sentinel_egress" ? (
               <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-cyan-400">
                 <CheckCircle2 className="h-4 w-4" />
@@ -490,7 +490,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => setPendingProfile("sentinel_egress")}
                 disabled={!data || isMutating}
-                className="w-full cursor-pointer border border-slate-700 bg-[#0D1322] py-1.5 font-sans text-xs text-slate-300 transition-all hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isFa ? "اعمال پروکسی سنتینل" : "Enforce Sentinel Proxy"}
               </button>
@@ -502,8 +502,8 @@ export default function SentinelConsole() {
         <div
           className={`hud-panel flex flex-col justify-between p-4 transition-all ${
             effectiveProfile === "isolated"
-              ? "border-rose-500/60 bg-[#0E1519] shadow-[0_0_15px_rgba(244,63,94,0.1)]"
-              : "border-slate-800/90 bg-[#060911]"
+              ? "border-rose-500/60 bg-surface shadow-[0_0_15px_rgba(244,63,94,0.1)]"
+              : "border-border-subtle/90 bg-canvas"
           }`}
         >
           <div className="space-y-2.5 text-start">
@@ -513,20 +513,20 @@ export default function SentinelConsole() {
                 {isFa ? "ایزوله کامل (قطع شبکه)" : "ISOLATED"}
               </span>
               {data?.current_default_profile === "isolated" && (
-                <span className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 font-sans text-[10px] text-slate-300">
+                <span className="rounded border border-border-strong bg-surface-elevated px-2 py-0.5 font-sans text-[10px] text-foreground">
                   {isFa ? "پیش‌فرض سیستم" : "SYSTEM DEFAULT"}
                 </span>
               )}
             </div>
-            <p className="text-xs leading-relaxed text-slate-400">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {isFa
                 ? "حالت اجرای کاملاً ایزوله و بدون شبکه؛ هیچ اتصال سوکتی مجاز نیست و هرگونه انتقال داده به بیرون به‌صورت قفل امن مسدود می‌شود."
                 : "Air-gapped execution mode (--network none). Zero socket connectivity permitted. Fail-closed against any outbound transmission."}
             </p>
-            <div className="space-y-1 pt-1 font-sans text-[11px] text-slate-400">
+            <div className="space-y-1 pt-1 font-sans text-[11px] text-muted-foreground">
               <div>
                 {isFa ? "حالت: " : "Mode: "}
-                <span className="text-slate-200">
+                <span className="text-foreground">
                   {isFa ? "شبکه قطع شده" : "Network Disconnected"}
                 </span>
               </div>
@@ -539,7 +539,7 @@ export default function SentinelConsole() {
             </div>
           </div>
 
-          <div className="mt-4 border-t border-slate-800/80 pt-3">
+          <div className="mt-4 border-t border-border-subtle/80 pt-3">
             {effectiveProfile === "isolated" ? (
               <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-rose-400">
                 <CheckCircle2 className="h-4 w-4" />
@@ -550,7 +550,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => setPendingProfile("isolated")}
                 disabled={!data || isMutating}
-                className="w-full cursor-pointer border border-slate-700 bg-[#0D1322] py-1.5 font-sans text-xs text-slate-300 transition-all hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isFa ? "اعمال ایزوله کامل" : "Enforce Air-Gap Isolation"}
               </button>
@@ -566,17 +566,17 @@ export default function SentinelConsole() {
             <Activity className="h-5 w-5 text-ink-muted" />
           </div>
           <div>
-            <h4 className="font-sans text-xs font-bold text-white">
+            <h4 className="font-sans text-xs font-bold text-foreground">
               {isFa ? "کنترل حاکمیت مالک" : "OWNER GOVERNANCE CONTROL"}
             </h4>
-            <div className="mt-0.5 font-sans text-[11px] text-slate-400">
+            <div className="mt-0.5 font-sans text-[11px] text-muted-foreground">
               {isFa ? "سیاست دستی فعلی: " : "Current Override: "}
               {data?.owner_override ? (
                 <strong className="font-bold text-cyan-300">
                   {localizeProfile(data.owner_override, isFa)}
                 </strong>
               ) : data ? (
-                <span className="text-slate-500">
+                <span className="text-muted-foreground">
                   {isFa ? "ندارد (اجرا تحت پیش‌فرض سیستم)" : "None (Operating under System Default)"}
                 </span>
               ) : (
@@ -603,7 +603,7 @@ export default function SentinelConsole() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-amber-400" />
-            <h4 className="font-sans text-xs font-bold text-white">
+            <h4 className="font-sans text-xs font-bold text-foreground">
               {isFa ? "صندوق تأییدیه‌های انسانی (گیت سیاست)" : "PolicyGate Approval Inbox"}
             </h4>
             <StatusBadge tone={pendingApprovals.length > 0 ? "amber" : "emerald"}>
@@ -637,7 +637,7 @@ export default function SentinelConsole() {
             {pendingApprovals.map((req) => (
               <div
                 key={req.request_id}
-                className="flex flex-col justify-between gap-3 rounded-lg border border-amber-500/35 bg-[#0A0A0C] p-3 font-sans text-xs"
+                className="flex flex-col justify-between gap-3 rounded-lg border border-amber-500/35 bg-canvas p-3 font-sans text-xs"
               >
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -691,7 +691,7 @@ export default function SentinelConsole() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-surface-subtle p-3.5">
           <div className="flex items-center gap-2">
             <Terminal className="h-4 w-4 text-ink-muted" />
-            <span className="font-sans text-xs font-bold text-white">
+            <span className="font-sans text-xs font-bold text-foreground">
               {isFa ? "دفتر کل ممیزی سیاست شبکه" : "NETWORK POLICY AUDIT LEDGER"}
             </span>
             <StatusBadge tone="neutral" className="azark-security-count">
@@ -733,7 +733,7 @@ export default function SentinelConsole() {
             }`}
           >
             <thead>
-              <tr className="border-b border-slate-800/80 bg-[#070A12] text-[11px] text-slate-400">
+              <tr className="border-b border-border-subtle/80 bg-surface text-[11px] text-muted-foreground">
                 <th className="px-4 py-2.5 text-start font-semibold">
                   {isFa ? "زمان ثبت" : "TIMESTAMP (UTC)"}
                 </th>
@@ -757,17 +757,17 @@ export default function SentinelConsole() {
             <tbody className="divide-y divide-slate-800/40">
               {data && data.recent_audit_events.length > 0 ? (
                 data.recent_audit_events.map((evt) => (
-                  <tr key={evt.event_id} className="transition-colors hover:bg-slate-900/40">
-                    <td className="px-4 py-2.5 text-slate-300">
+                  <tr key={evt.event_id} className="transition-colors hover:bg-surface">
+                    <td className="px-4 py-2.5 text-foreground">
                       <span dir="ltr" className="inline-block font-mono tabular-nums">
                         {new Date(evt.timestamp).toISOString().replace("T", " ").slice(0, 19)}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-300">
-                      <span dir="ltr" className="block font-mono font-bold text-white">
+                    <td className="px-4 py-2.5 text-foreground">
+                      <span dir="ltr" className="block font-mono font-bold text-foreground">
                         {evt.task_id}
                       </span>
-                      <span dir="ltr" className="block max-w-[140px] truncate font-mono text-[10px] text-slate-500">
+                      <span dir="ltr" className="block max-w-[140px] truncate font-mono text-[10px] text-muted-foreground">
                         {evt.session_id}
                       </span>
                     </td>
@@ -784,12 +784,12 @@ export default function SentinelConsole() {
                         {localizeProfile(evt.authorized_profile, isFa)}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-400">
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+                    <td className="px-4 py-2.5 text-muted-foreground">
+                      <span className="rounded bg-surface-elevated px-1.5 py-0.5 text-[11px] text-foreground">
                         {localizeDecisionSource(evt.decision_source, isFa)}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 text-slate-400">
+                    <td className="px-4 py-2.5 text-muted-foreground">
                       {localizeNetworkMode(evt.effective_network_mode, isFa)}
                     </td>
                     <td className="px-4 py-2.5 text-end">
@@ -849,25 +849,25 @@ export default function SentinelConsole() {
       {pendingProfile && (
         <div
           dir={isFa ? "rtl" : "ltr"}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--az-overlay-bg)] p-4 backdrop-blur-sm"
         >
           <div className="w-full max-w-md space-y-4 border border-border-strong bg-surface p-5 font-sans shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
                 <AlertTriangle className="h-4 w-4 text-amber-400" />
                 {isFa ? "تأیید تغییر سیاست شبکه" : "CONFIRM POLICY OVERRIDE"}
               </h3>
               <button
                 type="button"
                 onClick={() => setPendingProfile(null)}
-                className="cursor-pointer text-slate-400 hover:text-white"
+                className="cursor-pointer text-muted-foreground hover:text-foreground"
                 aria-label={isFa ? "بستن" : "Close"}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="text-xs leading-relaxed text-slate-300">
+            <p className="text-xs leading-relaxed text-foreground">
               {isFa ? (
                 <>
                   در آستانه اعمال سیاست دستی شبکه روی حالت{" "}
@@ -885,17 +885,17 @@ export default function SentinelConsole() {
               )}
             </p>
 
-            <div className="space-y-1.5 rounded-xl border border-slate-800 bg-[#060911] p-3 text-xs">
+            <div className="space-y-1.5 rounded-xl border border-border-subtle bg-canvas p-3 text-xs">
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500">
+                <span className="text-muted-foreground">
                   {isFa ? "پیش‌فرض فعلی:" : "Current Default:"}
                 </span>
-                <span className="text-slate-300">
+                <span className="text-foreground">
                   {localizeProfile(data?.current_default_profile, isFa)}
                 </span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-slate-500">
+                <span className="text-muted-foreground">
                   {isFa ? "وضعیت مجاز جدید:" : "New Authorized Posture:"}
                 </span>
                 <span className="font-bold text-amber-400">
@@ -917,7 +917,7 @@ export default function SentinelConsole() {
                   setError(null);
                   setPendingProfile(null);
                 }}
-                className="cursor-pointer rounded-lg border border-slate-800 px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                className="cursor-pointer rounded-lg border border-border-subtle px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
               >
                 {isFa ? "انصراف" : "Cancel"}
               </button>
@@ -925,7 +925,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => handleApplyOverride(pendingProfile)}
                 disabled={isMutating}
-                className="cursor-pointer rounded-lg bg-cyan-600 px-4 py-1.5 text-xs font-bold text-white shadow-lg hover:bg-cyan-500"
+                className="cursor-pointer rounded-lg bg-primary px-4 py-1.5 text-xs font-bold text-primary-foreground shadow-lg hover:opacity-90"
               >
                 {isMutating
                   ? isFa
@@ -944,14 +944,14 @@ export default function SentinelConsole() {
       {isConfirmingClear && (
         <div
           dir={isFa ? "rtl" : "ltr"}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--az-overlay-bg)] p-4 backdrop-blur-sm"
         >
           <div className="w-full max-w-md space-y-4 border border-border-strong bg-surface p-5 font-sans shadow-2xl">
-            <h3 className="flex items-center gap-2 border-b border-slate-800 pb-3 text-sm font-bold text-white">
+            <h3 className="flex items-center gap-2 border-b border-border-subtle pb-3 text-sm font-bold text-foreground">
               <ShieldCheck className="h-4 w-4 text-emerald-400" />
               {isFa ? "بازگشت به پیش‌فرض سیستم" : "RETURN TO SYSTEM DEFAULT"}
             </h3>
-            <p className="text-xs leading-relaxed text-slate-300">
+            <p className="text-xs leading-relaxed text-foreground">
               {isFa ? (
                 <>
                   با حذف سیاست دستی، مدیریت شبکه به پروفایل پیش‌فرض سیستم (
@@ -968,7 +968,7 @@ export default function SentinelConsole() {
               <button
                 type="button"
                 onClick={() => setIsConfirmingClear(false)}
-                className="cursor-pointer rounded-lg border border-slate-800 px-3 py-1.5 text-xs text-slate-400 hover:text-white"
+                className="cursor-pointer rounded-lg border border-border-subtle px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
               >
                 {isFa ? "انصراف" : "Cancel"}
               </button>
@@ -976,7 +976,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={handleClearOverride}
                 disabled={isMutating}
-                className="cursor-pointer rounded-lg bg-amber-600 px-4 py-1.5 text-xs font-bold text-white shadow-lg hover:bg-amber-500"
+                className="cursor-pointer rounded-lg bg-accent-warning px-4 py-1.5 text-xs font-bold text-primary-foreground shadow-lg hover:opacity-90"
               >
                 {isMutating
                   ? isFa
@@ -995,85 +995,85 @@ export default function SentinelConsole() {
       {selectedEvent && (
         <div
           dir={isFa ? "rtl" : "ltr"}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--az-overlay-bg)] p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-[#0B101B] p-5 font-sans text-xs shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <span className="flex items-center gap-2 font-bold text-white">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-border-subtle bg-surface p-5 font-sans text-xs shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <span className="flex items-center gap-2 font-bold text-foreground">
                 <Terminal className="h-4 w-4 text-cyan-400" />
                 {isFa ? "جزئیات رکورد ممیزی" : "AUDIT EVENT RECORD"}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedEvent(null)}
-                className="cursor-pointer text-slate-400 hover:text-white"
+                className="cursor-pointer text-muted-foreground hover:text-foreground"
                 aria-label={isFa ? "بستن" : "Close"}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-2 text-slate-300">
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">{isFa ? "شناسه رویداد:" : "Event UUID:"}</span>
-                <span dir="ltr" className="truncate font-mono text-slate-300">
+            <div className="space-y-2 text-foreground">
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">{isFa ? "شناسه رویداد:" : "Event UUID:"}</span>
+                <span dir="ltr" className="truncate font-mono text-foreground">
                   {selectedEvent.event_id}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">{isFa ? "زمان ثبت:" : "Timestamp:"}</span>
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">{isFa ? "زمان ثبت:" : "Timestamp:"}</span>
                 <span dir="ltr" className="font-mono text-cyan-300">
                   {selectedEvent.timestamp}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">{isFa ? "شناسه مأموریت:" : "Task ID:"}</span>
-                <span dir="ltr" className="font-mono font-bold text-white">
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">{isFa ? "شناسه مأموریت:" : "Task ID:"}</span>
+                <span dir="ltr" className="font-mono font-bold text-foreground">
                   {selectedEvent.task_id}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">{isFa ? "شناسه نشست:" : "Session ID:"}</span>
-                <span dir="ltr" className="truncate font-mono text-slate-400">
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">{isFa ? "شناسه نشست:" : "Session ID:"}</span>
+                <span dir="ltr" className="truncate font-mono text-muted-foreground">
                   {selectedEvent.session_id}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">
                   {isFa ? "پروفایل درخواستی:" : "Requested Profile:"}
                 </span>
-                <span className="text-slate-400">
+                <span className="text-muted-foreground">
                   {localizeProfile(selectedEvent.requested_profile, isFa)}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">
                   {isFa ? "پروفایل مجاز:" : "Authorized Profile:"}
                 </span>
                 <span className="font-bold text-emerald-400">
                   {localizeProfile(selectedEvent.authorized_profile, isFa)}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">{isFa ? "منبع تصمیم:" : "Decision Source:"}</span>
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">{isFa ? "منبع تصمیم:" : "Decision Source:"}</span>
                 <span className="text-amber-400">
                   {localizeDecisionSource(selectedEvent.decision_source, isFa)}
                 </span>
               </div>
-              <div className="flex justify-between gap-3 border-b border-slate-900 pb-1">
-                <span className="text-slate-500">{isFa ? "حالت شبکه:" : "Mode:"}</span>
-                <span className="text-slate-300">
+              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
+                <span className="text-muted-foreground">{isFa ? "حالت شبکه:" : "Mode:"}</span>
+                <span className="text-foreground">
                   {localizeNetworkMode(selectedEvent.effective_network_mode, isFa)}
                 </span>
               </div>
               {selectedEvent.reason && (
                 <div className="pt-1">
-                  <span className="mb-1 block text-slate-500">
+                  <span className="mb-1 block text-muted-foreground">
                     {isFa ? "دلیل / جزئیات عملیات:" : "Reason / Action Detail:"}
                   </span>
                   <div
                     dir="auto"
-                    className="rounded-lg border border-slate-800 bg-[#060911] p-2.5 text-start font-sans text-slate-300"
+                    className="rounded-lg border border-border-subtle bg-canvas p-2.5 text-start font-sans text-foreground"
                   >
                     {selectedEvent.reason}
                   </div>
@@ -1085,7 +1085,7 @@ export default function SentinelConsole() {
               <button
                 type="button"
                 onClick={() => setSelectedEvent(null)}
-                className="cursor-pointer rounded-lg bg-slate-800 px-4 py-1.5 text-xs text-white hover:bg-slate-700"
+                className="cursor-pointer rounded-lg bg-surface-elevated px-4 py-1.5 text-xs text-foreground hover:bg-surface-elevated"
               >
                 {isFa ? "بستن" : "Close"}
               </button>

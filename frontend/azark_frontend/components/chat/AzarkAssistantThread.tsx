@@ -229,9 +229,9 @@ function CopyCodeButton({ code }: { code: string }) {
     <button
       type="button"
       onClick={() => void handleCopy()}
-      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] text-ink-muted transition-colors hover:bg-white/5 hover:text-[#34D399] cursor-pointer"
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] text-ink-muted transition-colors hover:bg-surface-elevated hover:text-primary cursor-pointer"
     >
-      {copied ? <Check className="h-3 w-3 text-[#34D399]" /> : <Copy className="h-3 w-3" />}
+      {copied ? <Check className="h-3 w-3 text-primary" /> : <Copy className="h-3 w-3" />}
       <span>{copied ? "Copied" : "Copy"}</span>
     </button>
   );
@@ -263,8 +263,8 @@ const SpeakReplyButton = memo(function SpeakReplyButton({
       className={cn(
         "inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] transition-colors cursor-pointer",
         isSpeaking || isSynthesizing
-          ? "bg-[#34D399]/15 text-[#34D399]"
-          : "text-ink-muted hover:bg-[#18181B] hover:text-[#EDEDEF]"
+          ? "bg-primary/15 text-primary"
+          : "text-ink-muted hover:bg-surface-elevated hover:text-foreground"
       )}
     >
       {isSynthesizing ? (
@@ -361,12 +361,12 @@ const ExecutionTrace = memo(function ExecutionTrace({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="group/trace inline-flex max-w-full items-center gap-2 rounded-lg px-1.5 py-1 text-start font-mono text-[11px] text-ink-secondary transition-colors hover:bg-white/[0.04] hover:text-[#EDEDEF] cursor-pointer"
+        className="group/trace inline-flex max-w-full items-center gap-2 rounded-lg px-1.5 py-1 text-start font-mono text-[11px] text-ink-secondary transition-colors hover:bg-white/[0.04] hover:text-foreground cursor-pointer"
       >
         {isRunning ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#34D399]" />
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
         ) : isVerified ? (
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" />
         ) : (
           <Wrench className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
         )}
@@ -380,7 +380,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
         )}
 
         {isRunning && (
-          <span dir="ltr" className="shrink-0 text-[10px] text-[#34D399] tabular-nums">
+          <span dir="ltr" className="shrink-0 text-[10px] text-primary tabular-nums">
             {(elapsedMs / 1000).toFixed(1)}s
           </span>
         )}
@@ -395,7 +395,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
       {open && (
         <div
           dir="ltr"
-          className="mt-1.5 ms-2 space-y-2.5 border-s border-white/10 ps-3.5 pb-1 font-mono text-[11px]"
+          className="mt-1.5 ms-2 space-y-2.5 border-s border-border-subtle ps-3.5 pb-1 font-mono text-[11px]"
         >
           {/* Vertical step-by-step execution timeline */}
           {steps.length > 0 && (
@@ -407,16 +407,16 @@ const ExecutionTrace = memo(function ExecutionTrace({
                     key={`${st.time}-${st.stage}-${idx}`}
                     className={cn(
                       "flex items-baseline gap-2 leading-5",
-                      isLastRunning ? "text-[#EDEDEF]" : "text-ink-muted"
+                      isLastRunning ? "text-foreground" : "text-ink-muted"
                     )}
                   >
                     <span
                       className={cn(
                         "inline-block h-1.5 w-1.5 shrink-0 translate-y-[-1px] rounded-full",
-                        isLastRunning ? "bg-[#34D399]" : "bg-white/25"
+                        isLastRunning ? "bg-primary" : "bg-white/25"
                       )}
                     />
-                    <span className="shrink-0 text-[10px] font-semibold text-[#34D399]/90">
+                    <span className="shrink-0 text-[10px] font-semibold text-primary/90">
                       {st.stage}
                     </span>
                     <span dir="ltr" className="min-w-0 flex-1 break-words text-left">
@@ -439,7 +439,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
                   key={st.step_id}
                   type="button"
                   onClick={() => task && onInspectTask?.(task)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#121214] px-2 py-0.5 text-[10px] text-[#34D399] hover:border-[#34D399]/50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-[10px] text-primary hover:border-primary/50 cursor-pointer"
                 >
                   <Wrench className="h-2.5 w-2.5" />
                   <span>{st.tool_name}</span>
@@ -451,7 +451,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
           {/* Verification evidence */}
           {verification && (verification.summary || verification.evidence?.length) && (
             <div className="space-y-1 text-[10px] text-ink-secondary">
-              <div className="font-semibold text-[#34D399]">
+              <div className="font-semibold text-primary">
                 {verification.verified ? "VERIFIED EVIDENCE" : "VERIFICATION"}
               </div>
               {verification.summary && <p dir="ltr">{verification.summary}</p>}
@@ -471,7 +471,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
           {sources.length > 0 && (
             <div className="space-y-1 text-[10px]">
               <div className="inline-flex items-center gap-1 text-ink-secondary">
-                <Database className="h-3 w-3 text-[#34D399]" />
+                <Database className="h-3 w-3 text-primary" />
                 <span>SOURCES ({sources.length})</span>
               </div>
               <ul className="space-y-0.5 text-ink-muted">
@@ -513,7 +513,7 @@ const AzarkUserMessage = memo(function AzarkUserMessage() {
   return (
     <MessagePrimitive.Root dir="ltr" className="mx-auto flex w-full max-w-3xl items-start justify-end gap-3 px-4 py-2">
       <div className="flex min-w-0 max-w-[82%] flex-col items-end gap-1">
-        <div className="rounded-2xl border border-white/10 bg-[#18181B] px-4 py-2.5 text-[14px] leading-relaxed text-[#EDEDEF]">
+        <div className="rounded-2xl border border-border-subtle bg-surface-elevated px-4 py-2.5 text-[14px] leading-relaxed text-foreground">
           <p
             dir="ltr"
             className="whitespace-pre-wrap break-words font-sans text-left"
@@ -528,7 +528,7 @@ const AzarkUserMessage = memo(function AzarkUserMessage() {
         )}
       </div>
 
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#18181B] text-[#EDEDEF]">
+      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-strong bg-surface-elevated text-foreground">
         <User className="h-3.5 w-3.5" />
       </div>
     </MessagePrimitive.Root>
@@ -568,7 +568,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
   if (isRunningSlot && !rawText && !azarkMsg?.task) {
     return (
       <MessagePrimitive.Root dir="ltr" className="mx-auto flex w-full max-w-3xl items-start gap-3 px-4 py-2.5">
-        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#34D399]/35 bg-[#121214] text-[#34D399]">
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary/35 bg-surface text-primary">
           <Bot className="h-3.5 w-3.5" />
         </div>
         <div className="min-w-0 flex-1 py-0.5">
@@ -608,8 +608,8 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
         className={cn(
           "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors",
           isInspected
-            ? "border-[#34D399]/60 bg-[#34D399]/15 text-[#34D399]"
-            : "border-[#34D399]/25 bg-[#121214] text-[#34D399]"
+            ? "border-primary/60 bg-primary/15 text-primary"
+            : "border-primary/25 bg-surface text-primary"
         )}
       >
         <Bot className="h-3.5 w-3.5" />
@@ -640,7 +640,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
                 <pre
                   key={blkIdx}
                   dir="ltr"
-                  className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-white/10 bg-[#121214] px-3.5 py-2.5 font-mono text-[11px] leading-6 text-ink-secondary"
+                  className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 font-mono text-[11px] leading-6 text-ink-secondary"
                 >
                   {blk.content}
                 </pre>
@@ -648,7 +648,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
           <div
             key={blkIdx}
             dir="ltr"
-            className="prose prose-invert max-w-none break-words font-sans text-[14px] leading-7 text-[#EDEDEF]"
+            className="prose prose-invert max-w-none break-words font-sans text-[14px] leading-7 text-foreground"
           >
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -676,7 +676,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
                     href={href}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-[#34D399] underline underline-offset-2"
+                    className="text-primary underline underline-offset-2"
                   >
                     {children}
                   </a>
@@ -688,14 +688,14 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
                       ? children.props.children
                       : "";
                   return (
-                    <div dir="ltr" className="my-3 overflow-hidden rounded-xl border border-white/10 bg-[#121214]">
-                      <div className="flex items-center justify-between border-b border-white/8 bg-[#0E0E11] px-3 py-1.5">
+                    <div dir="ltr" className="my-3 overflow-hidden rounded-xl border border-border-subtle bg-surface">
+                      <div className="flex items-center justify-between border-b border-border-subtle bg-canvas px-3 py-1.5">
                         <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
                           CODE
                         </span>
                         {raw && <CopyCodeButton code={raw} />}
                       </div>
-                      <pre dir="ltr" className="overflow-x-auto p-3.5 font-mono text-xs leading-6 text-[#EDEDEF] text-left">
+                      <pre dir="ltr" className="overflow-x-auto p-3.5 font-mono text-xs leading-6 text-foreground text-left">
                         {children}
                       </pre>
                     </div>
@@ -709,24 +709,24 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
                   return (
                     <code
                       dir="ltr"
-                      className="inline-block rounded border border-white/10 bg-[#121214] px-1.5 py-0.5 font-mono text-[12px] text-[#34D399]"
+                      className="inline-block rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[12px] text-primary"
                     >
                       {children}
                     </code>
                   );
                 },
                 table: ({ children }) => (
-                  <div dir="ltr" className="my-3 overflow-x-auto rounded-xl border border-white/10">
+                  <div dir="ltr" className="my-3 overflow-x-auto rounded-xl border border-border-subtle">
                     <table className="w-full text-left font-mono text-xs">{children}</table>
                   </div>
                 ),
                 th: ({ children }) => (
-                  <th className="border-b border-white/10 bg-[#121214] px-3 py-2 text-ink-secondary">
+                  <th className="border-b border-border-subtle bg-surface px-3 py-2 text-ink-secondary">
                     {children}
                   </th>
                 ),
                 td: ({ children }) => (
-                  <td className="border-b border-white/6 px-3 py-2 text-[#EDEDEF]">{children}</td>
+                  <td className="border-b border-border-subtle px-3 py-2 text-foreground">{children}</td>
                 ),
               }}
             >
@@ -742,10 +742,10 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
         {runtimeError && (
           <div
             dir="ltr"
-            className="rounded-xl border border-[#F87171]/35 bg-[#F87171]/10 p-3 font-mono text-xs"
+            className="rounded-xl border border-accent-danger/35 bg-accent-danger/10 p-3 font-mono text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-[#F87171]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-accent-danger">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 <span>RUNTIME ERROR</span>
               </span>
@@ -754,14 +754,14 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
                   type="button"
                   disabled={isSending}
                   onClick={() => void onRetryTask(task.task_id)}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#121214] px-2.5 py-1 text-[10px] text-[#EDEDEF] hover:border-[#34D399]/50 hover:text-[#34D399] disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md border border-border-strong bg-surface px-2.5 py-1 text-[10px] text-foreground hover:border-primary/50 hover:text-primary disabled:opacity-50 cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Safe Retry</span>
                 </button>
               )}
             </div>
-            <p dir="ltr" className="mt-1.5 break-words text-[11px] text-rose-200">
+            <p dir="ltr" className="mt-1.5 break-words text-[11px] text-accent-danger">
               {runtimeError}
             </p>
           </div>
@@ -782,7 +782,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
           hideWhenRunning
           className="flex flex-wrap items-center gap-1 pt-0.5 opacity-65 transition-opacity group-hover:opacity-100"
         >
-          <ActionBarPrimitive.Copy className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-ink-muted transition-colors hover:bg-[#18181B] hover:text-[#EDEDEF] cursor-pointer">
+          <ActionBarPrimitive.Copy className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-ink-muted transition-colors hover:bg-surface-elevated hover:text-foreground cursor-pointer">
             <Copy className="h-3 w-3" />
             <span>Copy</span>
           </ActionBarPrimitive.Copy>
@@ -798,8 +798,8 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
               className={cn(
                 "inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] transition-colors cursor-pointer",
                 isInspected
-                  ? "bg-[#34D399]/15 text-[#34D399]"
-                  : "text-ink-muted hover:bg-[#18181B] hover:text-[#EDEDEF]"
+                  ? "bg-primary/15 text-primary"
+                  : "text-ink-muted hover:bg-surface-elevated hover:text-foreground"
               )}
             >
               <PanelRightOpen className="h-3 w-3" />
@@ -908,15 +908,15 @@ export default function AzarkAssistantThread({
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <AzarkThreadActionsContext.Provider value={actionsCtx}>
-        <div dir="ltr" className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[#0A0A0C]">
+        <div dir="ltr" className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-canvas">
           {/* Collapsible Thread List Sidebar */}
           {showThreadSidebar && (
-            <ThreadListPrimitive.Root className="flex w-52 shrink-0 flex-col border-e border-border-subtle/80 bg-[#0E0E11]">
+            <ThreadListPrimitive.Root className="flex w-52 shrink-0 flex-col border-e border-border-subtle/80 bg-canvas">
               <div className="flex items-center justify-between border-b border-border-subtle/80 px-3 py-2">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                   THREADS ({threads.length})
                 </span>
-                <ThreadListPrimitive.New className="inline-flex h-6 items-center gap-1 rounded-md border border-[#34D399]/35 bg-[#34D399]/10 px-2 font-mono text-[10px] font-semibold text-[#34D399] transition-colors hover:bg-[#34D399]/20 cursor-pointer">
+                <ThreadListPrimitive.New className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2 font-mono text-[10px] font-semibold text-primary transition-colors hover:bg-primary/20 cursor-pointer">
                   <MessageSquarePlus className="h-3 w-3" />
                   <span>New</span>
                 </ThreadListPrimitive.New>
@@ -931,15 +931,15 @@ export default function AzarkAssistantThread({
                         className={cn(
                           "group flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 transition-colors",
                           isActive
-                            ? "border-[#34D399]/35 bg-[#18181B] text-[#EDEDEF]"
-                            : "border-transparent text-ink-secondary hover:bg-[#121214] hover:text-[#EDEDEF]"
+                            ? "border-primary/35 bg-surface-elevated text-foreground"
+                            : "border-transparent text-ink-secondary hover:bg-surface hover:text-foreground"
                         )}
                       >
                         <ThreadListItemPrimitive.Trigger className="flex min-w-0 flex-1 items-center gap-2 text-start cursor-pointer">
                           <MessageSquare
                             className={cn(
                               "h-3.5 w-3.5 shrink-0",
-                              isActive ? "text-[#34D399]" : "text-ink-muted"
+                              isActive ? "text-primary" : "text-ink-muted"
                             )}
                           />
                           <span dir="ltr" className="truncate font-sans text-xs">
@@ -952,7 +952,7 @@ export default function AzarkAssistantThread({
                         {threads.length > 1 && (
                           <ThreadListItemPrimitive.Delete
                             title="Delete thread"
-                            className="shrink-0 rounded p-1 text-ink-muted opacity-0 transition-opacity hover:bg-[#F87171]/15 hover:text-[#F87171] group-hover:opacity-100 cursor-pointer"
+                            className="shrink-0 rounded p-1 text-ink-muted opacity-0 transition-opacity hover:bg-accent-danger/15 hover:text-accent-danger group-hover:opacity-100 cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3" />
                           </ThreadListItemPrimitive.Delete>
@@ -966,17 +966,17 @@ export default function AzarkAssistantThread({
           )}
 
           {/* Main Stick-to-Bottom Thread Viewport */}
-          <ThreadPrimitive.Root className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0A0A0C]">
+          <ThreadPrimitive.Root className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
             <ThreadPrimitive.Viewport
               autoScroll
               className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth pt-4"
             >
               <ThreadPrimitive.Empty>
                 <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center justify-center px-6 py-12 text-center">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#34D399]/30 bg-[#121214] text-[#34D399]">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-primary/30 bg-surface text-primary">
                     <Sparkles className="h-5 w-5" />
                   </div>
-                  <h3 className="mt-4 font-sans text-base font-semibold text-[#EDEDEF]">
+                  <h3 className="mt-4 font-sans text-base font-semibold text-foreground">
                     New AZARK Operator Session
                   </h3>
                   <p className="mt-1.5 max-w-md font-sans text-xs leading-relaxed text-ink-muted">
@@ -994,7 +994,7 @@ export default function AzarkAssistantThread({
 
               {needsFallbackTrace && (
                 <div className="mx-auto flex w-full max-w-3xl items-start gap-3 px-4 py-2.5">
-                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#34D399]/35 bg-[#121214] text-[#34D399]">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary/35 bg-surface text-primary">
                     <Bot className="h-3.5 w-3.5" />
                   </div>
                   <div className="min-w-0 flex-1 py-0.5">
@@ -1013,7 +1013,7 @@ export default function AzarkAssistantThread({
               {/* Sticky Footer */}
               <ThreadPrimitive.ViewportFooter className="sticky bottom-0 z-10 mt-auto flex flex-col bg-gradient-to-t from-[#0A0A0C] via-[#0A0A0C]/95 to-transparent pt-3">
                 <div className="pointer-events-none flex justify-center pb-1.5">
-                  <ThreadPrimitive.ScrollToBottom className="pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full border border-white/15 bg-[#121214]/95 px-3 font-mono text-[10px] text-[#EDEDEF] shadow-lg transition-all hover:border-[#34D399]/50 hover:text-[#34D399] disabled:pointer-events-none disabled:opacity-0 cursor-pointer">
+                  <ThreadPrimitive.ScrollToBottom className="pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full border border-border-strong bg-surface/95 px-3 font-mono text-[10px] text-foreground shadow-lg transition-all hover:border-primary/50 hover:text-primary disabled:pointer-events-none disabled:opacity-0 cursor-pointer">
                     <ArrowDown className="h-3 w-3" />
                     <span>Jump to latest</span>
                   </ThreadPrimitive.ScrollToBottom>

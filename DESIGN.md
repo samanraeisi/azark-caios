@@ -1,8 +1,8 @@
 ---
 design_system:
-  name: AZARK Frontend
-  version: 1
-  color_format: oklch
+  name: AZARK Frontend (AZARK Jade)
+  version: 2
+  color_format: hex-with-semantic-css-vars
   contrast:
     normal_text_minimum: "4.5:1"
     large_text_and_ui_minimum: "3:1"
@@ -10,6 +10,7 @@ design_system:
     families:
       latin: Inter
       persian: Vazirmatn
+      mono: JetBrains Mono
     numeric_features: tabular-nums
     sizes:
       caption: "0.75rem"
@@ -23,86 +24,167 @@ design_system:
     control: "8px"
     card: "12px"
     dialog: "16px"
+    base_token: "0.625rem"
   components:
     focus_ring: "2px"
     control_height: "40px"
     touch_target_minimum: "44px"
     content_max_width: "80rem"
-  colors:
-    canvas: "oklch(0.985 0.006 255)"
-    surface: "oklch(1 0 0)"
-    text: "oklch(0.22 0.025 255)"
-    muted_text: "oklch(0.48 0.025 255)"
-    border: "oklch(0.88 0.012 255)"
-    primary: "oklch(0.55 0.19 255)"
-    primary_text: "oklch(0.99 0.004 255)"
-    success: "oklch(0.55 0.13 150)"
-    warning: "oklch(0.68 0.15 75)"
-    danger: "oklch(0.53 0.2 25)"
+    topbar_height: "56px"
+    dock_mobile_height: "44px + env(safe-area-inset-bottom)"
+  themes:
+    light:
+      color_scheme: light
+      bg_canvas: "#f5f8f6"
+      bg_surface: "#ffffff"
+      bg_surface_elevated: "#eaf0ec"
+      bg_surface_subtle: "#eff4f1"
+      border_subtle: "#c2d0c7"
+      border_strong: "#708277"
+      text_primary: "#14221b"
+      text_secondary: "#405248"
+      text_muted: "#4f6257"
+      accent_primary: "#076e61"
+      accent_primary_foreground: "#ffffff"
+      accent_warning: "#924e00"
+      accent_danger: "#b91c1c"
+      accent_secondary: "#6d28d9"
+      sidebar: "#ffffff"
+      sidebar_foreground: "#14221b"
+      sidebar_primary: "#076e61"
+      sidebar_primary_foreground: "#ffffff"
+      sidebar_accent: "#eaf0ec"
+      sidebar_border: "#c2d0c7"
+    dark:
+      color_scheme: dark
+      bg_canvas: "#101513"
+      bg_surface: "#17211d"
+      bg_surface_elevated: "#202d27"
+      bg_surface_subtle: "#121916"
+      border_subtle: "#2a3931"
+      border_strong: "#5c7567"
+      text_primary: "#edf5f0"
+      text_secondary: "#b7c8be"
+      text_muted: "#94aa9e"
+      accent_primary: "#20bfa9"
+      accent_primary_foreground: "#061e1a"
+      accent_warning: "#f59e0b"
+      accent_danger: "#f87171"
+      accent_secondary: "#a78bfa"
+      sidebar: "#121916"
+      sidebar_foreground: "#edf5f0"
+      sidebar_primary: "#20bfa9"
+      sidebar_primary_foreground: "#061e1a"
+      sidebar_accent: "#17211d"
+      sidebar_border: "#2a3931"
 ---
 
 # AZARK Frontend Design Governance
 
 ## Overview
 
-Use this file as the canonical visual contract for frontend changes. Prefer
-existing domain components and tokens over one-off styling. Visual polish must
-not alter authorization, data ownership, or fail-closed behavior.
+Use this file as the canonical visual and token contract for frontend changes.
+Its palette and token definitions match `frontend/azark_frontend/app/globals.css`
+for both Light (`:root`) and Dark (`.dark`) AZARK Jade themes. Visual polish
+must never alter authorization, data ownership, or fail-closed behavior.
 
-## Colors
+## Colors & Theme Parity
 
-Use the OKLCH tokens above through semantic CSS variables. Verify text contrast
-at WCAG 2.2 AA: at least 4.5:1 for normal text and 3:1 for large text and
-meaningful non-text UI. Do not communicate status by color alone; pair color
-with text, iconography, or shape. Check contrast in both light and dark themes.
+Both Light and Dark themes are first-class citizens driven by semantic CSS
+variables (with `.dark` toggled on `<html>` via the pre-hydration bootstrap
+script and `ThemeProvider`):
+
+- **Primary Jade Accent**: `#076e61` (Light, `6.15:1` with `#ffffff`) and
+  `#20bfa9` (Dark, `7.52:1` with `#061e1a`).
+- **Surfaces**: Use `--bg-canvas`, `--bg-surface` (`--surface`),
+  `--bg-surface-elevated` (`--surface-elevated`, `--surface-raised`), and
+  `--bg-surface-subtle` via Tailwind semantic classes (`bg-canvas`, `bg-surface`,
+  `bg-surface-elevated`, `bg-popover`, `bg-card`).
+- **Typography & Borders**: Use `--text-primary` (`--foreground`),
+  `--text-secondary`, `--text-muted` (`--muted-foreground`), `--border-subtle`
+  (`--border`, `--line`), and `--border-strong` (`--input`).
+- **Legacy Aliases**: `--accent-cyan`, `--accent-emerald`, `--accent-lime`,
+  `--accent-teal`, `--accent-amber`, `--accent-rose`, `--accent-magenta`,
+  `--accent-violet`, `--accent-info`, and `--accent-brass` are accurately mapped
+  for both `:root` and `.dark` so unmigrated sub-components remain cohesive.
+- **No Dark-Only Shell Leakage**: Never hardcode dark-only utility classes
+  (`bg-[#0...]`, `bg-[#1...]`, `bg-black`, `text-[#EDEDEF]`, `border-white/*`)
+  in shell chrome or workspace cards. The sole intentional dark surface in Light
+  mode is the **AZARK Code** PTY terminal emulator viewport (`#0A0A0C`), framed
+  by theme-aware drawer chrome.
+
+Verify text contrast at WCAG 2.2 AA: at least `4.5:1` for normal text and
+`3:1` for large text and meaningful non-text UI controls. Verified minimums
+across all three surfaces in both themes:
+
+- Light theme text tokens: `>= 5.33:1` (primary/secondary/muted/accents).
+- Dark theme text tokens: `>= 5.18:1` (primary/secondary/muted/accents).
+- Strong UI control borders: `>= 3.81:1` (Light), `>= 3.30:1` (Dark).
+
+Do not communicate status by color alone; pair color with text, iconography, or
+shape.
 
 ## Typography
 
 Use Vazirmatn for Persian and Inter for Latin text, with platform sans-serif
-fallbacks. Enable tabular numbers for metrics, timers, and aligned values.
-Preserve readable line lengths and do not shrink body copy to fit a layout.
-Custom Tailwind v4 font-size utilities such as `text-display` must be registered
-under `@theme` and included in `extendTailwindMerge` so valid utilities are not
-incorrectly removed during class merging.
+fallbacks, and JetBrains Mono for code, timestamps, and telemetry. Enable
+`tabular-nums` for metrics, timers, and aligned values. Preserve readable line
+lengths and never shrink body copy to fit a layout.
 
-## Layout
+## Layout & Responsive Shell
 
 Build responsive layouts from the 4px base and 8px rhythm. Use CSS logical
-properties (`margin-inline`, `padding-inline`, `inset-inline`) rather than
-left/right assumptions. RTL and LTR must preserve the same hierarchy, controls,
-keyboard order, and information density; mirror directional icons only when
-their meaning is directional. Keep interactive targets at least 44px where
-practical and content within the maximum width token.
+properties (`margin-inline`, `padding-inline`, `inset-inline`, `border-s`,
+`start-*`, `end-*`) rather than left/right assumptions. RTL and LTR must
+preserve the same hierarchy, controls, keyboard order, and information density.
+
+- **Top Navigation Bar**: Fixed `56px` height using semantic surface tokens.
+  Secondary labels collapse gracefully on narrow viewports to avoid horizontal
+  overflow down to `360px` CSS width.
+- **Bottom Dock**:
+  - Desktop (`>= 640px`): Centered floating capsule inside a layout-reserving
+    footer (`bg-surface/95 border-border-strong`), with theme-aware hover/focus
+    tooltips and keyboard shortcut hints (`Ctrl+\`` for AZARK Code).
+  - Mobile (`< 640px`): Compact full-width bottom navigation bar with
+    `env(safe-area-inset-bottom)` safe-area padding and `min-h-[44px]` touch
+    targets, zero horizontal overflow, and zero obstruction of the Chat composer
+    or terminal controls.
+- **Operational Inspector (EventBus)**: Optional, resizable desktop side panel
+  clearly labeled as the **System Event Stream / Operational Inspector**,
+  honoring Light/Dark tokens and RTL/LTR placement (`border-s`). On viewports
+  below `xl`, it opens as a modal drawer (`role="dialog"`, `aria-modal="true"`)
+  with Escape handling, focus management, visible focus rings, and an accessible
+  close control.
 
 ## Elevation & Depth
 
 Prefer borders and restrained surface contrast before shadows. Reserve stronger
-elevation for dialogs, menus, and overlays; avoid stacked glow, blur, and shadow
-effects that reduce legibility or obscure focus indicators.
+elevation (`--az-shadow-menu`, `--az-shadow-dialog`) for dialogs, menus,
+floating dock capsule, and overlays. Overlays use `--az-overlay-bg` so Light
+mode stays soft and legible without harsh blackouts.
 
-## Shapes
+## Focus, Motion & Accessibility
 
-Use the radius tokens consistently: controls, cards, and dialogs each have a
-defined role. Keep focus rings visible, high-contrast, and unclipped. Do not use
-decorative shape changes to imply a different interaction state.
+- `:focus-visible` outlines use `2px solid var(--accent-primary)` with
+  `outline-offset: 2px` and must stay unclipped in both themes.
+- Respect `prefers-reduced-motion: reduce` globally across animations,
+  transitions, shimmer, and smooth scrolling.
+- Keep interactive targets at least `44px` on mobile/touch layouts.
+- Every loading, empty, error, disabled, and success state must be intentional
+  with semantic elements, labels, keyboard interaction, and `axe-core` WCAG 2.2
+  AA verification.
 
-## Components
+## Components & Governance
 
 Prefer accessible shared components with explicit props and states. Keep API,
 React Query, and domain state in hooks or services, not presentation components.
-Every loading, empty, error, disabled, and success state must be intentional.
-Use semantic elements, labels, keyboard interaction, reduced-motion support,
-and axe-core checks against WCAG 2.2 AA.
-
-Compile token changes through Tailwind v4 `@theme`; do not rely on arbitrary
-class values as a substitute for governed tokens. Update `extendTailwindMerge`
-when adding custom font-size groups so valid typography utilities survive
-merging. Use component-level visual regression tests for changed states.
+Compile token changes through Tailwind v4 `@theme inline`.
 
 ## Do's and Don'ts
 
 - Do validate contrast, keyboard access, focus visibility, and both text
-  directions before requesting review.
+  directions (`fa`/RTL and `en`/LTR) in both Light and Dark themes before
+  requesting review.
 - Do preserve locked hook and props contracts during a visual redesign.
 - Do use one motion system and one chart system per domain slice.
 - Do not put business logic, fetches, or authorization decisions in JSX.

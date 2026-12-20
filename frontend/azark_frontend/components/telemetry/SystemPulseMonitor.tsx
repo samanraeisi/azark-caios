@@ -9,9 +9,9 @@ import { useAzarkStreamControl, useAzarkTelemetry } from "@/context/AzarkStreamC
 import { cn } from "@/lib/ui/cn";
 
 function thresholdColor(pct: number): string {
-  if (pct >= 88) return "text-[#F87171]";
-  if (pct >= 72) return "text-amber-accent";
-  return "text-[#34D399]";
+  if (pct >= 88) return "text-accent-danger";
+  if (pct >= 72) return "text-accent-warning";
+  return "text-primary";
 }
 
 const MiniSparkline = memo(function MiniSparkline({
@@ -118,19 +118,19 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
         onClick={() => setOpen((v) => !v)}
         title={isFa ? "باز کردن پنل زنده پالس سیستم" : "Open live System Pulse monitor"}
         className={cn(
-          "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 font-sans text-[11px] transition-colors cursor-pointer tabular-nums",
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2 font-sans text-[11px] transition-colors cursor-pointer tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           open
-            ? "border-[#34D399]/55 bg-[#18181B] text-[#EDEDEF]"
-            : "border-border-subtle bg-[#121214] text-ink-secondary hover:border-[#34D399]/40 hover:text-[#EDEDEF]"
+            ? "border-primary/55 bg-primary/12 text-foreground"
+            : "border-border-subtle bg-surface-elevated text-muted-foreground hover:border-primary/50 hover:text-foreground"
         )}
       >
-        <Activity className="h-3.5 w-3.5 text-[#34D399]" />
+        <Activity className="h-3.5 w-3.5 text-primary" />
         <span className="hidden items-center gap-2 md:inline-flex">
           <span>
             {isFa ? "پردازنده" : "CPU"}{" "}
             <strong className={thresholdColor(cpu)}>{latest ? `${Math.round(cpu)}%` : "—"}</strong>
           </span>
-          <span className="text-white/15">|</span>
+          <span className="text-border-strong">|</span>
           <span>
             {isFa ? "گرافیک" : "VRAM"}{" "}
             <strong className={thresholdColor(vramPct)}>
@@ -141,7 +141,7 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                 : "—"}
             </strong>
           </span>
-          <span className="text-white/15">|</span>
+          <span className="text-border-strong">|</span>
           <span>
             {isFa ? "رم" : "RAM"}{" "}
             <strong className={thresholdColor(ramPct)}>
@@ -163,15 +163,15 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.98 }}
             transition={{ duration: 0.14 }}
-            className="absolute end-0 top-full z-50 mt-2 w-[360px] max-w-[92vw] overflow-hidden rounded-2xl border border-white/12 bg-[#121214] shadow-2xl"
+            className="absolute end-0 top-full z-50 mt-2 w-[360px] max-w-[92vw] overflow-hidden rounded-2xl border border-border-strong bg-popover text-popover-foreground shadow-[var(--az-shadow-dialog)]"
           >
-            <div className="flex items-center justify-between border-b border-white/8 bg-[#0E0E11] px-3.5 py-2.5">
+            <div className="flex items-center justify-between border-b border-border-subtle bg-surface-elevated px-3.5 py-2.5">
               <div className="flex items-center gap-2 font-sans text-[11px]">
-                <span className="h-2 w-2 rounded-full bg-[#34D399] animate-pulse" />
-                <span className="font-semibold text-[#EDEDEF]">
+                <span className="h-2 w-2 rounded-full bg-primary animate-pulse" />
+                <span className="font-semibold text-foreground">
                   {isFa ? "پالس زنده سیستم" : "SYSTEM PULSE"}
                 </span>
-                <span className="text-[10px] text-ink-muted tabular-nums">
+                <span className="text-[10px] text-muted-foreground tabular-nums">
                   {wsStatus === "CONNECTED"
                     ? isFa
                       ? `متصل · ${rttMs ?? "—"} م‌ث`
@@ -184,7 +184,8 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="rounded p-1 text-ink-muted hover:bg-white/5 hover:text-[#EDEDEF] cursor-pointer"
+                aria-label={isFa ? "بستن پالس سیستم" : "Close system pulse"}
+                className="rounded p-1 text-muted-foreground hover:bg-surface hover:text-foreground cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -192,10 +193,10 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
 
             <div className="space-y-3 p-3.5">
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-white/8 bg-[#0A0A0C] p-2.5">
-                  <div className="flex items-center justify-between font-sans text-[10px] text-ink-muted">
+                <div className="rounded-xl border border-border-subtle bg-canvas p-2.5">
+                  <div className="flex items-center justify-between font-sans text-[10px] text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
-                      <Cpu className="h-3 w-3 text-[#34D399]" /> {isFa ? "پردازنده" : "CPU"}
+                      <Cpu className="h-3 w-3 text-primary" /> {isFa ? "پردازنده" : "CPU"}
                     </span>
                     <span className={cn("font-semibold tabular-nums", thresholdColor(cpu))}>
                       {cpu.toFixed(0)}%
@@ -204,15 +205,15 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                   <MiniSparkline
                     data={history as unknown as Array<Record<string, number | string>>}
                     dataKey="cpu"
-                    color="#34D399"
+                    color="var(--accent-primary)"
                     isFa={isFa}
                   />
                 </div>
 
-                <div className="rounded-xl border border-white/8 bg-[#0A0A0C] p-2.5">
-                  <div className="flex items-center justify-between font-sans text-[10px] text-ink-muted">
+                <div className="rounded-xl border border-border-subtle bg-canvas p-2.5">
+                  <div className="flex items-center justify-between font-sans text-[10px] text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
-                      <HardDrive className="h-3 w-3 text-[#38BDF8]" /> {isFa ? "حافظه گرافیکی" : "VRAM"}
+                      <HardDrive className="h-3 w-3 text-accent-primary" /> {isFa ? "حافظه گرافیکی" : "VRAM"}
                     </span>
                     <span className={cn("font-semibold tabular-nums", thresholdColor(vramPct))}>
                       {latest?.gpu.available
@@ -227,13 +228,13 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                   <MiniSparkline
                     data={history as unknown as Array<Record<string, number | string>>}
                     dataKey="vram"
-                    color="#38BDF8"
+                    color="#0284c7"
                     isFa={isFa}
                   />
                 </div>
 
-                <div className="rounded-xl border border-white/8 bg-[#0A0A0C] p-2.5">
-                  <div className="flex items-center justify-between font-sans text-[10px] text-ink-muted">
+                <div className="rounded-xl border border-border-subtle bg-canvas p-2.5">
+                  <div className="flex items-center justify-between font-sans text-[10px] text-muted-foreground">
                     <span>{isFa ? "حافظه رم سیستم" : "HOST RAM"}</span>
                     <span className={cn("font-semibold tabular-nums", thresholdColor(ramPct))}>
                       {ramPct.toFixed(0)}%
@@ -242,17 +243,17 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                   <MiniSparkline
                     data={history as unknown as Array<Record<string, number | string>>}
                     dataKey="ram"
-                    color="#A78BFA"
+                    color="var(--accent-secondary)"
                     isFa={isFa}
                   />
                 </div>
 
-                <div className="rounded-xl border border-white/8 bg-[#0A0A0C] p-2.5">
-                  <div className="flex items-center justify-between font-sans text-[10px] text-ink-muted">
+                <div className="rounded-xl border border-border-subtle bg-canvas p-2.5">
+                  <div className="flex items-center justify-between font-sans text-[10px] text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
-                      <Thermometer className="h-3 w-3 text-amber-accent" /> {isFa ? "کارت گرافیک" : "GPU"}
+                      <Thermometer className="h-3 w-3 text-accent-warning" /> {isFa ? "کارت گرافیک" : "GPU"}
                     </span>
-                    <span className="font-semibold text-[#EDEDEF] tabular-nums">
+                    <span className="font-semibold text-foreground tabular-nums">
                       {latest?.gpu.available
                         ? `${latest.gpu.temp_c}°C · ${latest.gpu.util_percent}%`
                         : isFa
@@ -260,19 +261,19 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                           : "N/A"}
                     </span>
                   </div>
-                  <div dir="ltr" className="mt-2 truncate font-mono text-[10px] text-ink-muted">
+                  <div dir="ltr" className="mt-2 truncate font-mono text-[10px] text-muted-foreground">
                     {latest?.gpu.name || (isFa ? "در انتظار داده گرافیک" : "Awaiting GPU pulse")}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-white/8 bg-[#0A0A0C] p-2.5">
-                <div className="mb-2 flex items-center justify-between font-sans text-[10px] text-ink-muted">
+              <div className="rounded-xl border border-border-subtle bg-canvas p-2.5">
+                <div className="mb-2 flex items-center justify-between font-sans text-[10px] text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
-                    <Server className="h-3 w-3 text-[#34D399]" />
+                    <Server className="h-3 w-3 text-primary" />
                     {isFa ? "سرویس‌های محلی" : "LOCAL SERVICES"}
                   </span>
-                  <span className="tabular-nums text-[#34D399]">
+                  <span className="tabular-nums text-primary">
                     {isFa ? `${servicesUp} از ${servicesTotal} فعال` : `${servicesUp}/${servicesTotal} UP`}
                   </span>
                 </div>
@@ -282,18 +283,18 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                     return (
                       <div
                         key={svc.key}
-                        className="flex items-center justify-between rounded-md border border-white/6 bg-[#121214] px-2 py-1"
+                        className="flex items-center justify-between rounded-md border border-border-subtle bg-surface px-2 py-1"
                       >
-                        <span className="flex items-center gap-1.5 truncate text-ink-secondary">
+                        <span className="flex items-center gap-1.5 truncate text-muted-foreground">
                           <span
                             className={cn(
                               "h-1.5 w-1.5 shrink-0 rounded-full",
-                              up ? "bg-[#34D399]" : "bg-[#F87171]"
+                              up ? "bg-primary" : "bg-accent-danger"
                             )}
                           />
                           {isFa ? svc.fa : svc.en}
                         </span>
-                        <span dir="ltr" className="font-mono text-[9px] text-ink-muted tabular-nums">
+                        <span dir="ltr" className="font-mono text-[9px] text-muted-foreground tabular-nums">
                           :{svc.port}
                         </span>
                       </div>
@@ -347,7 +348,7 @@ export const BrainTelemetryHud = memo(function BrainTelemetryHud() {
           {isFa ? "صوت و ارتباط زنده" : "VOICE · TRANSPORT"}
         </span>
         <div className="flex items-center gap-2">
-          <span className={latest.services.voice ? "text-[#34D399]" : "text-amber-accent"}>
+          <span className={latest.services.voice ? "text-primary" : "text-accent-warning"}>
             {isFa
               ? latest.services.voice
                 ? "موتور صوتی فعال"

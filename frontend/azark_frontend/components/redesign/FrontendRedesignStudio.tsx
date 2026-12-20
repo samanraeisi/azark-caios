@@ -88,8 +88,8 @@ function ReadinessChip({
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px]",
         ready
-          ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
-          : "border-amber-400/25 bg-amber-400/10 text-amber-200"
+          ? "border-emerald-400/25 bg-emerald-400/10 text-primary"
+          : "border-amber-400/25 bg-amber-400/10 text-accent-warning"
       )}
       title={title ?? detail}
     >
@@ -515,7 +515,7 @@ export default function FrontendRedesignStudio({
       aria-labelledby="redesign-studio-title"
       aria-live="polite"
       dir={isFa ? "rtl" : "ltr"}
-      className="rounded-xl border border-white/10 bg-[#121214] p-3 text-ink-primary"
+      className="rounded-xl border border-border-subtle bg-surface p-3 text-ink-primary"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -523,7 +523,7 @@ export default function FrontendRedesignStudio({
           <h2 id="redesign-studio-title" className="text-sm font-semibold">
             {copy.title}
           </h2>
-          <span className="rounded-full border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[9px] text-cyan-200">
+          <span className="rounded-full border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[9px] text-primary">
             {dryRun ? (
               isFa ? (
                 <>{copy.dryBadge} (<bdi dir="ltr">Dry-Run</bdi>)</>
@@ -589,7 +589,7 @@ export default function FrontendRedesignStudio({
         <div
           role="group"
           aria-label={copy.executionMode}
-          className="inline-flex rounded-full border border-white/10 bg-black/30 p-0.5"
+          className="inline-flex rounded-full border border-border-subtle bg-canvas p-0.5"
         >
           <button
             type="button"
@@ -597,7 +597,7 @@ export default function FrontendRedesignStudio({
             onClick={() => setDryRun(true)}
             className={cn(
               "rounded-full px-3 py-1 font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300",
-              dryRun ? "bg-cyan-300 text-black" : "text-ink-muted hover:text-ink-primary"
+              dryRun ? "bg-primary text-primary-foreground" : "text-ink-muted hover:text-ink-primary"
             )}
           >
             {isFa ? (
@@ -612,7 +612,7 @@ export default function FrontendRedesignStudio({
             onClick={() => setDryRun(false)}
             className={cn(
               "rounded-full px-3 py-1 font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300",
-              !dryRun ? "bg-emerald-300 text-black" : "text-ink-muted hover:text-ink-primary"
+              !dryRun ? "bg-primary text-primary-foreground" : "text-ink-muted hover:text-ink-primary"
             )}
           >
             {isFa ? (
@@ -623,7 +623,7 @@ export default function FrontendRedesignStudio({
           </button>
         </div>
         {!dryRun && (
-          <p className="text-[11px] text-emerald-100/80">
+          <p className="text-[11px] text-primary">
             {isFa ? (
               <>
                 ویرایش فقط در <bdi dir="ltr" className="font-mono">Git worktree</bdi> ایزوله انجام می‌شود؛
@@ -642,7 +642,7 @@ export default function FrontendRedesignStudio({
             <div
               role="group"
               aria-label={copy.profileLabel}
-              className="inline-flex flex-wrap rounded-full border border-white/10 bg-black/30 p-0.5"
+              className="inline-flex flex-wrap rounded-full border border-border-subtle bg-canvas p-0.5"
             >
               {(["auto", "fast", "deep"] as const).map((profile) => (
                 <button
@@ -653,7 +653,7 @@ export default function FrontendRedesignStudio({
                   className={cn(
                     "rounded-full px-2.5 py-1 font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300",
                     modelProfile === profile
-                      ? "bg-cyan-300 text-black"
+                      ? "bg-primary text-primary-foreground"
                       : "text-ink-muted hover:text-ink-primary"
                   )}
                 >
@@ -684,7 +684,7 @@ export default function FrontendRedesignStudio({
             value={targetSlice}
             onChange={(event) => setTargetSlice(event.target.value)}
             placeholder="components/overview"
-            className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-2.5 font-mono text-xs text-ink-primary placeholder:text-ink-muted focus:border-emerald-400/60 focus:outline-none"
+            className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-2.5 font-mono text-xs text-ink-primary placeholder:text-ink-muted focus:border-emerald-400/60 focus:outline-none"
           />
         </div>
         <div className="min-w-0 flex-1">
@@ -697,14 +697,14 @@ export default function FrontendRedesignStudio({
             value={goal}
             onChange={(event) => setGoal(event.target.value)}
             placeholder={copy.goalPlaceholder}
-            className="h-9 w-full rounded-lg border border-white/10 bg-black/30 px-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-emerald-400/60 focus:outline-none"
+            className="h-9 w-full rounded-lg border border-border-subtle bg-canvas px-2.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-emerald-400/60 focus:outline-none"
           />
         </div>
         <button
           type="button"
           disabled={busy !== null || !targetSlice.trim()}
           onClick={() => void handleLaunch()}
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-400/90 px-3.5 font-mono text-xs font-semibold text-black transition-colors hover:bg-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg bg-primary px-3.5 font-mono text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Rocket className="h-3.5 w-3.5" aria-hidden="true" />
           {busy === "launch" ? copy.starting : copy.launch}
@@ -717,8 +717,8 @@ export default function FrontendRedesignStudio({
           className={cn(
             "mt-2 rounded-lg border px-2.5 py-1.5 text-xs",
             notice.tone === "success"
-              ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-100"
-              : "border-red-400/25 bg-red-400/10 text-red-100"
+              ? "border-emerald-400/25 bg-emerald-400/10 text-primary"
+              : "border-red-400/25 bg-red-400/10 text-accent-danger"
           )}
         >
           {notice.text}
@@ -727,7 +727,7 @@ export default function FrontendRedesignStudio({
 
       {/* Live 8-stage timeline */}
       {run && (
-        <div className="mt-3 rounded-lg border border-white/[0.07] bg-black/20 p-2.5">
+        <div className="mt-3 rounded-lg border border-border-subtle bg-canvas p-2.5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-medium text-ink-primary">
               {copy.run}{" "}
@@ -746,10 +746,10 @@ export default function FrontendRedesignStudio({
                 className={cn(
                   "flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px]",
                   stage.status === "complete"
-                    ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-100"
+                    ? "border-emerald-400/25 bg-emerald-400/10 text-primary"
                     : stage.status === "active"
-                      ? "border-cyan-400/30 bg-cyan-400/10 text-cyan-100"
-                      : "border-white/[0.07] text-ink-muted"
+                      ? "border-cyan-400/30 bg-cyan-400/10 text-primary"
+                      : "border-border-subtle text-ink-muted"
                 )}
               >
                 {stage.status === "complete" ? (
@@ -774,7 +774,7 @@ export default function FrontendRedesignStudio({
               ))}
             </ul>
           )}
-          {run.error && <p dir="auto" className="mt-2 text-xs text-red-200">{run.error}</p>}
+          {run.error && <p dir="auto" className="mt-2 text-xs text-accent-danger">{run.error}</p>}
         </div>
       )}
 
@@ -782,7 +782,7 @@ export default function FrontendRedesignStudio({
       {run && pendingApproval && (
         <div className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/[0.06] p-3" aria-labelledby="redesign-hitl-title">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 id="redesign-hitl-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-100">
+            <h3 id="redesign-hitl-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent-warning">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               {copy.reviewTitle}
             </h3>
@@ -791,8 +791,8 @@ export default function FrontendRedesignStudio({
                 className={cn(
                   "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
                   run.mode === "live_edit"
-                    ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
-                    : "border-cyan-400/30 bg-cyan-400/10 text-cyan-200"
+                    ? "border-emerald-400/30 bg-emerald-400/10 text-primary"
+                    : "border-cyan-400/30 bg-cyan-400/10 text-primary"
                 )}
               >
                 {run.mode === "live_edit" ? (
@@ -810,10 +810,10 @@ export default function FrontendRedesignStudio({
                 className={cn(
                   "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
                   run.propsContractLocked === true
-                    ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                    ? "border-emerald-400/30 bg-emerald-400/10 text-primary"
                     : run.propsContractLocked === false
-                      ? "border-red-400/30 bg-red-400/10 text-red-200"
-                      : "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                      ? "border-red-400/30 bg-red-400/10 text-accent-danger"
+                      : "border-amber-400/30 bg-amber-400/10 text-accent-warning"
                 )}
               >
                 {isFa ? "قرارداد " : ""}
@@ -829,8 +829,8 @@ export default function FrontendRedesignStudio({
                 className={cn(
                   "rounded-full border px-1.5 py-0.5 font-mono text-[9px]",
                   run.wcagViolations === 0
-                    ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
-                    : "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                    ? "border-emerald-400/30 bg-emerald-400/10 text-primary"
+                    : "border-amber-400/30 bg-amber-400/10 text-accent-warning"
                 )}
               >
                 <bdi dir="ltr" className="font-mono">WCAG 2.2 AA</bdi>:{" "}
@@ -871,8 +871,8 @@ export default function FrontendRedesignStudio({
             </div>
           </dl>
 
-          <details className="mt-2 rounded-md border border-white/[0.07] bg-black/25">
-            <summary className="cursor-pointer px-2.5 py-2 font-mono text-[11px] text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
+          <details className="mt-2 rounded-md border border-border-subtle bg-canvas">
+            <summary className="cursor-pointer px-2.5 py-2 font-mono text-[11px] text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
               {isFa ? (
                 <>تفاوت یکپارچهٔ <bdi dir="ltr">Diff</bdi></>
               ) : (
@@ -889,7 +889,7 @@ export default function FrontendRedesignStudio({
                 {run.changedFiles.map((file) => (
                   <li
                     key={file}
-                    className="max-w-full truncate rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                    className="max-w-full truncate rounded border border-border-subtle bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
                   >
                     {file}
                   </li>
@@ -899,7 +899,7 @@ export default function FrontendRedesignStudio({
             {run.diffPreview ? (
               <pre
                 dir="ltr"
-                className="max-h-80 overflow-auto border-t border-white/[0.07] p-2.5 font-mono text-[10px] leading-5 text-ink-primary"
+                className="max-h-80 overflow-auto border-t border-border-subtle p-2.5 font-mono text-[10px] leading-5 text-ink-primary"
                 aria-label={isFa ? "تفاوت یکپارچهٔ کد" : "Unified code diff"}
               >
                 {run.diffPreview.split("\n").map((line, index) => {
@@ -907,9 +907,9 @@ export default function FrontendRedesignStudio({
                   const lineClass = isHeader
                     ? "text-ink-muted"
                     : line.startsWith("+")
-                      ? "bg-emerald-400/[0.08] text-emerald-200"
+                      ? "bg-emerald-400/[0.08] text-primary"
                       : line.startsWith("-")
-                        ? "bg-rose-400/[0.08] text-rose-200"
+                        ? "bg-rose-400/[0.08] text-accent-danger"
                         : "text-ink-primary";
                   return (
                     <span key={index} className={cn("block min-w-max", lineClass)}>
@@ -946,7 +946,7 @@ export default function FrontendRedesignStudio({
                   ].map((frame) => (
                     <div
                       key={frame.label}
-                      className="overflow-hidden rounded-md border border-white/[0.07] bg-black/25"
+                      className="overflow-hidden rounded-md border border-border-subtle bg-canvas"
                     >
                       <p className="px-2 py-1 font-mono text-[9px] uppercase tracking-wider text-ink-muted">
                         {frame.label}
@@ -967,7 +967,7 @@ export default function FrontendRedesignStudio({
                   ))}
                 </div>
               ) : (
-                <div className="rounded-md border border-white/[0.07] bg-black/25 px-2.5 py-2">
+                <div className="rounded-md border border-border-subtle bg-canvas px-2.5 py-2">
                   <p className="text-[11px] text-ink-muted">
                     {preview.captureMode === "static_diff_only"
                       ? copy.staticDiff
@@ -989,11 +989,11 @@ export default function FrontendRedesignStudio({
 
           {run.toolParams !== null && run.toolParams !== undefined && (
             <details className="mt-2">
-              <summary className="cursor-pointer font-mono text-[11px] text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
+              <summary className="cursor-pointer font-mono text-[11px] text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
                 {copy.rawParams}{" "}
                 (<bdi dir="ltr">{copy.json}</bdi>)
               </summary>
-              <pre dir="ltr" className="mt-1 max-h-48 overflow-auto rounded-md border border-white/[0.07] bg-black/40 p-2 font-mono text-[10px] leading-4 text-ink-primary">
+              <pre dir="ltr" className="mt-1 max-h-48 overflow-auto rounded-md border border-border-subtle bg-canvas p-2 font-mono text-[10px] leading-4 text-ink-primary">
                 {JSON.stringify(run.toolParams, null, 2)}
               </pre>
             </details>
@@ -1004,7 +1004,7 @@ export default function FrontendRedesignStudio({
               type="button"
               disabled={busy !== null}
               onClick={() => void handleApprove()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-400/90 px-3.5 font-mono text-xs font-semibold text-black transition-colors hover:bg-emerald-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 font-mono text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               {busy === "approve" ? copy.approving : copy.approve}
@@ -1013,7 +1013,7 @@ export default function FrontendRedesignStudio({
               type="button"
               disabled={busy !== null}
               onClick={() => void handleRollback()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-red-400/40 bg-red-400/10 px-3.5 font-mono text-xs font-semibold text-red-100 transition-colors hover:bg-red-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-red-400/40 bg-red-400/10 px-3.5 font-mono text-xs font-semibold text-accent-danger transition-colors hover:bg-red-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
               {busy === "rollback" ? copy.rollingBack : copy.rollback}
@@ -1029,7 +1029,7 @@ export default function FrontendRedesignStudio({
           aria-labelledby="redesign-blocked-title"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 id="redesign-blocked-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-100">
+            <h3 id="redesign-blocked-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent-danger">
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
               {copy.blockedDiagnostic}
             </h3>
@@ -1037,7 +1037,7 @@ export default function FrontendRedesignStudio({
               type="button"
               disabled={busy !== null}
               onClick={() => void handleRollback()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-400/10 px-3.5 font-mono text-xs font-semibold text-rose-100 transition-colors hover:bg-rose-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-400/10 px-3.5 font-mono text-xs font-semibold text-accent-danger transition-colors hover:bg-rose-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
               {busy === "rollback" ? copy.rollingBack : copy.blockedCleanUp}
@@ -1046,7 +1046,7 @@ export default function FrontendRedesignStudio({
           {run.failureReason && (
             <pre
               dir={dirForFailureReason(run.failureReason)}
-              className="mt-2 max-h-48 overflow-auto rounded-md border border-rose-400/25 bg-black/30 p-2 font-mono text-[11px] leading-5 text-rose-100"
+              className="mt-2 max-h-48 overflow-auto rounded-md border border-rose-400/25 bg-canvas p-2 font-mono text-[11px] leading-5 text-accent-danger"
             >
               {run.failureReason}
             </pre>
@@ -1059,7 +1059,7 @@ export default function FrontendRedesignStudio({
           className="mt-3 rounded-lg border border-cyan-400/25 bg-cyan-400/[0.05] p-3"
           aria-labelledby="redesign-actions-title"
         >
-          <h3 id="redesign-actions-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-100">
+          <h3 id="redesign-actions-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             {copy.actionsTitle}
           </h3>
@@ -1068,7 +1068,7 @@ export default function FrontendRedesignStudio({
               type="button"
               disabled={busy !== null}
               onClick={() => void handleStartPreview()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-cyan-400/90 px-3.5 font-mono text-xs font-semibold text-black transition-colors hover:bg-cyan-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 font-mono text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
               {busy === "preview-start" ? copy.starting : copy.startPreview}
@@ -1079,7 +1079,7 @@ export default function FrontendRedesignStudio({
                   href={previewUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3.5 font-mono text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3.5 font-mono text-xs font-semibold text-primary transition-colors hover:bg-cyan-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   {copy.previewOpen}
@@ -1088,7 +1088,7 @@ export default function FrontendRedesignStudio({
                   href="/"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
                 >
                   {copy.mainDashboard}
                 </a>
@@ -1096,7 +1096,7 @@ export default function FrontendRedesignStudio({
                   type="button"
                   disabled={busy !== null}
                   onClick={() => void handleStopPreview()}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-black/30 px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Square className="h-3.5 w-3.5" aria-hidden="true" />
                   {busy === "preview-stop" ? copy.stoppingPreview : copy.stopPreview}
@@ -1113,15 +1113,15 @@ export default function FrontendRedesignStudio({
                 className={cn(
                   "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 font-mono text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50",
                   applyArmed
-                    ? "bg-amber-400 text-black hover:bg-amber-300 focus-visible:ring-amber-300"
-                    : "bg-emerald-400/90 text-black hover:bg-emerald-300 focus-visible:ring-emerald-300"
+                    ? "bg-accent-warning text-primary-foreground hover:opacity-90 focus-visible:ring-amber-300"
+                    : "bg-primary text-primary-foreground hover:opacity-90 focus-visible:ring-emerald-300"
                 )}
               >
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 {busy === "apply" ? copy.applyStarted : applyArmed ? copy.applyArmed : copy.apply}
               </button>
               {applyArmed && (
-                <span className="text-[11px] text-amber-200">{copy.applyConfirm}</span>
+                <span className="text-[11px] text-accent-warning">{copy.applyConfirm}</span>
               )}
             </div>
           )}
@@ -1134,16 +1134,16 @@ export default function FrontendRedesignStudio({
           role="status"
           aria-labelledby="redesign-applied-title"
         >
-          <h3 id="redesign-applied-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-100">
+          <h3 id="redesign-applied-title" className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
             {copy.appliedBanner}
           </h3>
           {run.applyResult?.mergeCommit && (
-            <p className="mt-1 font-mono text-[11px] text-emerald-200">
+            <p className="mt-1 font-mono text-[11px] text-primary">
               <bdi dir="ltr">{mergeCommitShort}</bdi>
             </p>
           )}
-          <p className="mt-1 text-[11px] text-emerald-100/80">
+          <p className="mt-1 text-[11px] text-primary">
             {isFa ? "بازسازی: " : "rebuilt: "}
             {run.applyResult?.rebuilt ? (isFa ? "بله" : "yes") : (isFa ? "خیر" : "no")}{" "}
             {isFa ? "· ریاستارت: " : "· restarted: "}

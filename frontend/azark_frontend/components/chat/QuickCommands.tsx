@@ -235,14 +235,14 @@ export default function QuickCommands({
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary transition-colors hover:border-[#34D399]/45 hover:text-[#34D399] cursor-pointer"
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-primary cursor-pointer"
         >
           {open ? "Hide" : "Show"}
         </button>
       </div>
 
       {open && (
-        <div className="space-y-2.5 rounded-xl border border-border-subtle bg-[#101012] p-3">
+        <div className="space-y-2.5 rounded-xl border border-border-subtle bg-surface p-3">
           <ol className="grid gap-1 border-b border-border-subtle pb-2 font-sans text-[11px] leading-4 text-ink-muted sm:grid-cols-3 sm:gap-2">
             <li>1. Write a clear English verb + target.</li>
             <li>2. Read-only tools run directly.</li>
@@ -259,8 +259,8 @@ export default function QuickCommands({
                 className={
                   "rounded-full border px-2.5 py-1 font-mono text-[10px] transition-colors cursor-pointer " +
                   (activeCategory === category
-                    ? "border-[#34D399]/45 bg-[#34D399]/10 text-[#34D399]"
-                    : "border-border-subtle bg-[#0A0A0C] text-ink-muted hover:text-ink-primary")
+                    ? "border-primary/45 bg-primary/10 text-primary"
+                    : "border-border-subtle bg-canvas text-ink-muted hover:text-ink-primary")
                 }
               >
                 {category}
@@ -275,7 +275,7 @@ export default function QuickCommands({
                 type="button"
                 dir="ltr"
                 onClick={() => onSelectCommand(command.prompt)}
-                className="group rounded-lg border border-border-subtle bg-[#0A0A0C] p-2.5 text-left transition-colors hover:border-[#34D399]/45 hover:bg-[#141416] cursor-pointer"
+                className="group rounded-lg border border-border-subtle bg-canvas p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-surface cursor-pointer"
               >
                 <span className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                   <span className="font-sans text-xs font-medium text-ink-primary">

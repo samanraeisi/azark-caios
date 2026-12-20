@@ -49,7 +49,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
     <div
       role="status"
       aria-live="polite"
-      className="relative shrink-0 overflow-hidden border-b border-border-subtle bg-[#0A0A0C] px-4 py-2.5"
+      className="relative shrink-0 overflow-hidden border-b border-border-subtle bg-canvas px-4 py-2.5"
     >
       {/* Hairline progress rail */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-border-subtle">
@@ -57,8 +57,8 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
           className={cn(
             "h-full transition-[width] duration-150 ease-out",
             isSpeaking
-              ? "bg-gradient-to-r from-[#34D399] via-[#22D3EE] to-[#34D399]"
-              : "w-1/3 animate-pulse bg-[#22D3EE]/70"
+              ? "bg-gradient-to-r from-primary via-primary to-primary"
+              : "w-1/3 animate-pulse bg-primary/70"
           )}
           style={isSpeaking ? { width: `${progressPct}%` } : undefined}
         />
@@ -67,7 +67,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Start: SVG Dot-Matrix Emblem + Utterance Telemetry */}
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-[#121214]">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface">
             <Matrix
               rows={7}
               cols={7}
@@ -86,7 +86,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
               <span
                 className={cn(
                   "font-semibold uppercase tracking-wider",
-                  isSpeaking ? "text-[#34D399]" : "text-[#22D3EE]"
+                  isSpeaking ? "text-primary" : "text-primary"
                 )}
               >
                 {isSpeaking
@@ -99,7 +99,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
               </span>
               <span
                 dir="ltr"
-                className="rounded border border-border-subtle bg-[#121214] px-1.5 py-0.5 text-[9px] text-ink-muted"
+                className="rounded border border-border-subtle bg-surface px-1.5 py-0.5 text-[9px] text-ink-muted"
               >
                 {formatEngineLabel(playback.provider, playback.model, playback.lang)}
               </span>
@@ -123,7 +123,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
         </div>
 
         {/* Center: HiDPI Canvas 2D Live Waveform */}
-        <div className="hidden w-48 shrink-0 rounded-md border border-border-subtle bg-[#121214] px-2.5 py-1 @xl/workspace:block @3xl/workspace:w-64">
+        <div className="hidden w-48 shrink-0 rounded-md border border-border-subtle bg-surface px-2.5 py-1 @xl/workspace:block @3xl/workspace:w-64">
           <LiveWaveform
             active={isSpeaking}
             processing={!isSpeaking}
@@ -144,7 +144,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
             type="button"
             onClick={() => voiceController.cycleSpeed()}
             title={isFa ? "تغییر سرعت پخش" : "Cycle playback speed"}
-            className="h-7 rounded-md border border-border-subtle bg-[#121214] px-2 text-ink-secondary transition-colors hover:border-[#22D3EE]/50 hover:text-[#22D3EE] tabular-nums cursor-pointer"
+            className="h-7 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/50 hover:text-primary tabular-nums cursor-pointer"
           >
             {playback.speed.toFixed(2).replace(/\.00$/, ".0")}x
           </button>
@@ -152,7 +152,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
             type="button"
             onClick={() => voiceController.stop()}
             aria-label={isFa ? "توقف پخش صدا" : "Stop speaking"}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-[#F87171]/40 bg-[#F87171]/10 px-2.5 text-[#F87171] transition-colors hover:bg-[#F87171]/20 cursor-pointer"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-accent-danger/40 bg-accent-danger/10 px-2.5 text-accent-danger transition-colors hover:bg-accent-danger/20 cursor-pointer"
           >
             <Square className="h-2.5 w-2.5 fill-current" />
             <span>{isFa ? "توقف" : "Stop"}</span>

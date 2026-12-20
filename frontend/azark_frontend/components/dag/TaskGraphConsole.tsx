@@ -553,10 +553,10 @@ export default function TaskGraphConsole({
 
   return (
     <div className="@container/graph flex h-full min-h-0 flex-col bg-surface text-ink-primary">
-      <div className="border-b border-border-subtle bg-[#121214]">
+      <div className="border-b border-border-subtle bg-surface">
         <div className={cn("flex flex-wrap items-center gap-2", compact ? "px-3 py-2" : "px-3.5 py-2.5")}>
-          <LayoutDashboard className="h-4 w-4 shrink-0 text-[#34D399]" />
-          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#34D399]">
+          <LayoutDashboard className="h-4 w-4 shrink-0 text-primary" />
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-primary">
             {isFa ? "گراف وظایف اپراتور" : "OPERATOR TASK GRAPH"}
           </span>
           {graphState && (
@@ -569,7 +569,7 @@ export default function TaskGraphConsole({
           </span>
 
           <div className="ms-auto flex flex-wrap items-center gap-1.5">
-            <div className="flex items-center rounded-md border border-border-subtle bg-[#0A0A0C] p-0.5 font-mono text-[9px]">
+            <div className="flex items-center rounded-md border border-border-subtle bg-canvas p-0.5 font-mono text-[9px]">
               <button
                 type="button"
                 onClick={() => {
@@ -579,7 +579,7 @@ export default function TaskGraphConsole({
                 className={cn(
                   "rounded px-2 py-1 uppercase transition-colors cursor-pointer",
                   sourceMode === "missions"
-                    ? "bg-[#34D399]/15 text-[#34D399]"
+                    ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
                 )}
               >
@@ -595,7 +595,7 @@ export default function TaskGraphConsole({
                 className={cn(
                   "rounded px-2 py-1 uppercase transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
                   sourceMode === "dag"
-                    ? "bg-[#34D399]/15 text-[#34D399]"
+                    ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
                 )}
               >
@@ -603,7 +603,7 @@ export default function TaskGraphConsole({
               </button>
             </div>
 
-            <div className="flex items-center rounded-md border border-border-subtle bg-[#0A0A0C] p-0.5">
+            <div className="flex items-center rounded-md border border-border-subtle bg-canvas p-0.5">
               <button
                 type="button"
                 onClick={() => setDirection("LR")}
@@ -612,7 +612,7 @@ export default function TaskGraphConsole({
                 className={cn(
                   "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-colors cursor-pointer",
                   direction === "LR"
-                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
                 )}
               >
@@ -627,7 +627,7 @@ export default function TaskGraphConsole({
                 className={cn(
                   "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-colors cursor-pointer",
                   direction === "TB"
-                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
                 )}
               >
@@ -658,7 +658,7 @@ export default function TaskGraphConsole({
                 value={selectedTaskId ?? ""}
                 onChange={(event) => handleMissionChange(event.target.value)}
                 aria-label={isFa ? "انتخاب مأموریت" : "Select mission"}
-                className="h-7 min-w-[220px] max-w-full flex-1 rounded-md border border-border-subtle bg-[#0A0A0C] px-2 font-mono text-[10px] text-ink-primary outline-none hover:border-[#34D399]/45 focus:border-[#34D399]/60 sm:max-w-[460px]"
+                className="h-7 min-w-[220px] max-w-full flex-1 rounded-md border border-border-subtle bg-canvas px-2 font-mono text-[10px] text-ink-primary outline-none hover:border-primary/45 focus:border-primary/60 sm:max-w-[460px]"
               >
                 {missions.length === 0 && (
                   <option value="">
@@ -685,7 +685,7 @@ export default function TaskGraphConsole({
             </>
           ) : (
             <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10px] text-ink-muted">
-              <Network className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <Network className="h-3.5 w-3.5 text-primary" />
               <span>{isFa ? "طرح DAG فعال" : "ACTIVE DAG PLAN"}</span>
               {activeDag && (
                 <span dir="ltr" className="text-ink-secondary tabular-nums">
@@ -721,13 +721,13 @@ export default function TaskGraphConsole({
       <div className="flex min-h-0 flex-1 flex-col @2xl/graph:flex-row">
         <div
           className={cn(
-            "relative min-h-[300px] flex-1 overflow-hidden bg-[#0A0A0C]",
+            "relative min-h-[300px] flex-1 overflow-hidden bg-canvas",
             compact ? "min-h-[280px]" : "min-h-[360px]"
           )}
         >
           {isLayouting && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0A0A0C]/40">
-              <div className="inline-flex items-center gap-2 rounded-md border border-[#34D399]/30 bg-[#121214] px-3 py-1.5 font-mono text-[10px] text-[#34D399]">
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-canvas/40">
+              <div className="inline-flex items-center gap-2 rounded-md border border-primary/30 bg-surface px-3 py-1.5 font-mono text-[10px] text-primary">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {isFa ? "چیدمان ELK..." : "ELK LAYOUT..."}
               </div>
@@ -736,7 +736,7 @@ export default function TaskGraphConsole({
 
           {isLoading && !graph ? (
             <div className="flex h-full min-h-[280px] items-center justify-center font-mono text-xs text-ink-secondary">
-              <RefreshCw className="me-2 h-4 w-4 animate-spin text-[#38BDF8]" />
+              <RefreshCw className="me-2 h-4 w-4 animate-spin text-primary" />
               {isFa ? "همگام‌سازی گراف وظایف..." : "SYNCING OPERATOR TASK GRAPH..."}
             </div>
           ) : flowNodes.length > 0 ? (
@@ -766,7 +766,7 @@ export default function TaskGraphConsole({
                 position="bottom-left"
                 showInteractive={false}
                 style={{ backgroundColor: "#121214", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "6px" }}
-                className="[&>button]:!border-white/10 [&>button]:!bg-[#18181B] [&>button]:!fill-[#EDEDEF] hover:[&>button]:!bg-[#27272A]"
+                className="[&>button]:!border-border-subtle [&>button]:!bg-surface-elevated [&>button]:!fill-[#EDEDEF] hover:[&>button]:!bg-surface"
               />
               {!compact && (
                 <MiniMap
@@ -813,7 +813,7 @@ export default function TaskGraphConsole({
 
         <aside
           className={cn(
-            "flex min-h-0 shrink-0 flex-col border-t border-border-subtle bg-[#0E0E11] @2xl/graph:border-s @2xl/graph:border-t-0",
+            "flex min-h-0 shrink-0 flex-col border-t border-border-subtle bg-canvas @2xl/graph:border-s @2xl/graph:border-t-0",
             compact ? "w-full @2xl/graph:w-[300px]" : "w-full @2xl/graph:w-[350px]"
           )}
         >
@@ -833,7 +833,7 @@ export default function TaskGraphConsole({
             <>
               <div className="flex items-start justify-between gap-2 border-b border-border-subtle px-3 py-2.5">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-wider text-[#38BDF8]">
+                  <div className="flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-wider text-primary">
                     <ShieldCheck className="h-3.5 w-3.5" />
                     <span>{isFa ? "بازرس گره" : "NODE INSPECTOR"}</span>
                   </div>
@@ -848,7 +848,7 @@ export default function TaskGraphConsole({
                   type="button"
                   onClick={() => setSelectedNodeId(null)}
                   aria-label="Close node inspector"
-                  className="rounded p-1 text-ink-muted hover:bg-white/10 hover:text-ink-primary cursor-pointer"
+                  className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -859,7 +859,7 @@ export default function TaskGraphConsole({
                   <StatusBadge tone={taskStateTone(selectedNode.data.status)} className="text-[9px]">
                     {selectedNode.data.status}
                   </StatusBadge>
-                  <span className="rounded border border-border-subtle bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-secondary">
+                  <span className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-secondary">
                     {selectedNode.data.kind}
                   </span>
                   {selectedNode.data.riskLevel && (
@@ -881,7 +881,7 @@ export default function TaskGraphConsole({
                   </div>
                   <pre
                     dir="ltr"
-                    className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-[#0A0A0C] p-2.5 text-[10px] leading-4 text-ink-secondary"
+                    className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-canvas p-2.5 text-[10px] leading-4 text-ink-secondary"
                   >
                     {JSON.stringify(
                       {
@@ -908,7 +908,7 @@ export default function TaskGraphConsole({
                       setShowMissionInspector(true);
                       onSelectTaskForInspector?.(selectedTask);
                     }}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#34D399]/35 bg-[#34D399]/10 px-2.5 py-1.5 font-mono text-[10px] text-[#34D399] transition-colors hover:bg-[#34D399]/20 cursor-pointer"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-primary/35 bg-primary/10 px-2.5 py-1.5 font-mono text-[10px] text-primary transition-colors hover:bg-primary/20 cursor-pointer"
                   >
                     <LayoutDashboard className="h-3.5 w-3.5" />
                     {isFa ? "بازرسی کامل مأموریت" : "Inspect full mission"}

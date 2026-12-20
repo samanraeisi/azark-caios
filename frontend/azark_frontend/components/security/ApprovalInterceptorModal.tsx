@@ -130,9 +130,9 @@ export default function ApprovalInterceptorModal({
       aria-modal="true"
       aria-labelledby="azark-approval-modal-title"
       dir={isFa ? "rtl" : "ltr"}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A0A0C]/85 p-4 transition-opacity duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-4 transition-opacity duration-150"
     >
-      <div className="azark-edge-mark azark-approval-dialog relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-accent/35 bg-[#121214] text-[#EDEDEF] shadow-2xl">
+      <div className="azark-edge-mark azark-approval-dialog relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-accent/35 bg-surface text-foreground shadow-2xl">
         <div className="flex items-center justify-between border-b border-amber-400/30 bg-amber-400/[0.06] px-6 py-4">
           <div className="flex items-center gap-3">
             <div className="rounded-sm border border-amber-400/40 bg-amber-400/10 p-2 text-amber-300">
@@ -142,7 +142,7 @@ export default function ApprovalInterceptorModal({
               <div className="flex flex-wrap items-center gap-2">
                 <h3
                   id="azark-approval-modal-title"
-                  className="text-base font-bold tracking-wide text-amber-200"
+                  className="text-base font-bold tracking-wide text-accent-warning"
                 >
                   {isFa ? "نیازمند تأیید انسانی مالک (گیت سیاست)" : "HUMAN-IN-THE-LOOP AUTHORIZATION REQUIRED"}
                 </h3>
@@ -185,17 +185,17 @@ export default function ApprovalInterceptorModal({
             />
           )}
 
-          <div className="grid grid-cols-1 gap-3 border border-border-subtle bg-[#0A0A0C] p-3.5 text-xs sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 border border-border-subtle bg-canvas p-3.5 text-xs sm:grid-cols-3">
             <div>
               <span className="mb-1 block text-ink-muted">{isFa ? "ابزار هدف" : "Target Tool"}</span>
-              <div dir="ltr" className="flex items-center gap-1.5 font-mono font-bold text-[#34D399]">
-                <Terminal className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+              <div dir="ltr" className="flex items-center gap-1.5 font-mono font-bold text-primary">
+                <Terminal className="h-3.5 w-3.5 shrink-0 text-primary" />
                 <span className="truncate">{request.tool_name}</span>
               </div>
             </div>
             <div>
               <span className="mb-1 block text-ink-muted">{isFa ? "مأموریت مرجع" : "Authoritative Task"}</span>
-              <div dir="ltr" className="truncate font-mono text-[#EDEDEF] tabular-nums" title={request.task_id}>
+              <div dir="ltr" className="truncate font-mono text-foreground tabular-nums" title={request.task_id}>
                 {request.task_id}
               </div>
             </div>
@@ -207,7 +207,7 @@ export default function ApprovalInterceptorModal({
                     ? "text-rose-400"
                     : expiryInfo.remainingMs < 60_000
                       ? "text-amber-300"
-                      : "text-[#34D399]"
+                      : "text-primary"
                 }`}
               >
                 <Clock className="h-3.5 w-3.5 shrink-0" />
@@ -219,28 +219,28 @@ export default function ApprovalInterceptorModal({
           </div>
 
           {request.tool_name === "atlas_run_experiment" && request.tool_arguments && (
-            <div className="grid grid-cols-2 gap-2 border border-white/10 bg-[#0A0A0C] p-3 font-sans text-xs sm:grid-cols-4 tabular-nums">
+            <div className="grid grid-cols-2 gap-2 border border-border-subtle bg-canvas p-3 font-sans text-xs sm:grid-cols-4 tabular-nums">
               <div>
                 <span className="block text-[10px] text-ink-secondary">{isFa ? "مجموعه‌داده" : "DATASET"}</span>
-                <span dir="ltr" className="block truncate font-mono text-[#EDEDEF]">
+                <span dir="ltr" className="block truncate font-mono text-foreground">
                   {String(request.tool_arguments.dataset_path ?? "--")}
                 </span>
               </div>
               <div>
                 <span className="block text-[10px] text-ink-secondary">{isFa ? "ستون هدف" : "TARGET"}</span>
-                <span dir="ltr" className="font-mono font-semibold text-[#34D399]">
+                <span dir="ltr" className="font-mono font-semibold text-primary">
                   {String(request.tool_arguments.target_column ?? "--")}
                 </span>
               </div>
               <div>
                 <span className="block text-[10px] text-ink-secondary">{isFa ? "موتور اجرا" : "ENGINE"}</span>
-                <span dir="ltr" className="font-mono text-[#EDEDEF]">
+                <span dir="ltr" className="font-mono text-foreground">
                   {String(request.tool_arguments.engine_mode ?? "autogluon_cpu")}
                 </span>
               </div>
               <div>
                 <span className="block text-[10px] text-ink-secondary">{isFa ? "محدودیت سندباکس" : "SANDBOX CAP"}</span>
-                <span dir="ltr" className="font-mono text-[#EDEDEF]">
+                <span dir="ltr" className="font-mono text-foreground">
                   {String(request.tool_arguments.max_ram_mib ?? 3072)} MiB · {isFa ? "بدون شبکه" : "net:none"}
                 </span>
               </div>
@@ -259,20 +259,20 @@ export default function ApprovalInterceptorModal({
             </div>
             <pre
               dir="ltr"
-              className="max-h-40 select-all overflow-x-auto border border-border-subtle bg-[#0A0A0C] p-3 text-left font-mono text-xs text-[#34D399]/90"
+              className="max-h-40 select-all overflow-x-auto border border-border-subtle bg-canvas p-3 text-left font-mono text-xs text-primary/90"
             >
               {JSON.stringify(request.tool_arguments ?? {}, null, 2)}
             </pre>
           </div>
 
-          <div className="flex items-center justify-between gap-3 border border-border-subtle bg-[#0A0A0C] p-3 text-[11px]">
+          <div className="flex items-center justify-between gap-3 border border-border-subtle bg-canvas p-3 text-[11px]">
             <div className="flex items-center gap-2 text-ink-secondary">
-              <Fingerprint className="h-4 w-4 shrink-0 text-[#34D399]" />
+              <Fingerprint className="h-4 w-4 shrink-0 text-primary" />
               <span>{isFa ? "اثرانگشت رمزنگاری عملیات" : "Action Fingerprint"}</span>
             </div>
             <div
               dir="ltr"
-              className="max-w-[280px] truncate font-mono text-[#EDEDEF] tabular-nums"
+              className="max-w-[280px] truncate font-mono text-foreground tabular-nums"
               title={request.action_fingerprint}
             >
               {request.action_fingerprint}
@@ -304,9 +304,9 @@ export default function ApprovalInterceptorModal({
                 type="checkbox"
                 checked={criticalConfirmed}
                 onChange={(e) => setCriticalConfirmed(e.target.checked)}
-                className="mt-0.5 border-amber-500/50 bg-[#0A0A0C] text-amber-500 focus:ring-0"
+                className="mt-0.5 border-amber-500/50 bg-canvas text-amber-500 focus:ring-0"
               />
-              <span className="text-xs leading-relaxed text-amber-200/90">
+              <span className="text-xs leading-relaxed text-accent-warning">
                 {isFa
                   ? "پارامترهای دقیق بالا را بررسی کرده‌ام و مجوز اجرای این عملیات حساس را صادر می‌کنم."
                   : "I have inspected the exact JSON arguments above and authorize executing this elevated operation."}
@@ -315,7 +315,7 @@ export default function ApprovalInterceptorModal({
           )}
         </div>
 
-        <div className="azark-approval-footer flex flex-col gap-3 border-t border-border-subtle bg-[#0A0A0C] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <div className="azark-approval-footer flex flex-col gap-3 border-t border-border-subtle bg-canvas px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <div className="flex items-center gap-1.5 font-sans text-[11px] text-ink-secondary tabular-nums">
             <Clock className="h-3.5 w-3.5 shrink-0" />
             <span>

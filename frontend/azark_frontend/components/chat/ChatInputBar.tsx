@@ -371,7 +371,7 @@ const ChatInputBar = memo(function ChatInputBar({
   const scenarioCount = cycle?.scenarios.length ?? 0;
 
   return (
-    <div dir="ltr" className="min-w-0 shrink-0 border-t border-border-subtle/80 bg-[#0A0A0C]">
+    <div dir="ltr" className="min-w-0 shrink-0 border-t border-border-subtle/80 bg-canvas">
       <QuickCommands
         open={showQuickCommands}
         onToggle={() => setShowQuickCommands((open) => !open)}
@@ -383,7 +383,7 @@ const ChatInputBar = memo(function ChatInputBar({
           onClick={() => setShowPresets((prev) => !prev)}
           className="inline-flex items-center gap-1.5 hover:text-cyan-accent cursor-pointer"
         >
-          <Sparkles className="h-3 w-3 text-[#34D399]" />
+          <Sparkles className="h-3 w-3 text-primary" />
           <span>
             {showPresets
               ? "Hide live scenarios"
@@ -412,7 +412,7 @@ const ChatInputBar = memo(function ChatInputBar({
             className={cn(
               "rounded border px-1.5 py-0.5 transition-colors cursor-pointer",
               autoSendVoice
-                ? "border-[#34D399]/50 bg-[#34D399]/10 text-[#34D399]"
+                ? "border-primary/50 bg-primary/10 text-primary"
                 : "border-border-subtle bg-surface text-ink-muted hover:text-ink-primary"
             )}
           >
@@ -502,7 +502,7 @@ const ChatInputBar = memo(function ChatInputBar({
               {(cycle?.scenarios ?? []).map((sc) => (
                 <div
                   key={sc.id}
-                  className="group relative rounded-lg border border-border-subtle bg-[#121214] transition-colors hover:border-[#34D399]/45 hover:bg-[#18181B]"
+                  className="group relative rounded-lg border border-border-subtle bg-surface transition-colors hover:border-primary/45 hover:bg-surface-elevated"
                 >
                   <button
                     type="button"
@@ -553,7 +553,7 @@ const ChatInputBar = memo(function ChatInputBar({
       )}
 
       {voiceError && (
-        <div className="mx-auto mb-1.5 flex w-[calc(100%-2rem)] max-w-3xl items-center justify-between gap-2 rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 px-3 py-1.5 font-mono text-[11px] text-[#F87171]">
+        <div className="mx-auto mb-1.5 flex w-[calc(100%-2rem)] max-w-3xl items-center justify-between gap-2 rounded-lg border border-accent-danger/30 bg-accent-danger/10 px-3 py-1.5 font-mono text-[11px] text-accent-danger">
           <span className="truncate">{voiceError}</span>
           <button
             type="button"
@@ -567,8 +567,8 @@ const ChatInputBar = memo(function ChatInputBar({
       {(isRecording || isTranscribing) && (
         <div
           className={cn(
-            "mx-auto mb-1.5 flex w-[calc(100%-2rem)] max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border bg-[#121214] px-3.5 py-2 font-mono text-[11px]",
-            isRecording ? "border-[#F87171]/35" : "border-[#38BDF8]/35"
+            "mx-auto mb-1.5 flex w-[calc(100%-2rem)] max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface px-3.5 py-2 font-mono text-[11px]",
+            isRecording ? "border-accent-danger/35" : "border-primary/35"
           )}
         >
           <div className="flex items-center gap-2.5">
@@ -582,7 +582,7 @@ const ChatInputBar = memo(function ChatInputBar({
               inactiveColor="#27272A"
               ariaLabel={isRecording ? "Microphone listening matrix" : "Transcribing speech matrix"}
             />
-            <span className={cn("font-semibold", isRecording ? "text-[#F87171]" : "text-[#38BDF8]")}>
+            <span className={cn("font-semibold", isRecording ? "text-accent-danger" : "text-primary")}>
               {isRecording ? "LISTENING..." : "TRANSCRIBING..."}
             </span>
             {isRecording && (
@@ -612,7 +612,7 @@ const ChatInputBar = memo(function ChatInputBar({
             <button
               type="button"
               onClick={cancelVoiceRecording}
-              className="inline-flex items-center gap-1 rounded border border-border-subtle bg-[#121214] px-2 py-0.5 text-[10px] text-ink-secondary hover:border-[#F87171]/45 hover:text-[#F87171] cursor-pointer"
+              className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-0.5 text-[10px] text-ink-secondary hover:border-accent-danger/45 hover:text-accent-danger cursor-pointer"
             >
               <X className="h-3 w-3" />
               <span>Cancel (Esc)</span>
@@ -621,9 +621,9 @@ const ChatInputBar = memo(function ChatInputBar({
         </div>
       )}
       {queuedPrompts.length > 0 && (
-        <div className="mx-auto mb-1.5 w-[calc(100%-2rem)] max-w-3xl rounded-xl border border-[#34D399]/25 bg-[#121214] px-3 py-2">
+        <div className="mx-auto mb-1.5 w-[calc(100%-2rem)] max-w-3xl rounded-xl border border-primary/25 bg-surface px-3 py-2">
           <div className="mb-1.5 flex items-center justify-between gap-2 font-mono text-[10px]">
-            <span className="text-[#34D399]">
+            <span className="text-primary">
               {`Queued (${queuedPrompts.length})`}
             </span>
             <button
@@ -638,7 +638,7 @@ const ChatInputBar = memo(function ChatInputBar({
             {queuedPrompts.map((item, idx) => (
               <div
                 key={item.id}
-                className="flex items-center gap-2 rounded-md border border-border-subtle bg-[#0F0F11] px-2 py-1"
+                className="flex items-center gap-2 rounded-md border border-border-subtle bg-canvas px-2 py-1"
               >
                 <span className="w-4 shrink-0 font-mono text-[10px] text-ink-muted">{idx + 1}.</span>
                 <span dir="ltr" className="min-w-0 flex-1 truncate font-sans text-[11px] text-ink-secondary">
@@ -659,7 +659,7 @@ const ChatInputBar = memo(function ChatInputBar({
       )}
       <form
         onSubmit={handleSubmit}
-        className="mx-auto mb-3 mt-1 flex w-[calc(100%-2rem)] max-w-3xl min-w-0 items-end gap-2 rounded-2xl border border-white/12 bg-[#121214] p-2 shadow-lg transition-colors focus-within:border-[#34D399]/45"
+        className="mx-auto mb-3 mt-1 flex w-[calc(100%-2rem)] max-w-3xl min-w-0 items-end gap-2 rounded-2xl border border-border-strong bg-surface p-2 shadow-lg transition-colors focus-within:border-primary/45"
       >
         <textarea
           ref={promptInputRef}
@@ -675,7 +675,7 @@ const ChatInputBar = memo(function ChatInputBar({
           }}
           aria-label="Command instruction"
           placeholder="Write a clear command in English, or choose a Quick Command above..."
-          className="min-h-[40px] max-h-36 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 font-sans text-sm text-[#EDEDEF] placeholder:text-ink-muted focus:outline-none"
+          className="min-h-[40px] max-h-36 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 font-sans text-sm text-foreground placeholder:text-ink-muted focus:outline-none"
         />
         <button
           type="button"
@@ -686,10 +686,10 @@ const ChatInputBar = memo(function ChatInputBar({
           className={cn(
             "inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 font-mono text-xs font-semibold transition-colors cursor-pointer",
             isRecording
-              ? "border-[#F87171]/60 bg-[#F87171]/15 text-[#F87171]"
+              ? "border-accent-danger/60 bg-accent-danger/15 text-accent-danger"
               : isTranscribing
-              ? "border-[#38BDF8]/40 bg-[#38BDF8]/10 text-[#38BDF8] cursor-wait"
-              : "border-transparent bg-transparent text-ink-secondary hover:bg-[#18181B] hover:text-[#34D399]"
+              ? "border-primary/40 bg-primary/10 text-primary cursor-wait"
+              : "border-transparent bg-transparent text-ink-secondary hover:bg-surface-elevated hover:text-primary"
           )}
         >
           {isTranscribing ? (
@@ -711,10 +711,10 @@ const ChatInputBar = memo(function ChatInputBar({
           className={cn(
             "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer",
             !prompt.trim()
-              ? "border border-border-subtle bg-[#18181B] text-ink-muted cursor-not-allowed"
+              ? "border border-border-subtle bg-surface-elevated text-ink-muted cursor-not-allowed"
               : isSending
-              ? "border border-[#34D399]/45 bg-[#34D399]/15 text-[#34D399] hover:bg-[#34D399]/25"
-              : "bg-[#EDEDEF] text-[#0A0A0C] hover:bg-white"
+              ? "border border-primary/45 bg-primary/15 text-primary hover:bg-primary/25"
+              : "bg-[#EDEDEF] text-primary-foreground hover:bg-white"
           )}
         >
           {isSending && prompt.trim() ? (

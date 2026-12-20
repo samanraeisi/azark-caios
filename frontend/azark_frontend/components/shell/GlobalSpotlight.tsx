@@ -179,12 +179,12 @@ function scoreCodeNode(node: CodebaseNodeEntry, q: string): number {
 
 function renderNodeIcon(kind: string): React.ReactNode {
   if (kind === "FILE" || kind === "MODULE") {
-    return <FileCode2 className="h-3.5 w-3.5 text-[#34D399]" />;
+    return <FileCode2 className="h-3.5 w-3.5 text-primary" />;
   }
   if (kind === "ROUTE" || kind === "ENDPOINT") {
-    return <Route className="h-3.5 w-3.5 text-amber-accent" />;
+    return <Route className="h-3.5 w-3.5 text-accent-warning" />;
   }
-  return <Code2 className="h-3.5 w-3.5 text-[#38BDF8]" />;
+  return <Code2 className="h-3.5 w-3.5 text-accent-info" />;
 }
 
 function readLocalChatThreads(): StoredThreadEntry[] {
@@ -355,7 +355,7 @@ export default function GlobalSpotlight({
           title: th.title,
           subtitle: `${th.messageCount} ${th.messageCount === 1 ? "message" : "messages"}`,
           badge: "THREAD",
-          icon: <MessageSquare className="h-3.5 w-3.5 text-[#34D399]" />,
+          icon: <MessageSquare className="h-3.5 w-3.5 text-primary" />,
           onSelect: () => {
             onSelectTab("CHAT");
             window.dispatchEvent(
@@ -378,7 +378,7 @@ export default function GlobalSpotlight({
           title: isFa ? "شروع مکالمه جدید در Command Center" : "Start New Conversation",
           subtitle: "Command Center · @assistant-ui thread",
           badge: "ACTION",
-          icon: <MessageSquarePlus className="h-3.5 w-3.5 text-[#34D399]" />,
+          icon: <MessageSquarePlus className="h-3.5 w-3.5 text-primary" />,
           onSelect: () => {
             onSelectTab("CHAT");
             window.dispatchEvent(new CustomEvent("azark:spotlight:new-thread"));
@@ -391,7 +391,7 @@ export default function GlobalSpotlight({
           title: isFa ? "باز کردن هسته صوتی AZARK Brain" : "Open AZARK Brain Voice Core",
           subtitle: "Local Speaches STT/TTS · Realtime orb",
           badge: "VOICE",
-          icon: <AudioLines className="h-3.5 w-3.5 text-[#34D399]" />,
+          icon: <AudioLines className="h-3.5 w-3.5 text-primary" />,
           onSelect: () => {
             onSelectTab("CHAT");
             window.dispatchEvent(new CustomEvent("azark:spotlight:open-brain"));
@@ -406,7 +406,7 @@ export default function GlobalSpotlight({
                 title: isFa ? "باز کردن AZARK Code" : "Open AZARK Code",
                 subtitle: "AZARK Code terminal · Ctrl+`",
                 badge: "CODE",
-                icon: <Terminal className="h-3.5 w-3.5 text-[#34D399]" />,
+                icon: <Terminal className="h-3.5 w-3.5 text-primary" />,
                 onSelect: () => {
                   onToggleAzarkCode();
                   closeSpotlight();
@@ -558,7 +558,7 @@ export default function GlobalSpotlight({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.14 }}
           onClick={closeSpotlight}
-          className="fixed inset-0 z-50 flex items-start justify-center bg-[#0A0A0C]/75 px-4 pt-[10vh] backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--az-overlay-bg)] px-4 pt-[10vh] backdrop-blur-sm"
         >
           <motion.div
             role="dialog"
@@ -569,14 +569,14 @@ export default function GlobalSpotlight({
             exit={{ opacity: 0, y: -8, scale: 0.985 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             onClick={(ev) => ev.stopPropagation()}
-            className="flex max-h-[72vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#121214] text-[#EDEDEF] shadow-2xl"
+            className="flex max-h-[72vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border-strong bg-popover text-popover-foreground shadow-[var(--az-shadow-dialog)]"
           >
             {/* Search Input Header */}
-            <div className="flex items-center gap-3 border-b border-white/8 px-4 py-3">
+            <div className="flex items-center gap-3 border-b border-border-subtle px-4 py-3">
               {isLoadingCode ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#34D399]" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
               ) : (
-                <Search className="h-4 w-4 shrink-0 text-[#34D399]" />
+                <Search className="h-4 w-4 shrink-0 text-primary" />
               )}
               <input
                 ref={inputRef}
@@ -589,24 +589,25 @@ export default function GlobalSpotlight({
                     ? "جستجو در کدبیس (فایل، کلاس، تابع)، مکالمات یا اکشن‌های AZARK..."
                     : "Search codebase symbols, files, threads, or run OS actions..."
                 }
-                className="min-w-0 flex-1 bg-transparent font-sans text-sm text-[#EDEDEF] placeholder:text-ink-muted focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent font-sans text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="rounded p-1 text-ink-muted hover:bg-white/5 hover:text-[#EDEDEF] cursor-pointer"
+                  aria-label={isFa ? "پاک کردن جستجو" : "Clear search"}
+                  className="rounded p-1 text-muted-foreground hover:bg-surface-elevated hover:text-foreground cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
-              <kbd className="rounded border border-white/10 bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+              <kbd className="rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                 ESC
               </kbd>
             </div>
 
             {/* Scope Filter Pills + Memory Hook Indicator */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/6 bg-[#0E0E11] px-4 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-elevated px-4 py-2">
               <div className="flex flex-wrap items-center gap-1">
                 {scopes.map((s) => (
                   <button
@@ -614,15 +615,15 @@ export default function GlobalSpotlight({
                     type="button"
                     onClick={() => setScope(s.id)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-[10px] transition-colors cursor-pointer tabular-nums",
+                      "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono text-[10px] transition-colors cursor-pointer tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                       scope === s.id
-                        ? "border border-[#34D399]/40 bg-[#34D399]/14 text-[#EDEDEF]"
-                        : "border border-transparent text-ink-muted hover:bg-white/[0.04] hover:text-[#EDEDEF]"
+                        ? "border border-primary/45 bg-primary/14 text-foreground"
+                        : "border border-transparent text-muted-foreground hover:bg-surface hover:text-foreground"
                     )}
                   >
                     <span>{s.label}</span>
                     {s.count !== undefined && (
-                      <span className="text-[9px] text-[#34D399]">{s.count}</span>
+                      <span className="text-[9px] text-primary">{s.count}</span>
                     )}
                   </button>
                 ))}
@@ -630,9 +631,9 @@ export default function GlobalSpotlight({
 
               <span
                 title="Memory index hook will connect once the Memory backend milestone completes"
-                className="inline-flex items-center gap-1 rounded-md border border-white/6 bg-[#121214] px-2 py-0.5 font-mono text-[9px] text-ink-muted"
+                className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[9px] text-muted-foreground"
               >
-                <Brain className="h-2.5 w-2.5 text-ink-muted/80" />
+                <Brain className="h-2.5 w-2.5 text-muted-foreground" />
                 <span>{isFa ? "حافظه · به‌زودی" : "Memory · Hook ready"}</span>
               </span>
             </div>
@@ -640,15 +641,15 @@ export default function GlobalSpotlight({
             {/* Results List */}
             <div className="flex-1 overflow-y-auto p-2">
               {codeError && scope === "CODEBASE" && (
-                <div className="mb-2 rounded-lg border border-amber-accent/30 bg-amber-accent/10 px-3 py-2 font-mono text-[11px] text-amber-accent">
+                <div className="mb-2 rounded-lg border border-accent-warning/35 bg-accent-warning/10 px-3 py-2 font-mono text-[11px] text-accent-warning">
                   {codeError}
                 </div>
               )}
 
               {results.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-10 text-center">
-                  <Sparkles className="h-5 w-5 text-ink-muted/60" />
-                  <p className="mt-2 font-mono text-xs text-ink-muted">
+                  <Sparkles className="h-5 w-5 text-muted-foreground" />
+                  <p className="mt-2 font-mono text-xs text-muted-foreground">
                     {isFa ? "نتیجه‌ای یافت نشد." : "No matching codebase nodes, threads, or actions."}
                   </p>
                 </div>
@@ -663,22 +664,22 @@ export default function GlobalSpotlight({
                         onMouseEnter={() => setActiveIndex(idx)}
                         onClick={item.onSelect}
                         className={cn(
-                          "flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-start transition-colors cursor-pointer",
+                          "flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-start transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                           isFocused
-                            ? "border-[#34D399]/35 bg-[#18181B] text-[#EDEDEF]"
-                            : "border-transparent text-ink-secondary hover:bg-white/[0.03]"
+                            ? "border-primary/40 bg-surface-elevated text-foreground"
+                            : "border-transparent text-muted-foreground hover:bg-surface-elevated/60"
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/8 bg-[#0A0A0C]">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-canvas">
                             {item.icon}
                           </span>
                           <div className="min-w-0">
-                            <div dir="auto" className="truncate font-sans text-xs font-medium text-[#EDEDEF]">
+                            <div dir="auto" className="truncate font-sans text-xs font-medium text-foreground">
                               {item.title}
                             </div>
                             {item.subtitle && (
-                              <div dir="ltr" className="truncate font-mono text-[10px] text-ink-muted">
+                              <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
                                 {item.subtitle}
                               </div>
                             )}
@@ -687,11 +688,11 @@ export default function GlobalSpotlight({
 
                         <div className="flex shrink-0 items-center gap-2">
                           {item.badge && (
-                            <span className="rounded border border-white/10 bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-muted">
+                            <span className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] uppercase text-muted-foreground">
                               {item.badge}
                             </span>
                           )}
-                          {isFocused && <CornerDownLeft className="h-3 w-3 text-[#34D399]" />}
+                          {isFocused && <CornerDownLeft className="h-3 w-3 text-primary" />}
                         </div>
                       </button>
                     );
@@ -703,7 +704,7 @@ export default function GlobalSpotlight({
             {/* Footer Hints */}
             <div
               dir="ltr"
-              className="flex items-center justify-between border-t border-white/8 bg-[#0E0E11] px-4 py-2 font-mono text-[10px] text-ink-muted tabular-nums"
+              className="flex items-center justify-between border-t border-border-subtle bg-surface-elevated px-4 py-2 font-mono text-[10px] text-muted-foreground tabular-nums"
             >
               <span>
                 {codeNodes.length > 0

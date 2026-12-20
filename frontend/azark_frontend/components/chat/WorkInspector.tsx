@@ -140,7 +140,7 @@ const WorkInspector = memo(function WorkInspector({
           type="button"
           onClick={onClose}
           aria-label="Close work inspector"
-          className="rounded p-1 text-ink-muted hover:bg-white/10 hover:text-ink-primary cursor-pointer"
+          className="rounded p-1 text-ink-muted hover:bg-surface-elevated hover:text-ink-primary cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -176,7 +176,7 @@ const WorkInspector = memo(function WorkInspector({
             type="button"
             disabled={isSavingVault}
             onClick={() => void handleSaveToVault()}
-            className="inline-flex items-center gap-1 rounded border border-[#34D399]/35 bg-[#34D399]/10 px-2 py-0.5 text-[#34D399] hover:bg-[#34D399]/20 disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-2 py-0.5 text-primary hover:bg-primary/20 disabled:opacity-50 cursor-pointer"
           >
             <BookMarked className="h-3 w-3"/>
             <span>{isSavingVault ? (isFa ? "در حال ذخیره..." : "Saving...") : (isFa ? "ذخیره در خزانه" : "Save to Vault")}</span>
@@ -207,10 +207,10 @@ const WorkInspector = memo(function WorkInspector({
       </div>
 
       {/* Executive Verdict Card (Dodaios-inspired 2-second scan) */}
-      <div className="border-b border-border-subtle bg-[#0E0E11] px-3.5 py-2.5 font-mono text-[10px]">
+      <div className="border-b border-border-subtle bg-canvas px-3.5 py-2.5 font-mono text-[10px]">
         <div className="mb-1.5 flex items-center justify-between text-[9px] uppercase tracking-wider text-ink-muted">
           <span>{isFa ? "حکم اجرایی" : "VERDICT SUMMARY"}</span>
-          <span className={verified ? "text-[#34D399]" : task.state === "FAILED" ? "text-[#F87171]" : "text-amber-accent"}>
+          <span className={verified ? "text-primary" : task.state === "FAILED" ? "text-accent-danger" : "text-amber-accent"}>
             {verified
               ? isFa ? "تایید مستقل شد" : "INDEPENDENTLY VERIFIED"
               : task.state === "PAUSED_FOR_APPROVAL"

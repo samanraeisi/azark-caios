@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { HardDrive, Network } from "lucide-react";
+import { HardDrive, Network, X } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -62,7 +62,7 @@ export default function PrimarySidebar({
   airllmShard,
   onSelect,
 }: PrimarySidebarProps) {
-  const { state, isMobile } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
   const { locale, isRtl } = useAzarkLocale();
   const collapsed = state === "collapsed" && !isMobile;
 
@@ -97,8 +97,18 @@ export default function PrimarySidebar({
           <SidebarTrigger
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="azark-sidebar-control size-8 shrink-0"
+            className="azark-sidebar-control size-8 shrink-0 hidden md:inline-flex"
           />
+          {isMobile && (
+            <button
+              type="button"
+              onClick={() => setOpenMobile(false)}
+              aria-label={locale === "fa" ? "بستن منوی ناوبری" : "Close navigation drawer"}
+              className="azark-sidebar-control inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </SidebarHeader>
 

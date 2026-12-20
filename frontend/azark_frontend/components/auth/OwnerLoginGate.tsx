@@ -266,12 +266,12 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
   return (
     <main
       dir={isFa ? "rtl" : "ltr"}
-      className="flex min-h-dvh items-center justify-center bg-[#0A0A0C] px-5 py-10 text-[#EDEDEF]"
+      className="flex min-h-dvh items-center justify-center bg-canvas px-5 py-10 text-foreground"
     >
-      <section className="w-full max-w-md rounded-2xl border border-white/10 bg-[#121214] p-7 shadow-2xl">
+      <section className="w-full max-w-md rounded-2xl border border-border-subtle bg-surface p-7 shadow-2xl">
         <div className="mb-6 flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-primary/10 text-primary">
               {gateState === "setup" ? (
                 <ShieldPlus className="h-5 w-5" />
               ) : (
@@ -279,7 +279,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
               )}
             </div>
             <div>
-              <p className="font-mono text-[10px] tracking-[0.18em] text-[#34D399]">
+              <p className="font-mono text-[10px] tracking-[0.18em] text-primary">
                 {gateState === "setup"
                   ? isFa
                     ? "راه‌اندازی اولیه اپلیکیشن"
@@ -303,7 +303,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
           <button
             type="button"
             onClick={toggleLocale}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#0A0A0C] px-2 py-1 font-mono text-[10px] text-[#A1A1AA] hover:border-[#34D399]/40 hover:text-[#EDEDEF] cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-canvas px-2 py-1 font-mono text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground cursor-pointer"
           >
             <Globe className="h-3 w-3" />
             <span>{isFa ? "EN" : "فا"}</span>
@@ -311,14 +311,14 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
         </div>
 
         {gateState === "checking" ? (
-          <p role="status" className="text-sm text-[#A1A1AA]">
+          <p role="status" className="text-sm text-muted-foreground">
             {isFa ? "در حال بررسی نشست محلی..." : "Checking the local owner session…"}
           </p>
         ) : gateState === "unavailable" ? (
           <div className="space-y-3">
             <p
               role="alert"
-              className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm leading-6 text-amber-200"
+              className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm leading-6 text-accent-warning"
             >
               {errorMessage ||
                 (isFa
@@ -328,21 +328,21 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
             <button
               type="button"
               onClick={() => void checkSession()}
-              className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-white/10 bg-[#0A0A0C] px-4 text-xs text-[#EDEDEF] hover:border-[#34D399]/40 cursor-pointer"
+              className="inline-flex h-9 w-full items-center justify-center rounded-lg border border-border-subtle bg-canvas px-4 text-xs text-foreground hover:border-primary/40 cursor-pointer"
             >
               {isFa ? "تلاش مجدد" : "Retry check"}
             </button>
           </div>
         ) : gateState === "setup" ? (
           <form onSubmit={handleSetup} className="space-y-4">
-            <p className="text-xs leading-5 text-[#A1A1AA]">
+            <p className="text-xs leading-5 text-muted-foreground">
               {isFa
                 ? "برای اولین اجرا، یک عبارت عبور اختصاصی بسازید. کلید نشست ۲۵۶بیتی به‌صورت خودکار تولید و رمز شما به‌شکل هش‌شده (scrypt) روی همین دستگاه ذخیره می‌شود."
                 : "Set your master owner passphrase for first-run initialization. A 256-bit session key is generated automatically and your passphrase is stored locally using scrypt."}
             </p>
 
             <div className="space-y-1.5">
-              <label htmlFor="owner-principal" className="block text-xs text-[#A1A1AA]">
+              <label htmlFor="owner-principal" className="block text-xs text-muted-foreground">
                 {isFa ? "شناسه مالک (لاتین)" : "Owner ID"}
               </label>
               <input
@@ -354,21 +354,21 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                 maxLength={128}
                 value={principalId}
                 onChange={(e) => setPrincipalId(e.target.value)}
-                className="h-10 w-full rounded-lg border border-white/10 bg-[#0A0A0C] px-3 font-mono text-xs outline-none transition focus:border-[#34D399]/60"
+                className="h-10 w-full rounded-lg border border-border-subtle bg-canvas px-3 font-mono text-xs outline-none transition focus:border-primary/60"
                 placeholder="azark-owner"
               />
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <label htmlFor="setup-passphrase" className="block text-xs text-[#A1A1AA]">
+                <label htmlFor="setup-passphrase" className="block text-xs text-muted-foreground">
                   {isFa ? "عبارت عبور مالک" : "Master passphrase"}
                 </label>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleGeneratePassphrase}
-                    className="inline-flex items-center gap-1 rounded border border-[#34D399]/35 bg-[#34D399]/10 px-2 py-0.5 font-mono text-[10px] text-[#34D399] hover:bg-[#34D399]/20 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-2 py-0.5 font-mono text-[10px] text-primary hover:bg-primary/20 cursor-pointer"
                   >
                     <Sparkles className="h-2.5 w-2.5" />
                     <span>{isFa ? "تولید خودکار" : "Generate"}</span>
@@ -377,10 +377,10 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                     <button
                       type="button"
                       onClick={() => void handleCopyPassphrase()}
-                      className="inline-flex items-center gap-1 rounded border border-white/10 bg-[#0A0A0C] px-2 py-0.5 font-mono text-[10px] text-[#A1A1AA] hover:text-[#EDEDEF] cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
                     >
                       {copiedGenerated ? (
-                        <Check className="h-2.5 w-2.5 text-[#34D399]" />
+                        <Check className="h-2.5 w-2.5 text-primary" />
                       ) : (
                         <Copy className="h-2.5 w-2.5" />
                       )}
@@ -400,13 +400,13 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                   required
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-white/10 bg-[#0A0A0C] pe-10 ps-3 font-mono text-xs outline-none transition focus:border-[#34D399]/60"
+                  className="h-10 w-full rounded-lg border border-border-subtle bg-canvas pe-10 ps-3 font-mono text-xs outline-none transition focus:border-primary/60"
                   placeholder={isFa ? "حداقل ۱۶ کاراکتر متنوع" : "Minimum 16 distinct characters"}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassphrase((v) => !v)}
-                  className="absolute end-2.5 top-2.5 text-[#71717A] hover:text-[#EDEDEF] cursor-pointer"
+                  className="absolute end-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
                   aria-label="Toggle visibility"
                 >
                   {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -415,7 +415,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="setup-confirm" className="block text-xs text-[#A1A1AA]">
+              <label htmlFor="setup-confirm" className="block text-xs text-muted-foreground">
                 {isFa ? "تکرار عبارت عبور" : "Confirm passphrase"}
               </label>
               <input
@@ -428,13 +428,13 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                 required
                 value={confirmPassphrase}
                 onChange={(e) => setConfirmPassphrase(e.target.value)}
-                className="h-10 w-full rounded-lg border border-white/10 bg-[#0A0A0C] px-3 font-mono text-xs outline-none transition focus:border-[#34D399]/60"
+                className="h-10 w-full rounded-lg border border-border-subtle bg-canvas px-3 font-mono text-xs outline-none transition focus:border-primary/60"
                 placeholder={isFa ? "عبارت عبور را دوباره وارد کنید" : "Re-enter passphrase"}
               />
             </div>
 
             {/* Live Security Policy Checklist */}
-            <ul className="space-y-1 rounded-lg border border-white/10 bg-[#0A0A0C]/80 p-3 text-[11px]">
+            <ul className="space-y-1 rounded-lg border border-border-subtle bg-canvas/80 p-3 text-[11px]">
               {[
                 {
                   ok: policyChecks.minLen,
@@ -459,7 +459,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
               ].map((item) => (
                 <li
                   key={item.en}
-                  className={`flex items-center gap-2 ${item.ok ? "text-[#34D399]" : "text-[#71717A]"}`}
+                  className={`flex items-center gap-2 ${item.ok ? "text-primary" : "text-muted-foreground"}`}
                 >
                   {item.ok ? (
                     <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -480,7 +480,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
             <button
               type="submit"
               disabled={isSubmitting || !policyChecks.allPassed}
-              className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-[#34D399]/40 bg-[#34D399]/15 px-4 text-sm font-medium text-[#34D399] transition hover:bg-[#34D399]/22 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/15 px-4 text-sm font-medium text-primary transition hover:bg-primary/22 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               {isSubmitting
                 ? isFa
@@ -496,11 +496,11 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
             {sessionExpired && (
               <div
                 role="status"
-                className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm leading-6 text-amber-100"
+                className="space-y-1 rounded-lg border border-amber-400/25 bg-amber-400/5 p-3 text-sm leading-6 text-accent-warning"
               >
                 <p>{sessionExpiredNotice(locale)}</p>
                 {hasPreservedPrompt && (
-                  <p className="text-xs text-amber-200/80">
+                  <p className="text-xs text-accent-warning">
                     {isFa
                       ? "متن پیام شما ذخیره شده است و پس از بازگشایی نشست، در کادر فرماندهی بازیابی می‌شود."
                       : "Your unsent prompt was saved and will be restored in the command box after you unlock."}
@@ -508,7 +508,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                 )}
               </div>
             )}
-            <label htmlFor="owner-passphrase" className="block text-sm text-[#A1A1AA]">
+            <label htmlFor="owner-passphrase" className="block text-sm text-muted-foreground">
               {isFa ? "عبارت عبور مالک" : "Owner passphrase"}
             </label>
             <div className="relative">
@@ -522,13 +522,13 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                 required
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
-                className="h-11 w-full rounded-lg border border-white/10 bg-[#0A0A0C] pe-10 ps-3 text-sm outline-none transition focus:border-[#34D399]/60 focus:ring-2 focus:ring-[#34D399]/15"
+                className="h-11 w-full rounded-lg border border-border-subtle bg-canvas pe-10 ps-3 text-sm outline-none transition focus:border-primary/60 focus:ring-2 focus:ring-primary/15"
                 placeholder={isFa ? "عبارت عبور ثبت‌شده را وارد کنید" : "Enter the configured local passphrase"}
               />
               <button
                 type="button"
                 onClick={() => setShowPassphrase((v) => !v)}
-                className="absolute end-3 top-3 text-[#71717A] hover:text-[#EDEDEF] cursor-pointer"
+                className="absolute end-3 top-3 text-muted-foreground hover:text-foreground cursor-pointer"
                 aria-label="Toggle visibility"
               >
                 {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -542,7 +542,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
             <button
               type="submit"
               disabled={isSubmitting || passphrase.length < 16}
-              className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-4 text-sm font-medium text-[#34D399] transition hover:bg-[#34D399]/15 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-primary/40 bg-primary/10 px-4 text-sm font-medium text-primary transition hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
               {isSubmitting
                 ? isFa
@@ -552,7 +552,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                   ? "بازگشایی فضای کاری"
                   : "Unlock workspace"}
             </button>
-            <p className="text-xs leading-5 text-[#71717A]">
+            <p className="text-xs leading-5 text-muted-foreground">
               {isFa
                 ? "دسترسی کاملاً محلی و اختصاصی روی همین نمونه AZARK است؛ هیچ سرویس خارجی درگیر نیست."
                 : "Access is local to this AZARK instance. No external identity provider is used."}

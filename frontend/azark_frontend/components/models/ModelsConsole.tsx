@@ -212,7 +212,7 @@ export default function ModelsConsole() {
   return (
     <div className="azark-models-console h-full space-y-5 overflow-y-auto p-4 text-ink-primary sm:p-6">
       {/* Header */}
-      <header className="flex flex-col gap-4 border-b border-white/[0.07] pb-4 md:flex-row md:items-center md:justify-between">
+      <header className="flex flex-col gap-4 border-b border-border-subtle pb-4 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2 font-sans text-[11px] text-ink-muted">
             <span>{isFa ? "موتورهای استنتاج / ۰۳" : "INFERENCE ENGINES / 03"}</span>
@@ -220,8 +220,8 @@ export default function ModelsConsole() {
             <span>{isFa ? "داور ترکیبی گرافیک" : "HYBRID GPU ARBITER"}</span>
           </div>
           <div className="flex items-center gap-2.5">
-            <Cpu className="h-5 w-5 text-[#34D399]" />
-            <h2 className="text-xl font-semibold text-[#EDEDEF] sm:text-2xl">
+            <Cpu className="h-5 w-5 text-primary" />
+            <h2 className="text-xl font-semibold text-foreground sm:text-2xl">
               {isFa ? "کنسول مدل‌های محلی و آبشار کالیبره‌شده" : "Models & Calibrated RAHC Console"}
             </h2>
           </div>
@@ -264,7 +264,7 @@ export default function ModelsConsole() {
 
       {/* HP Linux Power-Cap Warning Banner */}
       {isPowerCapped && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+        <div className="flex items-start gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs text-accent-warning">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
           <div className="space-y-0.5">
             <div className="font-semibold">
@@ -284,13 +284,13 @@ export default function ModelsConsole() {
       {/* Live Hardware & Arbiter Envelope */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {/* Card 1: VRAM Envelope */}
-        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#111115]">
+        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-sans text-[11px] text-ink-muted">
             <span>{isFa ? "حافظه گرافیکی" : "RTX VRAM BUDGET"}</span>
-            <HardDrive className="h-4 w-4 text-[#38BDF8]" />
+            <HardDrive className="h-4 w-4 text-primary" />
           </div>
           <div className="flex items-baseline justify-between font-sans">
-            <span className="text-lg font-bold text-[#EDEDEF] tabular-nums">
+            <span className="text-lg font-bold text-foreground tabular-nums">
               {gpu?.available ? formatVramMb(gpu.vram_used_mb, isFa) : "—"}
             </span>
             <span className="text-xs text-ink-muted tabular-nums">
@@ -301,7 +301,7 @@ export default function ModelsConsole() {
             <div
               className={cn(
                 "h-full rounded-full transition-all duration-300",
-                vramPct >= 88 ? "bg-rose-400" : vramPct >= 72 ? "bg-amber-400" : "bg-[#38BDF8]"
+                vramPct >= 88 ? "bg-rose-400" : vramPct >= 72 ? "bg-amber-400" : "bg-primary"
               )}
               style={{ width: `${Math.max(vramPct, gpu?.available ? 2 : 0)}%` }}
             />
@@ -313,19 +313,19 @@ export default function ModelsConsole() {
         </SurfaceCard>
 
         {/* Card 2: P-State, Power & Clocks */}
-        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#111115]">
+        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-sans text-[11px] text-ink-muted">
             <span>{isFa ? "توان و فرکانس حافظه" : "POWER & CLOCKS"}</span>
-            <Zap className={cn("h-4 w-4", isPowerCapped ? "text-amber-400" : "text-[#34D399]")} />
+            <Zap className={cn("h-4 w-4", isPowerCapped ? "text-amber-400" : "text-primary")} />
           </div>
           <div className="flex items-baseline justify-between font-sans">
             <span
               dir="ltr"
-              className={cn("font-mono text-lg font-bold tabular-nums", isPowerCapped ? "text-amber-400" : "text-[#34D399]")}
+              className={cn("font-mono text-lg font-bold tabular-nums", isPowerCapped ? "text-amber-400" : "text-primary")}
             >
               {gpu?.available ? gpu.pstate : "—"}
             </span>
-            <span className="text-xs text-[#EDEDEF] tabular-nums">
+            <span className="text-xs text-foreground tabular-nums">
               {gpu?.power_w != null ? (isFa ? `${gpu.power_w.toFixed(1)} وات` : `${gpu.power_w.toFixed(1)}W`) : "—"}
               <span className="text-ink-muted">
                 {" "}/ {gpu?.power_limit_w ?? 50}{isFa ? " وات" : "W"}
@@ -334,7 +334,7 @@ export default function ModelsConsole() {
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
             <div
-              className={cn("h-full rounded-full transition-all duration-300", isPowerCapped ? "bg-amber-400" : "bg-[#34D399]")}
+              className={cn("h-full rounded-full transition-all duration-300", isPowerCapped ? "bg-amber-400" : "bg-primary")}
               style={{ width: `${powerPct}%` }}
             />
           </div>
@@ -347,7 +347,7 @@ export default function ModelsConsole() {
                   : `${Math.round(gpu.core_clock_mhz)} MHz`
                 : "—"}
             </span>
-            <span className={cn(gpu?.mem_clock_mhz && gpu.mem_clock_mhz >= 5000 ? "text-[#34D399]" : "")}>
+            <span className={cn(gpu?.mem_clock_mhz && gpu.mem_clock_mhz >= 5000 ? "text-primary" : "")}>
               {isFa ? "حافظه: " : "MEM "}
               {gpu?.mem_clock_mhz != null
                 ? isFa
@@ -359,20 +359,20 @@ export default function ModelsConsole() {
         </SurfaceCard>
 
         {/* Card 3: Thermal & ZRAM Guard */}
-        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#111115]">
+        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-sans text-[11px] text-ink-muted">
             <span>{isFa ? "دما و حافظه فشرده" : "THERMAL & ZRAM"}</span>
             <Flame className={cn("h-4 w-4", tempC && tempC >= thermalGuard ? "text-rose-400" : "text-amber-400")} />
           </div>
           <div className="flex items-baseline justify-between font-sans">
-            <span dir="ltr" className="font-mono text-lg font-bold text-[#EDEDEF] tabular-nums">
+            <span dir="ltr" className="font-mono text-lg font-bold text-foreground tabular-nums">
               {tempC != null ? `${tempC.toFixed(1)}°C` : "—"}
             </span>
             <span className="text-xs text-ink-muted tabular-nums">
               {isFa ? `سقف ایمن ${thermalGuard}°` : `Guard ${thermalGuard}°C`}
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-lg border border-white/[0.05] bg-[#0B0B0E] px-2.5 py-1.5 font-sans text-[10px]">
+          <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-canvas px-2.5 py-1.5 font-sans text-[10px]">
             <span className="text-ink-muted">{isFa ? "حافظه فشرده" : "ZRAM"}</span>
             <span className="text-[#A78BFA] tabular-nums">
               {hw?.zram_used_mb != null
@@ -383,19 +383,19 @@ export default function ModelsConsole() {
         </SurfaceCard>
 
         {/* Card 4: GPUResourceArbiter Lock */}
-        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#111115]">
+        <SurfaceCard padding="md" className="space-y-2.5 rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-sans text-[11px] text-ink-muted">
             <span>{isFa ? "داور انحصاری گرافیک" : "GPU ARBITER LOCK"}</span>
             {arbiter?.locked ? (
               <Lock className="h-4 w-4 text-amber-400" />
             ) : (
-              <Unlock className="h-4 w-4 text-[#34D399]" />
+              <Unlock className="h-4 w-4 text-primary" />
             )}
           </div>
-          <div className="font-sans text-lg font-bold text-[#EDEDEF]">
+          <div className="font-sans text-lg font-bold text-foreground">
             {arbiter?.locked ? (isFa ? "در حال اجرا" : "LOCKED") : isFa ? "آماده (آزاد)" : "UNLOCKED"}
           </div>
-          <div className="truncate rounded-lg border border-white/[0.05] bg-[#0B0B0E] px-2.5 py-1.5 font-sans text-[10px] text-ink-secondary">
+          <div className="truncate rounded-lg border border-border-subtle bg-canvas px-2.5 py-1.5 font-sans text-[10px] text-ink-secondary">
             {arbiter?.owner
               ? isFa
                 ? `${arbiter.locked ? "دارنده فعال" : "آخرین تخصیص"}: ${arbiter.owner}`
@@ -410,8 +410,8 @@ export default function ModelsConsole() {
       {/* 5-Tier Calibrated Cascade */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-[#EDEDEF]">
-            <Activity className="h-4 w-4 text-[#34D399]" />
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <Activity className="h-4 w-4 text-primary" />
             <span>
               {isFa
                 ? "آبشار سلسله‌مراتبی کالیبره‌شده (نتایج واقعی بنچمارک ۴۰ دقیقه‌ای)"
@@ -435,17 +435,17 @@ export default function ModelsConsole() {
                 key={item.tier}
                 padding="md"
                 className={cn(
-                  "space-y-2.5 rounded-xl border bg-[#111115] transition-colors",
+                  "space-y-2.5 rounded-xl border bg-surface transition-colors",
                   item.tier === "D3" && "md:col-span-2 xl:col-span-1",
-                  isLive ? "border-[#34D399]/60 shadow-[0_0_20px_rgba(52,211,153,0.08)]" : item.accent
+                  isLive ? "border-primary/60 shadow-[0_0_20px_rgba(52,211,153,0.08)]" : item.accent
                 )}
               >
                 <div className="flex items-center justify-between gap-2 font-sans text-xs">
                   <div className="flex items-center gap-2">
                     <StatusBadge tone={item.badgeTone}>{isFa ? item.tierFa : item.tier}</StatusBadge>
                     {isLive && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#34D399]/15 px-2 py-0.5 text-[10px] font-semibold text-[#34D399]">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34D399]" />
+                      <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
                         {isFa ? "مقیم در گرافیک" : "IN VRAM"}
                       </span>
                     )}
@@ -456,13 +456,13 @@ export default function ModelsConsole() {
                 </div>
 
                 <div>
-                  <div className="text-sm font-semibold text-[#EDEDEF]">
+                  <div className="text-sm font-semibold text-foreground">
                     {isFa ? item.roleFa : item.roleEn}
                   </div>
                   <div
                     dir={isFa && item.modelSlugFa ? "rtl" : "ltr"}
                     className={cn(
-                      "mt-0.5 truncate text-[11px] text-[#38BDF8]",
+                      "mt-0.5 truncate text-[11px] text-primary",
                       isFa && item.modelSlugFa ? "font-sans text-start" : "font-mono text-start"
                     )}
                   >
@@ -474,16 +474,16 @@ export default function ModelsConsole() {
                   {isFa ? item.descFa : item.descEn}
                 </p>
 
-                <div className="flex items-center justify-between border-t border-white/[0.06] pt-2 font-sans text-[10px] text-ink-muted tabular-nums">
+                <div className="flex items-center justify-between border-t border-border-subtle pt-2 font-sans text-[10px] text-ink-muted tabular-nums">
                   <span>
                     {isFa ? "سرعت: " : "SPEED: "}
-                    <strong className="text-[#EDEDEF]">
+                    <strong className="text-foreground">
                       {isFa ? item.speedBenchmarkFa : item.speedBenchmarkEn}
                     </strong>
                   </span>
                   <span>
                     {isFa ? "دقت: " : "PASS: "}
-                    <strong className="text-[#34D399]">
+                    <strong className="text-primary">
                       {isFa ? item.accuracyBenchmarkFa : item.accuracyBenchmarkEn}
                     </strong>
                   </span>
@@ -499,10 +499,10 @@ export default function ModelsConsole() {
       {/* Bottom Split: Installed Ollama Models + Calibrated 27B Physics */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Live Ollama Registry */}
-        <SurfaceCard padding="md" className="space-y-3 rounded-xl border border-white/[0.08] bg-[#111115]">
+        <SurfaceCard padding="md" className="space-y-3 rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-[#EDEDEF]">
-              <Layers className="h-4 w-4 text-[#38BDF8]" />
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Layers className="h-4 w-4 text-primary" />
               <span>{isFa ? "مدل‌های نصب‌شده و مقیم در اولاما" : "Live Ollama Registry & VRAM Residency"}</span>
             </h3>
             <span className="font-sans text-[11px] text-ink-muted tabular-nums">
@@ -514,7 +514,7 @@ export default function ModelsConsole() {
 
           <div className="space-y-1.5">
             {(ollama?.installed ?? []).length === 0 ? (
-              <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3 text-xs text-ink-muted">
+              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
                 {isFa
                   ? "هیچ مدلی از سرویس محلی اولاما خوانده نشد."
                   : "No models reported by local Ollama (:11434)."}
@@ -525,10 +525,10 @@ export default function ModelsConsole() {
                 return (
                   <div
                     key={m.name}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0B0B0E] px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-canvas px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <div dir="ltr" className="truncate text-start font-mono font-medium text-[#EDEDEF]">
+                      <div dir="ltr" className="truncate text-start font-mono font-medium text-foreground">
                         {m.name}
                       </div>
                       <div className="font-sans text-[10px] text-ink-muted tabular-nums">
@@ -542,13 +542,13 @@ export default function ModelsConsole() {
                       </div>
                     </div>
                     {resident ? (
-                      <span className="shrink-0 rounded-md border border-[#34D399]/35 bg-[#34D399]/10 px-2 py-0.5 font-sans text-[10px] font-semibold text-[#34D399] tabular-nums">
+                      <span className="shrink-0 rounded-md border border-primary/35 bg-primary/10 px-2 py-0.5 font-sans text-[10px] font-semibold text-primary tabular-nums">
                         {isFa
                           ? `فعال · ${formatVramMb(resident.size_vram_mb, true)}`
                           : `LIVE · ${formatVramMb(resident.size_vram_mb, false)}`}
                       </span>
                     ) : (
-                      <span className="shrink-0 rounded-md border border-white/10 px-2 py-0.5 font-sans text-[10px] text-ink-muted">
+                      <span className="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 font-sans text-[10px] text-ink-muted">
                         {isFa ? "روی دیسک" : "ON DISK"}
                       </span>
                     )}
@@ -560,9 +560,9 @@ export default function ModelsConsole() {
         </SurfaceCard>
 
         {/* Calibration & 27B Oracle Envelope */}
-        <SurfaceCard padding="md" className="space-y-3 rounded-xl border border-white/[0.08] bg-[#111115]">
+        <SurfaceCard padding="md" className="space-y-3 rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-[#EDEDEF]">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <ShieldCheck className="h-4 w-4 text-violet-400" />
               <span>{isFa ? "پروفایل کالیبراسیون و اوراکل عمیق" : "RAHC Calibration & 27B Oracle Physics"}</span>
             </h3>
@@ -578,7 +578,7 @@ export default function ModelsConsole() {
           </div>
 
           <div className="grid grid-cols-2 gap-2 font-sans text-xs">
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-2.5">
               <div className="text-[10px] text-ink-muted">
                 {isFa ? "میانگین زمان (۲۰ توکن)" : "27B AVG WALL (20t)"}
               </div>
@@ -590,11 +590,11 @@ export default function ModelsConsole() {
                   : "—"}
               </div>
             </div>
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-2.5">
               <div className="text-[10px] text-ink-muted">
                 {isFa ? "نرخ تولید توکن" : "27B THROUGHPUT"}
               </div>
-              <div className="mt-1 text-sm font-bold text-[#EDEDEF] tabular-nums">
+              <div className="mt-1 text-sm font-bold text-foreground tabular-nums">
                 {cal?.d3_airllm_27b
                   ? isFa
                     ? `${cal.d3_airllm_27b.measured_tps} توکن/ثانیه`
@@ -602,7 +602,7 @@ export default function ModelsConsole() {
                   : "—"}
               </div>
             </div>
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-2.5">
               <div className="text-[10px] text-ink-muted">
                 {isFa ? "اوج حافظه فشرده (۴۰ دقیقه)" : "PEAK ZRAM / 40M"}
               </div>
@@ -610,11 +610,11 @@ export default function ModelsConsole() {
                 {cal?.d3_airllm_27b ? formatVramMb(cal.d3_airllm_27b.peak_zram_mib, isFa) : "—"}
               </div>
             </div>
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-2.5">
               <div className="text-[10px] text-ink-muted">
                 {isFa ? "سقف اجرا در ۶ ساعت" : "MAX 27B / 6H SHIFT"}
               </div>
-              <div className="mt-1 text-sm font-bold text-[#34D399] tabular-nums">
+              <div className="mt-1 text-sm font-bold text-primary tabular-nums">
                 {cal?.d3_airllm_27b
                   ? isFa
                     ? `${cal.d3_airllm_27b.max_invocations_per_6h} اجرا`
@@ -624,8 +624,8 @@ export default function ModelsConsole() {
             </div>
           </div>
 
-          <div className="flex items-start gap-2 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5 text-xs text-ink-secondary">
-            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+          <div className="flex items-start gap-2 rounded-lg border border-border-subtle bg-canvas p-2.5 text-xs text-ink-secondary">
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
             <span>
               {isFa
                 ? "قانون فیزیکی اوراکل عمیق روی کارت گرافیک فعلی: حدود ۶.۷ ثانیه آماده‌سازی به علاوه ۲۶.۳ ثانیه به ازای هر توکن (مناسب حکم‌های کوتاه تا ۳۲ توکن، نه کدنویسی طولانی)."

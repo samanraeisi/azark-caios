@@ -568,9 +568,9 @@ export default function OverviewDashboard({
   return (
     <div className="mx-auto max-w-[1600px] space-y-5 p-4 pt-5 font-sans text-ink-primary sm:p-6">
       {/* Top Mission Control Header — zero clipping, crisp sans/mono hierarchy */}
-      <header className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#121214] px-4 py-3 @2xl/workspace:flex-row @2xl/workspace:items-center @2xl/workspace:justify-between">
+      <header className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface px-4 py-3 @2xl/workspace:flex-row @2xl/workspace:items-center @2xl/workspace:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-[#34D399]/80">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-primary/80">
             <Radio className="h-3 w-3" />
             <span>{isFa ? "آذارک OS // کنترل مأموریت" : "AZARK OS // MISSION CONTROL"}</span>
             <span className="text-ink-muted">·</span>
@@ -591,7 +591,7 @@ export default function OverviewDashboard({
         <div className="flex flex-wrap items-center gap-2">
           <DataStateBadge state={data?.data_states?.overall} labelPrefix={isFa ? "داده" : "DATA"} locale={locale} />
           <StatusBadge tone={isLiveStream ? "emerald" : "amber"}>
-            <span className={cn("h-1.5 w-1.5 rounded-full", isLiveStream ? "bg-[#34D399]" : "bg-[#F59E0B]")} />
+            <span className={cn("h-1.5 w-1.5 rounded-full", isLiveStream ? "bg-primary" : "bg-accent-warning")} />
             <span dir={isFa ? "rtl" : "ltr"}>{isFa ? (isLiveStream ? "جریان زنده" : "حالت جایگزین REST") : (isLiveStream ? "WS: LIVE" : "WS: REST FALLBACK")}</span>
           </StatusBadge>
           {hw && (
@@ -612,10 +612,10 @@ export default function OverviewDashboard({
       <FrontendRedesignStudio />
 
       {/* Command-First Mission Composer (JARVIS Execution Entry Point) */}
-      <section className="rounded-xl border border-white/10 bg-[#121214] p-3">
+      <section className="rounded-xl border border-border-subtle bg-surface p-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
           <div className="relative flex-1">
-            <Sparkles className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#34D399]" />
+            <Sparkles className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary" />
             <input
               type="text"
               value={missionInput}
@@ -631,7 +631,7 @@ export default function OverviewDashboard({
                   ? "چه مأموریتی برای AZARK اجرا شود؟ (مثلاً: وضعیت ریپازیتوری و فایل‌های ریشه را بررسی کن...)"
                   : "What outcome should AZARK achieve? Dispatch a bounded Mission..."
               }
-              dir="auto" className="h-10 w-full rounded-lg border border-border-subtle bg-canvas ps-9 pe-3 font-sans text-sm text-ink-primary placeholder:text-ink-muted focus:border-[#34D399]/60 focus:outline-none"
+              dir="auto" className="h-10 w-full rounded-lg border border-border-subtle bg-canvas ps-9 pe-3 font-sans text-sm text-ink-primary placeholder:text-ink-muted focus:border-primary/60 focus:outline-none"
             />
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -643,7 +643,7 @@ export default function OverviewDashboard({
                 "inline-flex h-10 items-center gap-2 rounded-lg px-4 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer",
                 submittingMission || !missionInput.trim()
                   ? "border border-border-subtle bg-surface-subtle text-ink-muted cursor-not-allowed"
-                  : "bg-[#34D399] text-[#0A0A0C] hover:opacity-90"
+                  : "bg-primary text-primary-foreground hover:opacity-90"
               )}
             >
               <Send className="h-3.5 w-3.5" />
@@ -652,7 +652,7 @@ export default function OverviewDashboard({
             <button
               type="button"
               onClick={() => onNavigateTab?.("CHAT")}
-              className="inline-flex h-10 items-center gap-1 rounded-lg border border-border-subtle bg-surface-subtle px-3 font-mono text-[11px] text-ink-secondary hover:border-cyan-accent/40 hover:text-[#34D399] cursor-pointer"
+              className="inline-flex h-10 items-center gap-1 rounded-lg border border-border-subtle bg-surface-subtle px-3 font-mono text-[11px] text-ink-secondary hover:border-cyan-accent/40 hover:text-primary cursor-pointer"
             >
               <span>{isFa ? "مرکز گفتگو" : "Full Console"}</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
@@ -669,7 +669,7 @@ export default function OverviewDashboard({
                 type="button"
                 disabled={submittingMission}
                 onClick={() => void handleSubmitMission(probe.prompt)}
-                className="rounded-md border border-border-subtle bg-canvas px-2.5 py-1 font-mono text-[10px] text-ink-secondary transition-colors hover:border-cyan-accent/50 hover:text-[#34D399] cursor-pointer"
+                className="rounded-md border border-border-subtle bg-canvas px-2.5 py-1 font-mono text-[10px] text-ink-secondary transition-colors hover:border-cyan-accent/50 hover:text-primary cursor-pointer"
               >
                 {probe.label}
               </button>
@@ -679,7 +679,7 @@ export default function OverviewDashboard({
             <button
               type="button"
               onClick={() => onNavigateTab?.("SHELL")}
-              className="inline-flex items-center gap-1 hover:text-[#34D399] cursor-pointer"
+              className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
             >
               <Terminal className="h-3 w-3" />
               <span>AZARK Code</span>
@@ -718,7 +718,7 @@ export default function OverviewDashboard({
             <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
               {isFa ? "هسته هوش مصنوعی و اجرا" : "AI Core / Runtime"}
             </span>
-            <span className="rounded-md border border-cyan-accent/25 bg-cyan-accent/10 p-1.5 text-[#34D399]">
+            <span className="rounded-md border border-cyan-accent/25 bg-cyan-accent/10 p-1.5 text-primary">
               <Radio className="h-3.5 w-3.5" />
             </span>
           </div>
@@ -732,7 +732,7 @@ export default function OverviewDashboard({
               <div
                 className={cn(
                   "truncate font-mono text-xs font-bold tracking-wide",
-                  core?.state === "WAITING_APPROVAL" ? "text-amber-accent" : "text-[#34D399]"
+                  core?.state === "WAITING_APPROVAL" ? "text-amber-accent" : "text-primary"
                 )}
                 title={core?.state ? localize(core.state) : isFa ? "در دسترس نیست" : "UNAVAILABLE"}
               >
@@ -761,7 +761,7 @@ export default function OverviewDashboard({
             <button
               type="button"
               onClick={() => onNavigateTab?.("MODELS")}
-              className="inline-flex items-center gap-0.5 text-[#34D399] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-0.5 text-primary hover:underline cursor-pointer"
             >
               <span>RAHC</span>
               <ArrowUpRight className="h-3 w-3" />
@@ -842,12 +842,12 @@ export default function OverviewDashboard({
             <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
               {isFa ? "وضعیت امنیت خروجی (Sentinel)" : "Sentinel Egress Posture"}
             </span>
-            <span className="rounded-md border border-cyan-accent/25 bg-cyan-accent/10 p-1.5 text-[#34D399]">
+            <span className="rounded-md border border-cyan-accent/25 bg-cyan-accent/10 p-1.5 text-primary">
               <ShieldCheck className="h-3.5 w-3.5" />
             </span>
           </div>
           <div className="my-3 space-y-1.5">
-            <div className="font-mono text-base font-bold uppercase tracking-wide text-[#34D399]">
+            <div className="font-mono text-base font-bold uppercase tracking-wide text-primary">
               {sec?.effective_profile ? localize(sec.effective_profile.replace(/_/g, " ")) : isFa ? "نامشخص" : "UNKNOWN"}
             </div>
             <div
@@ -865,7 +865,7 @@ export default function OverviewDashboard({
             <button
               type="button"
               onClick={() => onNavigateTab?.("SECURITY")}
-              className="inline-flex items-center gap-0.5 text-[#34D399] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-0.5 text-primary hover:underline cursor-pointer"
             >
               <span>{isFa ? "تنظیمات" : "Configure"}</span>
               <ArrowUpRight className="h-3 w-3" />
@@ -935,7 +935,7 @@ export default function OverviewDashboard({
                   onNavigateTab?.("SECURITY");
                 }
               }}
-              className="inline-flex items-center gap-0.5 text-[#34D399] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-0.5 text-primary hover:underline cursor-pointer"
             >
               <span>{isFa ? "صندوق تأیید" : "Inbox"}</span>
               <ArrowUpRight className="h-3 w-3" />
@@ -964,7 +964,7 @@ export default function OverviewDashboard({
                   className={cn(
                     "inline-flex items-center gap-1 rounded px-2 py-1 uppercase transition-colors cursor-pointer",
                     missionView === "board"
-                      ? "bg-[#34D399]/15 text-[#34D399]"
+                      ? "bg-primary/15 text-primary"
                       : "text-ink-muted hover:text-ink-primary"
                   )}
                 >
@@ -980,7 +980,7 @@ export default function OverviewDashboard({
                   className={cn(
                     "inline-flex items-center gap-1 rounded px-2 py-1 uppercase transition-colors cursor-pointer",
                     missionView === "graph"
-                      ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                      ? "bg-primary/15 text-primary"
                       : "text-ink-muted hover:text-ink-primary"
                   )}
                 >
@@ -997,7 +997,7 @@ export default function OverviewDashboard({
                     className={cn(
                       "rounded px-2 py-1 uppercase transition-colors cursor-pointer",
                       missionFilter === f
-                        ? "bg-cyan-accent/15 text-[#34D399]"
+                        ? "bg-cyan-accent/15 text-primary"
                         : "text-ink-muted hover:text-ink-primary"
                     )}
                   >
@@ -1038,7 +1038,7 @@ export default function OverviewDashboard({
                                 : isFailed
                                   ? "border-rose-accent/40 bg-rose-accent/10 text-rose-accent"
                                   : isActive
-                                    ? "border-cyan-accent/40 bg-cyan-accent/15 text-[#34D399]"
+                                    ? "border-cyan-accent/40 bg-cyan-accent/15 text-primary"
                                     : "border-border-subtle bg-surface text-ink-muted"
                             )}
                           >
@@ -1082,7 +1082,7 @@ export default function OverviewDashboard({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleRetryTask(mission.task_id)}
-                            className="inline-flex h-7 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary hover:border-cyan-accent/50 hover:text-[#34D399] cursor-pointer"
+                            className="inline-flex h-7 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary hover:border-cyan-accent/50 hover:text-primary cursor-pointer"
                           >
                             <RotateCcw className="h-3 w-3" />
                             <span>{isBusy ? "..." : isFa ? "تلاش مجدد" : "Retry"}</span>
@@ -1096,7 +1096,7 @@ export default function OverviewDashboard({
                           }}
                           aria-label={isFa ? "بازکردن گراف مأموریت" : "Open mission task graph"}
                           title={isFa ? "نمایش گراف مأموریت" : "Open task graph"}
-                          className="inline-flex h-7 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary hover:border-[#38BDF8]/50 hover:text-[#38BDF8] cursor-pointer"
+                          className="inline-flex h-7 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary hover:border-primary/50 hover:text-primary cursor-pointer"
                         >
                           <GitBranch className="h-3 w-3" />
                           <span>{isFa ? "گراف" : "Graph"}</span>
@@ -1182,7 +1182,7 @@ export default function OverviewDashboard({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-amber-accent">{req.tool_name}</span>
-                      <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px] uppercase text-amber-accent">
+                      <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] uppercase text-amber-accent">
                         {req.risk_level}
                       </span>
                     </div>
@@ -1190,7 +1190,7 @@ export default function OverviewDashboard({
                     <button
                       type="button"
                       onClick={() => onNavigateTab?.("SECURITY")}
-                      className="mt-2 inline-flex items-center gap-1 text-[10px] text-[#34D399] hover:underline cursor-pointer"
+                      className="mt-2 inline-flex items-center gap-1 text-[10px] text-primary hover:underline cursor-pointer"
                     >
                       <span>{isFa ? "بررسی در مرکز امنیت" : "Review in Security Center"}</span>
                       <ArrowUpRight className="h-3 w-3" />
@@ -1219,7 +1219,7 @@ export default function OverviewDashboard({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleRetryTask(errItem.task_id)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-1 font-mono text-[10px] text-ink-primary hover:border-cyan-accent/50 hover:text-[#34D399] cursor-pointer"
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-1 font-mono text-[10px] text-ink-primary hover:border-cyan-accent/50 hover:text-primary cursor-pointer"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>{isBusy ? "..." : isFa ? "تلاش امن مجدد" : "Safe Retry"}</span>
@@ -1245,7 +1245,7 @@ export default function OverviewDashboard({
       <SurfaceCard padding="lg" className="rounded-xl border border-border-subtle bg-surface">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
           <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-[#34D399]" />
+            <Activity className="h-4 w-4 text-primary" />
             <h2 className="font-sans text-sm font-semibold tracking-tight text-ink-primary">
               {isFa ? "زیرساخت، عامل‌ها و ممیزی زمان اجرا" : "Runtime Infrastructure & Audit Console"}
             </h2>
@@ -1257,7 +1257,7 @@ export default function OverviewDashboard({
               onClick={() => setInventoryTab("agents")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition-colors cursor-pointer",
-                inventoryTab === "agents" ? "bg-cyan-accent/15 text-[#34D399]" : "text-ink-muted hover:text-ink-primary"
+                inventoryTab === "agents" ? "bg-cyan-accent/15 text-primary" : "text-ink-muted hover:text-ink-primary"
               )}
             >
               <Bot className="h-3.5 w-3.5" />
@@ -1268,7 +1268,7 @@ export default function OverviewDashboard({
               onClick={() => setInventoryTab("skills")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition-colors cursor-pointer",
-                inventoryTab === "skills" ? "bg-cyan-accent/15 text-[#34D399]" : "text-ink-muted hover:text-ink-primary"
+                inventoryTab === "skills" ? "bg-cyan-accent/15 text-primary" : "text-ink-muted hover:text-ink-primary"
               )}
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -1279,7 +1279,7 @@ export default function OverviewDashboard({
               onClick={() => setInventoryTab("audit")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition-colors cursor-pointer",
-                inventoryTab === "audit" ? "bg-cyan-accent/15 text-[#34D399]" : "text-ink-muted hover:text-ink-primary"
+                inventoryTab === "audit" ? "bg-cyan-accent/15 text-primary" : "text-ink-muted hover:text-ink-primary"
               )}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -1290,7 +1290,7 @@ export default function OverviewDashboard({
               onClick={() => setInventoryTab("tools")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition-colors cursor-pointer",
-                inventoryTab === "tools" ? "bg-cyan-accent/15 text-[#34D399]" : "text-ink-muted hover:text-ink-primary"
+                inventoryTab === "tools" ? "bg-cyan-accent/15 text-primary" : "text-ink-muted hover:text-ink-primary"
               )}
             >
               <Wrench className="h-3.5 w-3.5" />
@@ -1301,7 +1301,7 @@ export default function OverviewDashboard({
               onClick={() => setInventoryTab("adapters")}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition-colors cursor-pointer",
-                inventoryTab === "adapters" ? "bg-cyan-accent/15 text-[#34D399]" : "text-ink-muted hover:text-ink-primary"
+                inventoryTab === "adapters" ? "bg-cyan-accent/15 text-primary" : "text-ink-muted hover:text-ink-primary"
               )}
             >
               <Layers className="h-3.5 w-3.5" />
@@ -1321,7 +1321,7 @@ export default function OverviewDashboard({
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="truncate font-sans text-sm font-semibold text-ink-primary">{localize(agent.name)}</div>
-                    <div className="truncate font-mono text-[10px] text-[#34D399]">{agent.agent_id}</div>
+                    <div className="truncate font-mono text-[10px] text-primary">{agent.agent_id}</div>
                   </div>
                   <span className="shrink-0 rounded border border-lime-accent/35 bg-lime-accent/10 px-1.5 py-0.5 font-mono text-[9px] uppercase text-lime-accent">
                     {localize(agent.health)}
@@ -1332,7 +1332,7 @@ export default function OverviewDashboard({
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[9px]">
                   {agent.default_tier && (
-                    <span className="rounded border border-cyan-accent/35 bg-cyan-accent/10 px-1.5 py-0.5 uppercase text-[#34D399]">
+                    <span className="rounded border border-cyan-accent/35 bg-cyan-accent/10 px-1.5 py-0.5 uppercase text-primary">
                       {agent.default_tier}
                     </span>
                   )}
@@ -1390,11 +1390,11 @@ export default function OverviewDashboard({
                           <td className="whitespace-nowrap px-3 py-2 text-ink-muted tabular-nums">
                             {formatTehranTime(readAuditField(ev, ["timestamp", "created_at"], ""))}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-[#34D399]">
+                          <td className="whitespace-nowrap px-3 py-2 text-primary">
                             {readAuditField(ev, ["task_id", "session_id"])}
                           </td>
                           <td className="whitespace-nowrap px-3 py-2">
-                            <span className="rounded border border-cyan-accent/35 bg-cyan-accent/10 px-1.5 py-0.5 text-[10px] uppercase text-[#34D399]">
+                            <span className="rounded border border-cyan-accent/35 bg-cyan-accent/10 px-1.5 py-0.5 text-[10px] uppercase text-primary">
                               {profile}
                             </span>
                           </td>
@@ -1421,7 +1421,7 @@ export default function OverviewDashboard({
               <button
                 type="button"
                 onClick={() => onNavigateTab?.("SECURITY")}
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-[#34D399] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-primary hover:underline cursor-pointer"
               >
                 <span>{isFa ? "بازکردن دفترکل کامل ممیزی" : "Open Full Audit Ledger"}</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
@@ -1442,7 +1442,7 @@ export default function OverviewDashboard({
                 {tools.map((toolName) => (
                   <span
                     key={toolName}
-                    className="rounded-md border border-border-subtle bg-surface px-2.5 py-1 font-mono text-[11px] text-[#34D399]"
+                    className="rounded-md border border-border-subtle bg-surface px-2.5 py-1 font-mono text-[11px] text-primary"
                   >
                     {toolName}
                   </span>
@@ -1458,7 +1458,7 @@ export default function OverviewDashboard({
                     <button
                       type="button"
                       onClick={() => onNavigateTab?.("ATLAS")}
-                      className="inline-flex items-center gap-0.5 text-[10px] text-[#34D399] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-0.5 text-[10px] text-primary hover:underline cursor-pointer"
                     >
                       <span>{isFa ? "بازکردن" : "Open"}</span>
                       <ArrowUpRight className="h-3 w-3" />
@@ -1489,7 +1489,7 @@ export default function OverviewDashboard({
                   <button
                     type="button"
                     onClick={() => onNavigateTab?.("SHELL")}
-                    className="inline-flex items-center gap-0.5 text-[10px] text-[#34D399] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-0.5 text-[10px] text-primary hover:underline cursor-pointer"
                   >
                     <span>{isFa ? "راه‌اندازی PTY" : "Launch PTY"}</span>
                     <ArrowUpRight className="h-3 w-3" />
@@ -1527,7 +1527,7 @@ export default function OverviewDashboard({
                       {localize(adapter.status)}
                     </span>
                   </div>
-                  <div className="mt-1 break-all text-[10px] text-[#34D399]">{adapter.repo_slug}</div>
+                  <div className="mt-1 break-all text-[10px] text-primary">{adapter.repo_slug}</div>
                   <p className="mt-1.5 font-sans text-[11px] text-ink-secondary">{adapter.details}</p>
                 </div>
                 <div className="mt-3 flex items-center justify-between border-t border-border-subtle pt-2 text-[10px] text-ink-muted">

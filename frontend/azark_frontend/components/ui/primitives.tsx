@@ -58,7 +58,7 @@ export function ActionButton({
   const variantClasses = {
     primary: "azark-action-primary",
     secondary:
-      "bg-surface-elevated text-ink-primary border border-border-strong hover:bg-zinc-800/80",
+      "bg-surface-elevated text-ink-primary border border-border-strong hover:bg-surface",
     ghost:
       "bg-transparent text-ink-secondary border border-transparent hover:text-ink-primary hover:bg-surface-elevated/70",
     danger:

@@ -184,19 +184,19 @@ const SpeakMessageButton = memo(function SpeakMessageButton({
       className={cn(
         "inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors cursor-pointer",
         isPlaying
-          ? "border-[#34D399]/50 bg-[#34D399]/10 text-[#34D399]"
+          ? "border-primary/50 bg-primary/10 text-primary"
           : isLoading
-            ? "border-[#22D3EE]/45 bg-[#22D3EE]/10 text-[#22D3EE]"
-            : "border-border-subtle bg-surface text-ink-muted hover:border-[#34D399]/45 hover:text-[#34D399]"
+            ? "border-primary/45 bg-primary/10 text-primary"
+            : "border-border-subtle bg-surface text-ink-muted hover:border-primary/45 hover:text-primary"
       )}
     >
       {isLoading ? (
         <Loader2 className="h-3 w-3 animate-spin" />
       ) : isPlaying ? (
         <span dir="ltr" className="inline-flex h-3 items-end gap-[2px]">
-          <span className="w-[2px] rounded-full bg-[#34D399] transition-[height] duration-75" style={{ height: `${b0}%` }} />
-          <span className="w-[2px] rounded-full bg-[#34D399] transition-[height] duration-75" style={{ height: `${b1}%` }} />
-          <span className="w-[2px] rounded-full bg-[#34D399] transition-[height] duration-75" style={{ height: `${b2}%` }} />
+          <span className="w-[2px] rounded-full bg-primary transition-[height] duration-75" style={{ height: `${b0}%` }} />
+          <span className="w-[2px] rounded-full bg-primary transition-[height] duration-75" style={{ height: `${b1}%` }} />
+          <span className="w-[2px] rounded-full bg-primary transition-[height] duration-75" style={{ height: `${b2}%` }} />
         </span>
       ) : (
         <Volume2 className="h-3 w-3" />
@@ -247,8 +247,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
         className={cn(
           "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border font-mono text-xs font-semibold",
           isUser
-            ? "border-white/15 bg-[#18181B] text-[#EDEDEF]"
-            : "border-[#34D399]/30 bg-[#121214] text-[#34D399]"
+            ? "border-border-strong bg-surface-elevated text-foreground"
+            : "border-primary/30 bg-surface text-primary"
         )}
       >
         {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
@@ -315,10 +315,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
           className={cn(
             "w-full min-w-0 max-w-full overflow-hidden rounded-xl border px-4 py-3 text-sm leading-relaxed",
             isUser
-              ? "border-white/12 bg-[#18181B] text-[#EDEDEF]"
+              ? "border-border-strong bg-surface-elevated text-foreground"
               : isInspected
-                ? "border-[#34D399]/45 bg-[#121214] text-[#EDEDEF]"
-                : "border-border-subtle bg-[#121214] text-[#EDEDEF]"
+                ? "border-primary/45 bg-surface text-foreground"
+                : "border-border-subtle bg-surface text-foreground"
           )}
         >
           {/* Compact Dodaios-style ActionCard tool chips strip */}
@@ -329,9 +329,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   key={st.step_id}
                   type="button"
                   onClick={() => task && onInspectTask?.(task)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-[#0A0A0C] px-2 py-0.5 font-mono text-[10px] text-ink-secondary hover:border-[#34D399]/45 hover:text-[#34D399] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-[10px] text-ink-secondary hover:border-primary/45 hover:text-primary cursor-pointer"
                 >
-                  <Wrench className="h-3 w-3 text-[#34D399]" />
+                  <Wrench className="h-3 w-3 text-primary" />
                   <span>{st.tool_name}</span>
                 </button>
               ))}
@@ -375,7 +375,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                           href={href}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-[#34D399] underline underline-offset-2"
+                          className="text-primary underline underline-offset-2"
                         >
                           {children}
                         </a>
@@ -392,7 +392,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                               <span className="font-mono text-[10px] text-ink-muted">CODE</span>
                               {raw && <CopyCodeButton code={raw} />}
                             </div>
-                            <pre className="overflow-x-auto p-3 font-mono text-xs leading-5 text-[#EDEDEF]">
+                            <pre className="overflow-x-auto p-3 font-mono text-xs leading-5 text-foreground">
                               {children}
                             </pre>
                           </div>
@@ -406,7 +406,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                         return (
                           <code
                             dir="ltr"
-                            className="inline-block rounded border border-border-subtle bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[11px] text-[#34D399]"
+                            className="inline-block rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-primary"
                           >
                             {children}
                           </code>
@@ -457,7 +457,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   </button>
                 )}
               </div>
-              <p dir="ltr" className="mt-1.5 break-words text-[11px] text-rose-200">
+              <p dir="ltr" className="mt-1.5 break-words text-[11px] text-accent-danger">
                 {runtimeError}
               </p>
             </div>
@@ -480,7 +480,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
               className={cn(
                 "mt-2.5 rounded-lg border px-3 py-2 font-mono text-[11px]",
                 task.verification.verified
-                  ? "border-[#34D399]/25 bg-[#34D399]/[0.05] text-[#34D399]"
+                  ? "border-primary/25 bg-primary/[0.05] text-primary"
                   : "border-amber-accent/35 bg-amber-accent/[0.06] text-amber-accent"
               )}
             >

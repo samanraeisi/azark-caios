@@ -47,13 +47,13 @@ export default function ExplorerHub({
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#0A0A0C] text-[#EDEDEF]">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-canvas text-foreground">
       {/* ROW 2: Unified Explorer Workspace Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#121214] px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
         <div
           role="tablist"
           aria-label="Explorer Views"
-          className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0A0A0C] p-0.5 font-mono text-[11px]"
+          className="flex flex-wrap items-center gap-1 rounded-lg border border-border-subtle bg-surface-elevated p-0.5 font-mono text-[11px]"
         >
           <button
             type="button"
@@ -61,10 +61,10 @@ export default function ExplorerHub({
             aria-selected={subView === "graph"}
             onClick={() => setSubView("graph")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               subView === "graph"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <Network className="h-3.5 w-3.5"/>
@@ -77,10 +77,10 @@ export default function ExplorerHub({
             aria-selected={subView === "vault"}
             onClick={() => setSubView("vault")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               subView === "vault"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <BookOpen className="h-3.5 w-3.5"/>
@@ -93,10 +93,10 @@ export default function ExplorerHub({
             aria-selected={subView === "memory"}
             onClick={() => setSubView("memory")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               subView === "memory"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <Brain className="h-3.5 w-3.5"/>
@@ -109,10 +109,10 @@ export default function ExplorerHub({
             aria-selected={subView === "atlas"}
             onClick={() => setSubView("atlas")}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer",
+              "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               subView === "atlas"
-                ? "bg-[#34D399]/15 text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
             <Table2 className="h-3.5 w-3.5"/>

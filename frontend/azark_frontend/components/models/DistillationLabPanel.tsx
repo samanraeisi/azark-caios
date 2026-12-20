@@ -519,7 +519,7 @@ export default function DistillationLabPanel() {
         className={cn(
           "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
           active
-            ? "bg-amber-500/15 text-amber-200 border border-amber-400/30"
+            ? "bg-amber-500/15 text-accent-warning border border-amber-400/30"
             : "text-ink-secondary hover:text-ink-primary hover:bg-white/[0.04] border border-transparent"
         )}
       >
@@ -533,13 +533,13 @@ export default function DistillationLabPanel() {
     <SurfaceCard
       padding="md"
       dir={isFa ? "rtl" : "ltr"}
-      className="space-y-4 rounded-xl border border-white/[0.08] bg-[#111115]"
+      className="space-y-4 rounded-xl border border-border-subtle bg-surface"
     >
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <FlaskConical className="h-4 w-4 text-amber-400" />
-            <h3 className="text-sm font-semibold text-[#EDEDEF]">
+            <h3 className="text-sm font-semibold text-foreground">
               {isFa ? "آزمایشگاه تقطیر دانش (Teacher → Student)" : "Distillation Lab (Teacher → Student)"}
             </h3>
           </div>
@@ -562,12 +562,12 @@ export default function DistillationLabPanel() {
 
       {error && <InlineAlert message={error} onRetry={() => void load()} />}
       {notice && (
-        <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+        <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-primary">
           {notice}
         </div>
       )}
 
-      <div className="flex flex-wrap gap-1 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-1">
+      <div className="flex flex-wrap gap-1 rounded-lg border border-border-subtle bg-canvas p-1">
         {tabButton("harvest", <Database className="h-3.5 w-3.5" />, isFa ? "برداشت و خروجی" : "Harvest & Export")}
         {tabButton(
           "train",
@@ -584,22 +584,22 @@ export default function DistillationLabPanel() {
       {tab === "harvest" && (
         <>
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-3">
               <div className="text-[10px] text-ink-muted">{isFa ? "استاد (Teacher)" : "Teacher"}</div>
-              <div dir="ltr" className="mt-1 truncate font-mono text-xs text-[#EDEDEF]">
+              <div dir="ltr" className="mt-1 truncate font-mono text-xs text-foreground">
                 {status?.teacher_model || "Qwen3.8-27B (AirLLM 4-bit)"}
               </div>
             </div>
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-3">
               <div className="text-[10px] text-ink-muted">{isFa ? "دانش‌آموز (Student)" : "Student"}</div>
-              <div dir="ltr" className="mt-1 truncate font-mono text-xs text-[#EDEDEF]">
+              <div dir="ltr" className="mt-1 truncate font-mono text-xs text-foreground">
                 {status?.student_model || DEFAULT_BASELINE_MODEL}
               </div>
             </div>
-            <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+            <div className="rounded-lg border border-border-subtle bg-canvas p-3">
               <div className="text-[10px] text-ink-muted">{isFa ? "شمارنده ردپاها" : "Trace Counts"}</div>
               <div className="mt-1 flex items-center gap-2 font-sans text-xs tabular-nums">
-                <span className="text-[#EDEDEF]">{isFa ? `کل ${total}` : `Total ${total}`}</span>
+                <span className="text-foreground">{isFa ? `کل ${total}` : `Total ${total}`}</span>
                 <span className="text-emerald-300">{isFa ? `پذیرفته ${accepted}` : `Accepted ${accepted}`}</span>
                 <span className="text-rose-300">{isFa ? `رد ${rejected}` : `Rejected ${rejected}`}</span>
               </div>
@@ -608,9 +608,9 @@ export default function DistillationLabPanel() {
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             {domainStats.map((row) => (
-              <div key={row.domain} className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+              <div key={row.domain} className="rounded-lg border border-border-subtle bg-canvas p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#EDEDEF]">
+                  <span className="text-xs font-medium text-foreground">
                     {isFa ? DOMAIN_LABELS[row.domain].fa : DOMAIN_LABELS[row.domain].en}
                   </span>
                   <span className="font-mono text-[10px] text-ink-muted">{row.domain}</span>
@@ -624,14 +624,14 @@ export default function DistillationLabPanel() {
             ))}
           </div>
 
-          <div className="flex flex-col gap-3 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-canvas p-3 lg:flex-row lg:items-end lg:justify-between">
             <div className="flex flex-wrap items-end gap-3">
               <label className="space-y-1">
                 <div className="text-[10px] text-ink-muted">{isFa ? "دامنه برداشت" : "Harvest Domain"}</div>
                 <select
                   value={domain}
                   onChange={(e) => setDomain(e.target.value as DistillationDomain)}
-                  className="h-9 rounded-md border border-white/10 bg-[#111115] px-2 text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 rounded-md border border-border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {DOMAINS.map((d) => (
                     <option key={d} value={d}>
@@ -645,7 +645,7 @@ export default function DistillationLabPanel() {
                 <select
                   value={count}
                   onChange={(e) => setCount(Number(e.target.value))}
-                  className="h-9 rounded-md border border-white/10 bg-[#111115] px-2 text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 rounded-md border border-border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {[4, 8, 16, 32].map((n) => (
                     <option key={n} value={n}>{n}</option>
@@ -667,8 +667,8 @@ export default function DistillationLabPanel() {
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-                <Database className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                <Database className="h-3.5 w-3.5 text-primary" />
                 <span>{isFa ? "آخرین ردپاهای پذیرفته‌شده" : "Recent Accepted Traces"}</span>
               </div>
               <span className="text-[10px] text-ink-muted">
@@ -676,7 +676,7 @@ export default function DistillationLabPanel() {
               </span>
             </div>
             {traces.length === 0 ? (
-              <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3 text-xs text-ink-muted">
+              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
                 {isFa ? "هنوز ردپای پذیرفته‌شده‌ای ثبت نشده است." : "No accepted traces recorded yet."}
               </div>
             ) : (
@@ -684,7 +684,7 @@ export default function DistillationLabPanel() {
                 {traces.map((trace, idx) => (
                   <div
                     key={String(trace.trace_id || trace.id || `${trace.domain || "trace"}-${idx}`)}
-                    className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5"
+                    className="rounded-lg border border-border-subtle bg-canvas p-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -710,12 +710,12 @@ export default function DistillationLabPanel() {
 
       {tab === "train" && (
         <div className="space-y-3">
-          <div className="space-y-3 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
+          <div className="space-y-3 rounded-lg border border-border-subtle bg-canvas p-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
               <GraduationCap className="h-3.5 w-3.5 text-amber-400" />
               <span>{isFa ? "آموزش دانش‌آموز (QLoRA 4GB)" : "Train Student (QLoRA 4GB)"}</span>
             </div>
-            <div className="space-y-2 rounded-lg border border-white/[0.06] bg-[#111115] p-2.5">
+            <div className="space-y-2 rounded-lg border border-border-subtle bg-surface p-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-[10px] font-medium uppercase tracking-wide text-ink-muted">
                   {isFa ? "انتخاب نقش کارمند" : "Employee Role Selector"}
@@ -737,11 +737,11 @@ export default function DistillationLabPanel() {
                         "rounded-lg border px-2.5 py-2 text-start transition-colors cursor-pointer",
                         active
                           ? "border-amber-400/60 bg-amber-500/10"
-                          : "border-white/[0.08] bg-[#0B0B0E] hover:border-white/20"
+                          : "border-border-subtle bg-canvas hover:border-border-strong"
                       )}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-medium text-[#EDEDEF]">
+                        <span className="truncate text-xs font-medium text-foreground">
                           {isFa ? preset.label.fa : preset.label.en}
                         </span>
                         <span dir="ltr" className="font-mono text-[9px] text-amber-300">
@@ -776,7 +776,7 @@ export default function DistillationLabPanel() {
                     setBaseModelPath(e.target.value);
                     if (preset) setOllamaBaseModel(preset.ollama);
                   }}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {BASE_MODEL_PRESETS.map((preset) => (
                     <option key={preset.path} value={preset.path}>
@@ -792,7 +792,7 @@ export default function DistillationLabPanel() {
                   dir="ltr"
                   value={ollamaBaseModel}
                   onChange={(e) => setOllamaBaseModel(e.target.value)}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-amber-400/50"
                 />
               </label>
               <label className="space-y-1">
@@ -803,7 +803,7 @@ export default function DistillationLabPanel() {
                   value={studentTag}
                   onChange={(e) => setStudentTag(e.target.value)}
                   placeholder="azark-student:v1"
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-amber-400/50"
                 />
               </label>
               <label className="space-y-1">
@@ -816,7 +816,7 @@ export default function DistillationLabPanel() {
                   value={targetDomain}
                   onChange={(e) => setTargetDomain(e.target.value)}
                   placeholder="all"
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-amber-400/50"
                 />
               </label>
               <label className="space-y-1">
@@ -824,7 +824,7 @@ export default function DistillationLabPanel() {
                 <select
                   value={epochs}
                   onChange={(e) => setEpochs(Number(e.target.value))}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {[1, 2, 3, 4].map((n) => (
                     <option key={n} value={n}>{n}</option>
@@ -836,7 +836,7 @@ export default function DistillationLabPanel() {
                 <select
                   value={loraRank}
                   onChange={(e) => setLoraRank(Number(e.target.value))}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {[4, 8, 16, 32, 64].map((n) => (
                     <option key={n} value={n}>{n}</option>
@@ -848,7 +848,7 @@ export default function DistillationLabPanel() {
                 <select
                   value={maxSeqLen}
                   onChange={(e) => setMaxSeqLen(Number(e.target.value))}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {[512, 1024, 2048].map((n) => (
                     <option key={n} value={n}>{n}</option>
@@ -862,7 +862,7 @@ export default function DistillationLabPanel() {
                   type="checkbox"
                   checked={dryRun}
                   onChange={(e) => setDryRun(e.target.checked)}
-                  className="h-4 w-4 rounded border-white/20 bg-[#111115] accent-amber-400"
+                  className="h-4 w-4 rounded border-border-strong bg-surface accent-amber-400"
                 />
                 <span>{isFa ? "اعتبارسنجی خشک (Dry-Run)" : "Dry-Run Validation"}</span>
               </label>
@@ -879,12 +879,12 @@ export default function DistillationLabPanel() {
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-              <Gauge className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <Gauge className="h-3.5 w-3.5 text-primary" />
               <span>{isFa ? "اجراهای اخیر آموزش" : "Recent Training Runs"}</span>
             </div>
             {trainingRuns.length === 0 ? (
-              <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3 text-xs text-ink-muted">
+              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
                 {isFa ? "هیچ اجرای آموزشی ثبت نشده است." : "No training runs recorded yet."}
               </div>
             ) : (
@@ -899,7 +899,7 @@ export default function DistillationLabPanel() {
                   return (
                     <div
                       key={String(run.run_id || run.id || `${run.student_tag || "run"}-${idx}`)}
-                      className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5"
+                      className="rounded-lg border border-border-subtle bg-canvas p-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -922,19 +922,19 @@ export default function DistillationLabPanel() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-3 font-sans text-[10px] tabular-nums text-ink-secondary">
                         <span>
                           {isFa ? "زیان" : "Loss"}:{" "}
-                          <span className="text-[#EDEDEF]">
+                          <span className="text-foreground">
                             {typeof loss === "number" ? loss.toFixed(4) : "—"}
                           </span>
                         </span>
                         <span>
                           {isFa ? "اوج VRAM" : "Peak VRAM"}:{" "}
-                          <span className="text-[#EDEDEF]">
+                          <span className="text-foreground">
                             {typeof peakVram === "number" ? `${peakVram.toFixed(0)} MB` : "—"}
                           </span>
                         </span>
                         <span>
                           {isFa ? "خروجی" : "Output"}:{" "}
-                          <span className="text-[#EDEDEF]">{outputTag ? String(outputTag) : "—"}</span>
+                          <span className="text-foreground">{outputTag ? String(outputTag) : "—"}</span>
                         </span>
                       </div>
                     </div>
@@ -948,8 +948,8 @@ export default function DistillationLabPanel() {
 
       {tab === "eval" && (
         <div className="space-y-3">
-          <div className="space-y-3 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
+          <div className="space-y-3 rounded-lg border border-border-subtle bg-canvas p-3">
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
               <Gauge className="h-3.5 w-3.5 text-amber-400" />
               <span>{isFa ? "دروازه ارزیابی (AZK-R15)" : "Evaluation Gate (AZK-R15)"}</span>
             </div>
@@ -962,7 +962,7 @@ export default function DistillationLabPanel() {
                   list="distillation-candidate-models"
                   value={candidateModel}
                   onChange={(e) => setCandidateModel(e.target.value)}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-amber-400/50"
                 />
                 <datalist id="distillation-candidate-models">
                   {Array.from(
@@ -988,7 +988,7 @@ export default function DistillationLabPanel() {
                   list="distillation-baseline-models"
                   value={baselineModel}
                   onChange={(e) => setBaselineModel(e.target.value)}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 font-mono text-xs text-foreground outline-none focus:border-amber-400/50"
                 />
                 <datalist id="distillation-baseline-models">
                   {Array.from(
@@ -1003,7 +1003,7 @@ export default function DistillationLabPanel() {
                 <select
                   value={sampleLimit}
                   onChange={(e) => setSampleLimit(Number(e.target.value))}
-                  className="h-9 w-full rounded-md border border-white/10 bg-[#111115] px-2 text-xs text-[#EDEDEF] outline-none focus:border-amber-400/50"
+                  className="h-9 w-full rounded-md border border-border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-amber-400/50"
                 >
                   {[4, 8, 12, 24, 48].map((n) => (
                     <option key={n} value={n}>{n}</option>
@@ -1025,7 +1025,7 @@ export default function DistillationLabPanel() {
           </div>
 
           {evalResult && (
-            <div className="space-y-3 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+            <div className="space-y-3 rounded-lg border border-border-subtle bg-canvas p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge tone={passedGate ? "emerald" : "rose"} dot>
@@ -1047,7 +1047,7 @@ export default function DistillationLabPanel() {
               </div>
 
               {suiteScores.length === 0 ? (
-                <div className="rounded-lg border border-white/[0.06] bg-[#111115] p-3 text-xs text-ink-muted">
+                <div className="rounded-lg border border-border-subtle bg-surface p-3 text-xs text-ink-muted">
                   {isFa ? "امتیاز مجموعه‌ای بازگردانده نشد." : "No suite scores were returned."}
                 </div>
               ) : (
@@ -1057,7 +1057,7 @@ export default function DistillationLabPanel() {
                     return (
                       <div key={row.suite} className="space-y-1.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[#EDEDEF]">
+                          <span className="text-xs font-medium text-foreground">
                             {isFa ? SUITE_LABELS[row.suite].fa : SUITE_LABELS[row.suite].en}
                           </span>
                           <div className="flex items-center gap-2">
@@ -1074,7 +1074,7 @@ export default function DistillationLabPanel() {
                             <span className="w-16 shrink-0 text-[9px] uppercase tracking-wide text-ink-muted">
                               {isFa ? "کاندید" : "Cand"}
                             </span>
-                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-elevated">
                               <div
                                 className="h-full rounded-full bg-emerald-400"
                                 style={{ width: `${scorePercent(row.candidate)}%` }}
@@ -1085,7 +1085,7 @@ export default function DistillationLabPanel() {
                             <span className="w-16 shrink-0 text-[9px] uppercase tracking-wide text-ink-muted">
                               {isFa ? "پایه" : "Base"}
                             </span>
-                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-elevated">
                               <div
                                 className="h-full rounded-full bg-sky-400"
                                 style={{ width: `${scorePercent(row.baseline)}%` }}
@@ -1100,12 +1100,12 @@ export default function DistillationLabPanel() {
               )}
 
               <div className="flex flex-col gap-3 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 md:flex-row md:items-center md:justify-between">
-                <label className="flex items-start gap-2 text-[11px] text-amber-200">
+                <label className="flex items-start gap-2 text-[11px] text-accent-warning">
                   <input
                     type="checkbox"
                     checked={ownerConfirmed}
                     onChange={(e) => setOwnerConfirmed(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#111115] accent-amber-400"
+                    className="mt-0.5 h-4 w-4 rounded border-border-strong bg-surface accent-amber-400"
                   />
                   <span>
                     {isFa
@@ -1140,12 +1140,12 @@ export default function DistillationLabPanel() {
           )}
 
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-              <Database className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <Database className="h-3.5 w-3.5 text-primary" />
               <span>{isFa ? "تاریخچه ارزیابی" : "Evaluation History"}</span>
             </div>
             {evalHistory.length === 0 ? (
-              <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3 text-xs text-ink-muted">
+              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
                 {isFa ? "تاریخچه ارزیابی موجود نیست." : "No evaluation history recorded yet."}
               </div>
             ) : (
@@ -1155,7 +1155,7 @@ export default function DistillationLabPanel() {
                   return (
                     <div
                       key={String(entry.eval_id || entry.id || `eval-${idx}`)}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-canvas p-2.5"
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         {historyPassed ? (
@@ -1189,7 +1189,7 @@ export default function DistillationLabPanel() {
         </div>
       )}
 
-      <div className="flex items-start gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+      <div className="flex items-start gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 text-[11px] text-accent-warning">
         <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
         <span>
           {isFa

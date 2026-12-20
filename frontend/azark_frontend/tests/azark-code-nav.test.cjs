@@ -7,29 +7,31 @@ const { test } = require("node:test");
 const projectRoot = path.resolve(__dirname, "..");
 const read = (relative) => fs.readFileSync(path.join(projectRoot, relative), "utf8");
 
-test("AZARK Code is a primary top-navigation button with icon and Ctrl+` hint", () => {
+test("AZARK Code is a primary dock button with icon and Ctrl+` hint", () => {
+  const dock = read("components/shell/BottomDock.tsx");
+  assert.match(dock, /AZARK Code/);
+  assert.match(dock, /onToggleAzarkCode/);
+  assert.match(dock, /aria-pressed/);
+  assert.match(dock, /Ctrl\+`/);
+  assert.match(dock, /Terminal/);
+  // The Row-2 top-nav dock was removed: AZARK Code no longer lives in TopNavBar.
   const topNav = read("components/shell/TopNavBar.tsx");
-  assert.match(topNav, /AZARK Code/);
-  assert.match(topNav, /onToggleAzarkCode/);
-  assert.match(topNav, /azarkCodeOpen/);
-  assert.match(topNav, /aria-pressed=\{azarkCodeOpen\}/);
-  assert.match(topNav, /Ctrl\+`/);
-  assert.match(topNav, /Terminal/);
-  // Rendered inside the Row-2 workspace nav alongside Command/Overview/Explorer/System.
-  const navAt = topNav.indexOf("Workspace applications");
-  const codeAt = topNav.indexOf("AZARK Code", navAt);
-  assert.ok(navAt > 0 && codeAt > navAt, "AZARK Code must live in the top nav row");
+  assert.doesNotMatch(topNav, /AZARK Code/);
+  assert.doesNotMatch(topNav, /onToggleAzarkCode/);
+  assert.doesNotMatch(topNav, /azarkCodeOpen/);
+  assert.doesNotMatch(topNav, /Workspace applications/);
 });
 
-test("page wires the top-nav AZARK Code toggle and keeps Ctrl+`", () => {
+test("page wires the AZARK Code drawer toggle and keeps Ctrl+`", () => {
   const page = read("app/page.tsx");
-  assert.match(page, /azarkCodeOpen=\{isShellDrawerOpen\}/);
   assert.match(page, /onToggleAzarkCode=\{\(\) => setIsShellDrawerOpen/);
   assert.match(page, /ev\.key === "`"/, "Ctrl+` shortcut must be preserved");
-  assert.match(page, /onToggleAzarkCode=\{\(\) => setIsShellDrawerOpen/, "spotlight toggle wired");
-  // Drawer header + loading label use the AZARK Code brand.
   assert.match(page, /Loading AZARK Code\.\.\./);
   assert.match(page, /<span className="font-semibold">AZARK Code<\/span>/);
+  // The toggle is rendered from BottomDock, not a top-nav prop.
+  const dock = read("components/shell/BottomDock.tsx");
+  assert.match(dock, /onToggleAzarkCode/);
+  assert.match(page, /onToggleAzarkCode=\{\(\) => setIsShellDrawerOpen\(\(prev\) => !prev\)\}/);
 });
 
 test("visible Shell PTY / PTY Shell labels are renamed to AZARK Code", () => {
