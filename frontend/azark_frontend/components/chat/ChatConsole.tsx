@@ -3,6 +3,8 @@
 import { toast } from "sonner";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
+  Activity,
+  CheckCircle2,
   AudioLines,
   Cpu,
   MessageSquare,
@@ -31,6 +33,7 @@ import AzarkAssistantThread, { type AzarkThreadSummary } from "./AzarkAssistantT
 import ChatInputBar from "./ChatInputBar";
 import VoicePresenceDock from "./VoicePresenceDock";
 import AzarkBrainStage from "./AzarkBrainStage";
+import WorkInspector from "./WorkInspector";
 import { fetchVoiceStatus, type VoiceStatusResponse } from "@/services/voiceApi";
 import { voiceController } from "@/lib/voice/voiceController";
 import { InlineAlert } from "@/components/ui/primitives";
@@ -818,36 +821,46 @@ export default function ChatConsole() {
       ) : (
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
           {/* Minimalist Editorial Header unified with AzarkBrainStage */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 bg-canvas/95 px-4 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
+          <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowThreadSidebar((v) => !v)}
-                title="Toggle threads sidebar"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground cursor-pointer"
+                title={showThreadSidebar ? "Hide conversation list" : "Show conversation list"}
+                aria-label={showThreadSidebar ? "Hide conversation list" : "Show conversation list"}
+                aria-expanded={showThreadSidebar}
+                className="inline-flex h-9 min-h-11 w-9 min-w-11 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9 @lg/workspace:min-w-9"
               >
                 <PanelLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-surface text-primary">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
                 <MessageSquare className="h-3.5 w-3.5" />
               </span>
-              <div className="flex min-w-0 items-center gap-2.5">
-                <h2 className="truncate font-sans text-xs font-medium text-foreground">
+              <div className="min-w-0">
+                <h2 className="truncate font-sans text-sm font-semibold text-foreground">
                   {activeThread?.title || "Operator Session"}
                 </h2>
-                <span className="hidden rounded-full border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-muted @lg/workspace:inline">
-                  PolicyGate · fail-closed
-                </span>
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[9px] text-ink-muted">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-primary">
+                    <CheckCircle2 className="h-3 w-3" />
+                    PolicyGate · fail-closed
+                  </span>
+                  <span className="hidden items-center gap-1 @sm/workspace:inline-flex">
+                    <Activity className="h-3 w-3" />
+                    {isSending ? "Runtime active" : "Operator workspace"}
+                  </span>
+                </div>
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5">
               {!showThreadSidebar && (
                 <button
                   type="button"
                   onClick={handleCreateThread}
                   title="Start new conversation"
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground cursor-pointer"
+                  aria-label="Start new conversation"
+                  className="inline-flex h-9 min-h-11 items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
                 >
                   <MessageSquarePlus className="h-3.5 w-3.5" />
                   <span className="hidden @xl/workspace:inline">
@@ -856,41 +869,11 @@ export default function ChatConsole() {
                 </button>
               )}
 
-              {/* Dodaios-inspired Execution Mode Switcher (Auto / Chat / Operator / Plan) */}
-              <div
-                role="group"
-                aria-label="Execution mode"
-                className="inline-flex h-7 items-center rounded-md border border-border-subtle bg-canvas p-0.5 font-mono text-[10px]"
-              >
-                {(
-                  [
-                    { id: "auto", label: "Auto" },
-                    { id: "chat", label: "Chat" },
-                    { id: "operator", label: "Operator" },
-                    { id: "plan", label: "Plan" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setDispatchMode(opt.id)}
-                    className={
-                      "rounded px-2 py-0.5 transition-colors cursor-pointer " +
-                      (dispatchMode === opt.id
-                        ? "bg-primary/15 font-semibold text-primary"
-                        : "text-ink-muted hover:text-foreground")
-                    }
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
               <button
                 type="button"
                 onClick={() => setInterfaceMode("brain")}
                 title="Open AZARK Brain Voice Core"
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-2.5 font-mono text-[10px] font-semibold text-primary transition-colors hover:bg-primary/20 cursor-pointer"
+                className="inline-flex h-9 min-h-11 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2.5 font-mono text-[10px] font-semibold text-primary transition-colors hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
               >
                 <AudioLines className="h-3.5 w-3.5" />
                 <span>AZARK Brain</span>
@@ -901,7 +884,7 @@ export default function ChatConsole() {
                   type="button"
                   disabled={isSending}
                   onClick={() => void handleBoostTask(activeTask.task_id)}
-                  className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/35 bg-surface px-2.5 font-mono text-[10px] text-primary hover:border-primary/60 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex h-9 min-h-11 items-center gap-1 rounded-lg border border-primary/35 bg-surface px-2.5 font-mono text-[10px] text-primary hover:border-primary/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 cursor-pointer @lg/workspace:min-h-9"
                 >
                   <Cpu className="h-3 w-3" />
                   <span>27B Boost</span>
@@ -919,39 +902,33 @@ export default function ChatConsole() {
                   );
                 }}
                 className={
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 font-mono text-[10px] transition-colors cursor-pointer " +
+                  "inline-flex h-9 min-h-11 items-center gap-1.5 rounded-lg border px-2 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9 " +
                   (autoSpeak
                     ? "border-primary/45 bg-primary/10 text-primary hover:bg-primary/15"
                     : "border-border-subtle bg-surface text-ink-muted hover:border-border-strong hover:text-foreground")
                 }
               >
                 {autoSpeak ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-                <span className="hidden @lg/workspace:inline">
-                  {autoSpeak ? "Voice ON" : "Voice OFF"}
-                </span>
+                <span>{autoSpeak ? "Voice ON" : "Voice OFF"}</span>
                 {voiceStatus && (
-                  <span
-                    aria-hidden="true"
-                    className={
-                      "h-1.5 w-1.5 rounded-full " +
-                      (voiceStatus.ready ? "bg-primary" : "bg-amber-accent")
-                    }
-                  />
+                  voiceStatus.ready
+                    ? <CheckCircle2 className="h-3 w-3" aria-label="Voice service ready" />
+                    : <Activity className="h-3 w-3 text-amber-accent" aria-label="Voice service checking" />
                 )}
               </button>
 
               <button
                 type="button"
                 onClick={toggleInspector}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground cursor-pointer"
+                aria-expanded={Boolean(inspectedTask)}
+                aria-label={inspectedTask ? "Close Work Inspector" : "Open Work Inspector"}
+                className="inline-flex h-9 min-h-11 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
               >
                 {inspectedTask ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelRightOpen className="h-3.5 w-3.5" />}
-                <span className="hidden @lg/workspace:inline">
-                  Inspector
-                </span>
+                <span>Inspector</span>
               </button>
             </div>
-          </div>
+          </header>
 
           {errorBanner && (
             <div className="px-4 pt-2.5">
@@ -985,6 +962,8 @@ export default function ChatConsole() {
                   onRemoveQueuedPrompt={handleRemoveQueuedPrompt}
                   onClearQueue={handleClearQueue}
                   isEmptyState={messages.length === 0}
+                  executionMode={dispatchMode}
+                  onExecutionModeChange={setDispatchMode}
                 />
               </>
             }
@@ -992,12 +971,23 @@ export default function ChatConsole() {
         </div>
       )}
 
-      {inspectedTask && (
-        <div
-          aria-hidden="true"
-          onClick={() => setInspectedTask(null)}
-          className="absolute inset-0 z-20 bg-[var(--az-overlay-bg)] backdrop-blur-[1px] @4xl/workspace:hidden"
-        />
+      {inspectedTask && interfaceMode === "chat" && (
+        <>
+          <button
+            type="button"
+            aria-label="Close Work Inspector"
+            onClick={() => setInspectedTask(null)}
+            className="absolute inset-0 z-20 cursor-default bg-[var(--az-overlay-bg)] backdrop-blur-[1px] @4xl/workspace:hidden"
+          />
+          <WorkInspector
+            task={inspectedTask}
+            locale={locale}
+            isBusy={isSending}
+            onClose={() => setInspectedTask(null)}
+            onRetryTask={handleRetryTask}
+            onBoostTask={handleBoostTask}
+          />
+        </>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -315,6 +315,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
 }) {
   const [open, setOpen] = useState<boolean>(isRunning);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
+  const traceId = useId();
 
   useEffect(() => {
     if (!isRunning) return;
@@ -361,7 +362,9 @@ const ExecutionTrace = memo(function ExecutionTrace({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="group/trace inline-flex max-w-full items-center gap-2 rounded-lg px-1.5 py-1 text-start font-mono text-[11px] text-ink-secondary transition-colors hover:bg-white/[0.04] hover:text-foreground cursor-pointer"
+        aria-expanded={open}
+        aria-controls={traceId}
+        className="group/trace inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg px-2 py-1 text-start font-mono text-[11px] text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer @lg/workspace:min-h-9"
       >
         {isRunning ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
@@ -394,6 +397,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
 
       {open && (
         <div
+          id={traceId}
           dir="ltr"
           className="mt-1.5 ms-2 space-y-2.5 border-s border-border-subtle ps-3.5 pb-1 font-mono text-[11px]"
         >
@@ -413,7 +417,7 @@ const ExecutionTrace = memo(function ExecutionTrace({
                     <span
                       className={cn(
                         "inline-block h-1.5 w-1.5 shrink-0 translate-y-[-1px] rounded-full",
-                        isLastRunning ? "bg-primary" : "bg-white/25"
+                        isLastRunning ? "bg-primary" : "bg-border-strong"
                       )}
                     />
                     <span className="shrink-0 text-[10px] font-semibold text-primary/90">
@@ -439,10 +443,15 @@ const ExecutionTrace = memo(function ExecutionTrace({
                   key={st.step_id}
                   type="button"
                   onClick={() => task && onInspectTask?.(task)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-[10px] text-primary hover:border-primary/50 cursor-pointer"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 text-[10px] text-primary hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
                 >
                   <Wrench className="h-2.5 w-2.5" />
                   <span>{st.tool_name}</span>
+                  {st.risk_level && (
+                    <span className="rounded border border-border-subtle bg-surface-elevated px-1 py-0.5 text-[9px] uppercase text-ink-secondary">
+                      {st.risk_level}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -648,7 +657,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
           <div
             key={blkIdx}
             dir="ltr"
-            className="prose prose-invert max-w-none break-words font-sans text-[14px] leading-7 text-foreground"
+            className="prose max-w-none break-words font-sans text-[14px] leading-7 text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-primary"
           >
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -780,7 +789,7 @@ const AzarkAssistantMessage = memo(function AzarkAssistantMessage() {
         {/* Subtle Footer Action Bar */}
         <ActionBarPrimitive.Root
           hideWhenRunning
-          className="flex flex-wrap items-center gap-1 pt-0.5 opacity-65 transition-opacity group-hover:opacity-100"
+          className="flex flex-wrap items-center gap-1 pt-0.5 opacity-80 transition-opacity group-hover:opacity-100 motion-reduce:transition-none"
         >
           <ActionBarPrimitive.Copy className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[10px] text-ink-muted transition-colors hover:bg-surface-elevated hover:text-foreground cursor-pointer">
             <Copy className="h-3 w-3" />
@@ -911,7 +920,7 @@ export default function AzarkAssistantThread({
         <div dir="ltr" className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-canvas">
           {/* Collapsible Thread List Sidebar */}
           {showThreadSidebar && (
-            <ThreadListPrimitive.Root className="flex w-52 shrink-0 flex-col border-e border-border-subtle/80 bg-canvas">
+            <ThreadListPrimitive.Root aria-label="Conversation list" className="flex w-[min(13rem,42vw)] shrink-0 flex-col border-e border-border-subtle bg-surface-subtle">
               <div className="flex items-center justify-between border-b border-border-subtle/80 px-3 py-2">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                   THREADS ({threads.length})
@@ -969,7 +978,8 @@ export default function AzarkAssistantThread({
           <ThreadPrimitive.Root className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
             <ThreadPrimitive.Viewport
               autoScroll
-              className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth pt-4"
+              aria-label="Conversation messages"
+              className="relative flex min-h-0 flex-1 flex-col overflow-y-auto scroll-smooth pt-4 motion-reduce:scroll-auto"
             >
               <ThreadPrimitive.Empty>
                 <div className="mx-auto my-auto flex w-full max-w-2xl flex-col items-center justify-center px-6 py-12 text-center">
@@ -1011,7 +1021,7 @@ export default function AzarkAssistantThread({
               )}
 
               {/* Sticky Footer */}
-              <ThreadPrimitive.ViewportFooter className="sticky bottom-0 z-10 mt-auto flex flex-col bg-gradient-to-t from-[#0A0A0C] via-[#0A0A0C]/95 to-transparent pt-3">
+              <ThreadPrimitive.ViewportFooter className="sticky bottom-0 z-10 mt-auto flex flex-col bg-gradient-to-t from-canvas via-canvas/95 to-transparent pt-3">
                 <div className="pointer-events-none flex justify-center pb-1.5">
                   <ThreadPrimitive.ScrollToBottom className="pointer-events-auto inline-flex h-7 items-center gap-1.5 rounded-full border border-border-strong bg-surface/95 px-3 font-mono text-[10px] text-foreground shadow-lg transition-all hover:border-primary/50 hover:text-primary disabled:pointer-events-none disabled:opacity-0 cursor-pointer">
                     <ArrowDown className="h-3 w-3" />

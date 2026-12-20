@@ -55,7 +55,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-border-subtle">
         <div
           className={cn(
-            "h-full transition-[width] duration-150 ease-out",
+            "h-full transition-[width] duration-150 ease-out motion-reduce:transition-none",
             isSpeaking
               ? "bg-gradient-to-r from-primary via-primary to-primary"
               : "w-1/3 animate-pulse bg-primary/70"
@@ -144,7 +144,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
             type="button"
             onClick={() => voiceController.cycleSpeed()}
             title={isFa ? "تغییر سرعت پخش" : "Cycle playback speed"}
-            className="h-7 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/50 hover:text-primary tabular-nums cursor-pointer"
+            className="min-h-11 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary tabular-nums cursor-pointer @lg/workspace:min-h-9"
           >
             {playback.speed.toFixed(2).replace(/\.00$/, ".0")}x
           </button>
@@ -152,7 +152,7 @@ const VoicePresenceDock = memo(function VoicePresenceDock({ locale }: VoicePrese
             type="button"
             onClick={() => voiceController.stop()}
             aria-label={isFa ? "توقف پخش صدا" : "Stop speaking"}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-accent-danger/40 bg-accent-danger/10 px-2.5 text-accent-danger transition-colors hover:bg-accent-danger/20 cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1 rounded-md border border-accent-danger/40 bg-accent-danger/10 px-2.5 text-accent-danger transition-colors hover:bg-accent-danger/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
           >
             <Square className="h-2.5 w-2.5 fill-current" />
             <span>{isFa ? "توقف" : "Stop"}</span>

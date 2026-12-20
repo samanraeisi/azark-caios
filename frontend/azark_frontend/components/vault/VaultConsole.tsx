@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { cn } from "@/lib/ui/cn";
+import { ExpandableTable } from "@/components/expandable-table";
 import {
   createVaultNote,
   deleteVaultNote,
@@ -647,40 +648,84 @@ export default function VaultConsole() {
               {isFa ? "یادداشتی یافت نشد." : "No matching notes."}
             </div>
           )}
-          {filteredNotes.map((note) => {
-            const active = note.slug === selectedSlug;
-            const meta = TYPE_META[note.frontmatter.type];
-            return (
-              <button
-                key={note.slug}
-                type="button"
-                onClick={() => setSelectedSlug(note.slug)}
-                className={cn(
-                  "flex w-full flex-col gap-1 rounded-lg border p-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary cursor-pointer",
-                  active
-                    ? "border-primary/45 bg-accent"
-                    : "border-transparent bg-surface-subtle hover:border-border-subtle hover:bg-surface-elevated"
-                )}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span dir="auto" className="truncate text-xs font-medium text-foreground">
-                    {note.frontmatter.title}
-                  </span>
-                  {note.frontmatter.confidence === "verified" && (
-                    <ShieldCheck className="h-3 w-3 shrink-0 text-primary" />
-                  )}
+          {isLoading ? (
+            <div className="p-3 text-center font-mono text-[10px] text-muted-foreground" role="status">
+              {isFa ? "در حال خواندن یادداشت‌ها..." : "Loading notes..."}
+            </div>
+          ) : filteredNotes.length > 0 ? (
+            <ExpandableTable<VaultNoteRecord>
+              caption={isFa ? "فهرست یادداشت‌های خزانه" : "Vault note index"}
+              data={filteredNotes}
+              getRowId={(note) => note.slug}
+              rowLabel={(note) =>
+                isFa
+                  ? `نمایش جزئیات ${note.frontmatter.title}`
+                  : `Show details for ${note.frontmatter.title}`
+              }
+              columns={[
+                {
+                  key: "title",
+                  header: isFa ? "یادداشت" : "Note",
+                  render: (note) => (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSlug(note.slug)}
+                      aria-current={note.slug === selectedSlug ? "true" : undefined}
+                      className="inline-flex min-h-11 max-w-full items-center gap-1.5 text-start font-medium text-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      <span dir="auto" className="truncate">{note.frontmatter.title}</span>
+                      {note.frontmatter.confidence === "verified" && (
+                        <ShieldCheck className="h-3 w-3 shrink-0 text-primary" />
+                      )}
+                    </button>
+                  ),
+                },
+                {
+                  key: "type",
+                  header: isFa ? "نوع" : "Type",
+                  narrowHide: true,
+                  render: (note) => {
+                    const meta = TYPE_META[note.frontmatter.type];
+                    return (
+                      <span className={cn("rounded border px-1.5 py-1 text-[10px]", meta.colorClass)}>
+                        {isFa ? meta.fa : meta.en}
+                      </span>
+                    );
+                  },
+                },
+              ]}
+              renderDetail={(note) => (
+                <div className="grid gap-3 text-start sm:grid-cols-2">
+                  <dl className="grid gap-1 text-xs text-ink-secondary">
+                    <div className="flex flex-wrap gap-1">
+                      <dt className="font-semibold text-foreground">{isFa ? "شناسه:" : "Slug:"}</dt>
+                      <dd dir="ltr">{note.slug}.md</dd>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <dt className="font-semibold text-foreground">{isFa ? "واژه‌ها:" : "Words:"}</dt>
+                      <dd>{note.wordCount}</dd>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <dt className="font-semibold text-foreground">{isFa ? "پیوندها:" : "Links:"}</dt>
+                      <dd>{note.links.length}</dd>
+                    </div>
+                  </dl>
+                  <div className="min-w-0">
+                    <p className="line-clamp-3 break-words text-xs leading-5 text-ink-secondary">
+                      {note.body.trim() || (isFa ? "بدنه‌ای برای این یادداشت ثبت نشده است." : "This note has no body content.")}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSlug(note.slug)}
+                      className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    >
+                      {isFa ? "باز کردن یادداشت" : "Open note"}
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-muted-foreground">
-                  <span className={cn("rounded border px-1 py-0.5", meta.colorClass)}>
-                    {isFa ? meta.fa : meta.en}
-                  </span>
-                  <span dir="ltr" className="truncate">
-                    {note.slug}.md
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+              )}
+            />
+          ) : null}
         </div>
 
         {/* Vault Folder Footer */}

@@ -31,6 +31,7 @@ import {
   type StepUpPayload,
 } from "@/lib/webauthn";
 import { cn } from "@/lib/ui/cn";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
 
 interface ApprovalActionCardProps {
   task: OperatorTaskRecord;
@@ -311,7 +312,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
 
   const badgeClass =
     config.variant === "crimson"
-      ? "border border-[#7F1D1D]/30 bg-[#7F1D1D]/20 text-[#FCA5A5]"
+      ? "border border-accent-danger/40 bg-accent-danger/10 text-accent-danger"
       : config.variant === "rose"
         ? "border border-accent-danger/30 bg-accent-danger/15 text-accent-danger"
         : "bg-amber-accent/15 text-amber-accent";
@@ -343,9 +344,9 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
       </div>
 
       {tier === 4 && (
-        <div dir="ltr" className="rounded-lg border border-[#7F1D1D]/30 bg-[#7F1D1D]/20 px-3 py-2 flex items-center gap-2">
-          <Lock className="h-3.5 w-3.5 shrink-0 text-[#FCA5A5]" />
-          <span className="font-mono text-[11px] font-semibold text-[#FCA5A5]">
+        <div role="status" dir="ltr" className="flex items-center gap-2 rounded-lg border border-accent-danger/35 bg-accent-danger/10 px-3 py-2">
+          <Lock className="h-3.5 w-3.5 shrink-0 text-accent-danger" />
+          <span className="font-mono text-[11px] font-semibold text-accent-danger">
             Tier 4 · Permanently Denied by PolicyGate — no approval action is available.
           </span>
         </div>
@@ -376,7 +377,8 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
             <button
               type="button"
               onClick={() => setShowPayload((v) => !v)}
-              className="inline-flex items-center gap-1 text-[10px] text-ink-muted hover:text-foreground cursor-pointer"
+              aria-expanded={showPayload}
+              className="inline-flex min-h-11 items-center gap-1 text-[10px] text-ink-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
             >
               {diffText && <FileDiff className="h-3 w-3 text-primary" />}
               <span>{diffText ? "Diff preview" : "Arguments"}</span>
@@ -406,6 +408,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
 
         {feedback && (
           <div
+            role={feedback.tone === "error" ? "alert" : "status"}
             className={cn(
               "rounded-lg border px-2.5 py-1.5 font-mono text-[11px]",
               feedback.tone === "error"
@@ -429,7 +432,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
             type="button"
             disabled={disabled || submitting !== null}
             onClick={() => void handleDecision("reject")}
-            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 font-mono text-[11px] font-medium text-ink-secondary transition-colors hover:border-accent-danger/45 hover:bg-accent-danger/10 hover:text-accent-danger disabled:opacity-45 cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 font-mono text-[11px] font-medium text-ink-secondary transition-colors hover:border-accent-danger/45 hover:bg-accent-danger/10 hover:text-accent-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-45 cursor-pointer @lg/workspace:min-h-9"
           >
             {submitting === "reject" ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
             <span>Reject</span>
@@ -442,7 +445,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                   type="button"
                   disabled={disabled || submitting !== null}
                   onClick={() => void initiateStepUp("webauthn")}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-accent-danger px-3 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:bg-accent-danger/90 disabled:opacity-45 cursor-pointer"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-accent-danger px-3 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:bg-accent-danger/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-45 cursor-pointer @lg/workspace:min-h-9"
                 >
                   {submitting === "approve" ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -457,7 +460,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                 type="button"
                 disabled={disabled || submitting !== null}
                 onClick={() => void initiateStepUp("totp_typed")}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-surface-elevated disabled:opacity-45 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 font-mono text-[11px] text-ink-secondary transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-45 cursor-pointer @lg/workspace:min-h-9"
               >
                 <RefreshCcw className="h-3 w-3" />
                 <span>Use TOTP + Typed Confirmation</span>
@@ -500,6 +503,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     placeholder="······"
+                    aria-label="One-time security code"
                     className="w-20 rounded border border-border-strong bg-canvas px-2 py-1.5 font-mono text-[11px] text-ink"
                   />
                   <input
@@ -507,10 +511,10 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                     value={typedConfirmation}
                     onChange={(e) => setTypedConfirmation(e.target.value)}
                     placeholder="Type confirmation phrase"
+                    aria-label="Type confirmation phrase"
                     className="rounded border border-border-strong bg-canvas px-2 py-1.5 font-mono text-[11px] text-ink"
                   />
-                  <button
-                    type="button"
+                  <HoldToConfirm
                     disabled={
                       disabled ||
                       submitting !== null ||
@@ -518,11 +522,15 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
                       typedConfirmation.trim().toUpperCase() !==
                         `CONFIRM ${challenge.short_fingerprint}`.toUpperCase()
                     }
-                    onClick={() => void completeTotp()}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-primary px-3 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-45 cursor-pointer"
-                  >
-                    Submit Step-Up
-                  </button>
+                    tone="danger"
+                    duration={1200}
+                    resetAfter={1400}
+                    icon={<ShieldAlert className="h-4 w-4" aria-hidden="true" />}
+                    label="Hold to submit step-up"
+                    holdingLabel="Keep holding to submit"
+                    doneLabel="Hold complete"
+                    onConfirm={() => void completeTotp()}
+                  />
                 </div>
               )}
             </>
@@ -533,7 +541,7 @@ const ApprovalActionCard = memo(function ApprovalActionCard({
               type="button"
               disabled={disabled || submitting !== null}
               onClick={() => void onResumeTask(task.task_id)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2.5 font-mono text-[11px] text-primary hover:bg-primary/20 disabled:opacity-45 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2.5 font-mono text-[11px] text-primary hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-45 cursor-pointer @lg/workspace:min-h-9"
             >
               <Play className="h-3 w-3" />
               <span>Resume</span>

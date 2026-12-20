@@ -358,6 +358,11 @@ class DurableMissionStore(ABC):
         """True only while a live LISTEN subscription is actually held."""
         return False
 
+    @property
+    def listener_last_error(self) -> Optional[str]:
+        """Most recent LISTEN failure for this store (None while healthy)."""
+        return None
+
     async def start_listening(self, handler: Optional[Callable[[str, Any], Any]] = None) -> bool:
         """Start event listening when supported; default stores do not support it."""
         return False
@@ -486,6 +491,7 @@ class PostgresMissionStore(DurableMissionStore):
         self._listener_conn: Any = None
         self._listener_ctx: Any = None
         self._listener_active_flag: bool = False
+        self._listener_last_error: Optional[str] = None
         self._wakeup_event: Optional[asyncio.Event] = None
 
     # -- lifecycle -------------------------------------------------------------
@@ -661,6 +667,10 @@ class PostgresMissionStore(DurableMissionStore):
     def listener_active(self) -> bool:
         return bool(self._listener_active_flag and self._listener_conn is not None)
 
+    @property
+    def listener_last_error(self) -> Optional[str]:
+        return self._listener_last_error
+
     async def _register_listener(
         self,
         conn: Any,
@@ -723,6 +733,7 @@ class PostgresMissionStore(DurableMissionStore):
         await self.stop_listening()
         try:
             if self.pool is None and self._connection is None and not await self.connect():
+                self._listener_last_error = "connect failed; safety polling fallback"
                 return False
             if self.pool is not None:
                 acquire = self.pool.acquire()
@@ -736,6 +747,7 @@ class PostgresMissionStore(DurableMissionStore):
             else:
                 self._listener_conn = self._connection
             if self._listener_conn is None:
+                self._listener_last_error = "no listener connection available; safety polling fallback"
                 return False
             if self._wakeup_event is None:
                 self._wakeup_event = asyncio.Event()
@@ -743,9 +755,11 @@ class PostgresMissionStore(DurableMissionStore):
             await self._register_listener(self._listener_conn, handler)
         except Exception as exc:
             logger.warning("PostgreSQL LISTEN unavailable (%s); safety polling fallback.", exc)
+            self._listener_last_error = f"{type(exc).__name__}: {exc}"[:500]
             await self.stop_listening()
             return False
         self._listener_active_flag = True
+        self._listener_last_error = None
         return True
 
     async def stop_listening(self) -> None:

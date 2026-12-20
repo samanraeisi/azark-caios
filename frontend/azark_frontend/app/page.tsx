@@ -3,46 +3,24 @@
 import React, { useState, useEffect, useMemo, useCallback, memo, Suspense } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
-import { Command } from "cmdk";
 import { Group, Panel, Separator } from "react-resizable-panels";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
-  SidebarInset,
   SidebarProvider,
-  SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  Workflow,
   Network,
-  Cpu,
-  Brain,
   ShieldCheck,
-  Radio,
-  RefreshCw,
-  Copy,
-  Check,
   MessageSquare,
   Activity,
-  Search,
-  Trash2,
-  ShieldAlert,
-  ChevronDown,
-  PanelRightClose,
-  PanelRightOpen,
   X,
-  Languages,
-  Clock,
-  Table2,
   Terminal,
 } from "lucide-react";
 import {
   AzarkStreamProvider,
   useAzarkStreamControl,
   useAzarkStreamEvents,
-  type NormalizedAzarkEvent,
 } from "@/context/AzarkStreamContext";
 import { AzarkLocaleProvider, useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { useApprovalInterceptor } from "@/app/hooks/useApprovalInterceptor";
@@ -57,11 +35,11 @@ import PrimarySidebar, {
   type PrimarySidebarTab,
 } from "@/components/shell/PrimarySidebar";
 import BottomDock from "@/components/shell/BottomDock";
+import OperationalInspector from "@/components/inspector/OperationalInspector";
 import { fetchOverviewTelemetry, subscribeOverviewSnapshot } from "@/services/overviewApi";
 import { HardwareMetrics } from "@/types/overview";
-import { EmptyPlaceholder, StatusBadge } from "@/components/ui/primitives";
+import { StatusBadge } from "@/components/ui/primitives";
 import { cn } from "@/lib/ui/cn";
-import { SystemPulseTrigger } from "@/components/telemetry/SystemPulseMonitor";
 import SkillsMcpWorkbench from "@/components/dag/SkillsMcpWorkbench";
 
 const TabLoader = ({ label }: { label: string }) => (
@@ -141,246 +119,9 @@ function parseTabParam(raw: string | null): WorkspaceTab {
   return VALID_TABS.includes(upper) ? upper : "OVERVIEW";
 }
 
-const EVENT_TEHRAN_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Tehran",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-
-const EVENT_TEHRAN_FULL_FMT = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Asia/Tehran",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hour12: false,
-});
-
-function formatEventTehranTime(rawTs: string, locale: string): { short: string; full: string } {
-  const parsed = new Date(rawTs);
-  if (Number.isNaN(parsed.getTime())) {
-    const fallback = rawTs.includes("T") ? rawTs.split("T")[1].slice(0, 8) : rawTs;
-    return { short: fallback, full: rawTs };
-  }
-  const formatted = EVENT_TEHRAN_FULL_FMT.format(parsed);
-  return {
-    short: EVENT_TEHRAN_TIME_FMT.format(parsed),
-    full: locale === "fa"
-      ? `${formatted} به‌وقت ایران (UTC: ${rawTs})`
-      : `${formatted} IRST (UTC: ${rawTs})`,
-  };
-}
-
-const LiveTehranClock = memo(function LiveTehranClock() {
-  const [liveClock, setLiveClock] = useState<string>("");
-
-  useEffect(() => {
-    const formatter = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Tehran",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-    });
-    const updateClock = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      try {
-        setLiveClock(formatter.format(new Date()));
-      } catch {
-        setLiveClock(new Date().toTimeString().slice(0, 8));
-      }
-    };
-    updateClock();
-    const id = setInterval(updateClock, 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  if (!liveClock) return null;
-  return (
-    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-border-subtle bg-surface-subtle text-ink-primary">
-      <Clock className="h-3 w-3 text-cyan-accent" />
-      <span>{liveClock}</span>
-      <span className="text-[9px] text-ink-muted">IRST</span>
-    </span>
-  );
-});
-
 const EventBusCount = memo(function EventBusCount({ prefix = "" }: { prefix?: string }) {
   const { recentEvents } = useAzarkStreamEvents();
   return <>{prefix ? `${prefix} (${recentEvents.length})` : recentEvents.length}</>;
-});
-
-const EventRow = memo(function EventRow({
-  ev,
-  isCopied,
-  onCopy,
-}: {
-  ev: NormalizedAzarkEvent;
-  isCopied: boolean;
-  onCopy: (ev: NormalizedAzarkEvent) => void;
-}) {
-  const { locale } = useAzarkLocale();
-  const payloadPreview = useMemo(() => JSON.stringify(ev.payload), [ev.payload]);
-  const eventTime = formatEventTehranTime(ev.timestamp, locale);
-
-  return (
-    <article className="azark-event-row">
-      <div className="flex items-center justify-between gap-2">
-        <StatusBadge tone="neutral" className="azark-event-type max-w-[190px] truncate">
-          {ev.eventType}
-        </StatusBadge>
-        <div className="flex shrink-0 items-center gap-2 text-[10px] text-ink-muted">
-          <time dateTime={ev.timestamp} title={eventTime.full}>
-            {eventTime.short}
-          </time>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={() => onCopy(ev)}
-            className="azark-eventbus-icon-button"
-            aria-label={locale === "fa" ? "کپی JSON رویداد" : "Copy event JSON"}
-            title={locale === "fa" ? "کپی JSON رویداد" : "Copy Event JSON"}
-          >
-            {isCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          </Button>
-        </div>
-      </div>
-      <pre className="azark-event-payload">{payloadPreview}</pre>
-    </article>
-  );
-});
-
-const EventBusInspectorContent = memo(function EventBusInspectorContent({
-  isDrawer = false,
-  onCloseDrawer,
-}: {
-  isDrawer?: boolean;
-  onCloseDrawer?: () => void;
-}) {
-  const { locale } = useAzarkLocale();
-  const { clearEvents } = useAzarkStreamControl();
-  const { recentEvents } = useAzarkStreamEvents();
-  const [eventSearch, setEventSearch] = useState("");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const filteredEvents = useMemo(() => {
-    const q = eventSearch.trim().toLowerCase();
-    if (!q) return recentEvents;
-    return recentEvents.filter(
-      (ev) =>
-        ev.eventType.toLowerCase().includes(q) ||
-        JSON.stringify(ev.payload).toLowerCase().includes(q)
-    );
-  }, [recentEvents, eventSearch]);
-
-  const handleCopy = useCallback((ev: NormalizedAzarkEvent) => {
-    navigator.clipboard.writeText(JSON.stringify(ev, null, 2));
-    setCopiedId(ev.id);
-    setTimeout(() => setCopiedId((prev) => (prev === ev.id ? null : prev)), 1500);
-  }, []);
-
-  const closeBtnRef = React.useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (isDrawer) {
-      closeBtnRef.current?.focus();
-    }
-  }, [isDrawer]);
-
-  return (
-    <>
-      <div className="azark-eventbus-header flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="azark-eventbus-mark">
-            <Radio className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <p className="azark-eventbus-eyebrow">
-              {locale === "fa" ? "جریان رویدادهای سیستم" : "SYSTEM EVENT STREAM"}
-            </p>
-            <h3 className="truncate text-sm font-semibold text-foreground">
-              {locale === "fa" ? "بازرس عملیاتی" : "Operational Inspector"}
-            </h3>
-          </div>
-          <StatusBadge tone="neutral" className="azark-eventbus-count">
-            {filteredEvents.length}
-          </StatusBadge>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={clearEvents}
-            aria-label={locale === "fa" ? "پاک‌کردن جریان رویدادها" : "Clear event stream"}
-            title={locale === "fa" ? "پاک کردن رویدادها" : "Clear event stream"}
-            className="azark-eventbus-clear focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </Button>
-          {isDrawer && onCloseDrawer && (
-            <Button
-              ref={closeBtnRef}
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={onCloseDrawer}
-              aria-label={locale === "fa" ? "بستن کشوی بازرس عملیاتی" : "Close Operational Inspector drawer"}
-              className="azark-eventbus-icon-button size-9 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="azark-eventbus-filter">
-        <div className="relative">
-          <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="text"
-            aria-label={locale === "fa" ? "فیلتر جریان رویدادها" : "Filter event stream"}
-            value={eventSearch}
-            onChange={(e) => setEventSearch(e.target.value)}
-            placeholder={locale === "fa" ? "جستجو در رویدادها..." : "Filter event stream..."}
-            className="azark-eventbus-input ps-9"
-          />
-        </div>
-      </div>
-
-      <div
-        dir="ltr"
-        className="azark-eventbus-list flex-1 overflow-y-auto p-3 font-mono text-xs tabular-nums"
-      >
-        {filteredEvents.length === 0 ? (
-          <EmptyPlaceholder
-            icon={<Radio className="h-5 w-5" />}
-            title={locale === "fa" ? "رویدادی یافت نشد" : "No matching events"}
-            description={
-              locale === "fa"
-                ? "فیلتر را تغییر دهید یا منتظر رویداد جدید بمانید."
-                : "Try another filter or wait for the next system event."
-            }
-            className="azark-eventbus-empty"
-          />
-        ) : (
-          filteredEvents.map((ev) => (
-            <EventRow
-              key={ev.id}
-              ev={ev}
-              isCopied={copiedId === ev.id}
-              onCopy={handleCopy}
-            />
-          ))
-        )}
-      </div>
-    </>
-  );
 });
 
 const TAB_HEADER_TEXT: Record<WorkspaceTab, { fa: string; en: string }> = {
@@ -405,11 +146,13 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   // Stable control context: does NOT re-render workspace on every WebSocket frame
   const {
     status: streamStatus,
+    traceId: streamTraceId,
     rttMs,
     lastError: streamError,
     reconnectNow,
     subscribe,
   } = useAzarkStreamControl();
+  const { recentEvents } = useAzarkStreamEvents();
 
   const {
     pendingRequests,
@@ -421,7 +164,6 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   } = useApprovalInterceptor();
 
   const [dagMode, setDagMode] = useState<"LIVE" | "BLUEPRINT" | "SKILLS_MCP">("LIVE");
-  const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
   const [isDesktopInspectorOpen, setIsDesktopInspectorOpen] = useState(false);
   const [isWideViewport, setIsWideViewport] = useState(false);
   const [isMobileInspectorOpen, setIsMobileInspectorOpen] = useState(false);
@@ -489,7 +231,6 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setIsApprovalMenuOpen(false);
         setOpenMobile(false);
         setIsMobileInspectorOpen(false);
         setIsQuickSwitcherOpen(false);
@@ -822,7 +563,20 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                 aria-label={locale === "fa" ? "جریان رویدادهای سیستم / بازرس عملیاتی" : "System Event Stream / Operational Inspector"}
                 className="azark-eventbus-panel flex h-full min-w-0 flex-col overflow-hidden border-s border-border-subtle"
               >
-                <EventBusInspectorContent />
+                <OperationalInspector
+                  events={recentEvents}
+                  workspace={{
+                    id: activeWorkspace,
+                    name: locale === "fa" ? TAB_HEADER_TEXT[activeWorkspace].fa : TAB_HEADER_TEXT[activeWorkspace].en,
+                  }}
+                  connection={{
+                    status: streamStatus,
+                    rttMs,
+                    lastError: streamError,
+                    traceId: streamTraceId,
+                  }}
+                  locale={locale}
+                />
               </aside>
             </Panel>
           )}
@@ -851,7 +605,22 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
             aria-label={locale === "fa" ? "جریان رویدادهای سیستم — بازرس عملیاتی" : "System Event Stream — Operational Inspector"}
             className="azark-eventbus-panel relative z-10 w-80 max-w-[90vw] h-full border-s border-border-strong flex flex-col overflow-hidden shadow-[var(--az-shadow-dialog)]"
           >
-            <EventBusInspectorContent isDrawer onCloseDrawer={closeMobileInspector} />
+            <OperationalInspector
+              events={recentEvents}
+              workspace={{
+                id: activeWorkspace,
+                name: locale === "fa" ? TAB_HEADER_TEXT[activeWorkspace].fa : TAB_HEADER_TEXT[activeWorkspace].en,
+              }}
+              connection={{
+                status: streamStatus,
+                rttMs,
+                lastError: streamError,
+                traceId: streamTraceId,
+              }}
+              locale={locale}
+              isDrawer
+              onCloseDrawer={closeMobileInspector}
+            />
           </aside>
         </div>
       )}

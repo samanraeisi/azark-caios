@@ -108,7 +108,7 @@ def test_promotion_registry_rejects_evaluation_without_perfect_security_score(tm
         registry.promote(evaluation.eval_id, owner_approved=True)
 
 
-def test_promotion_registry_promotes_and_rolls_back_a_valid_evaluation(tmp_path):
+def test_promotion_registry_rejects_boolean_only_promotion_and_rollback(tmp_path):
     registry = StudentPromotionRegistry(tmp_path / "student_registry.json")
     evaluation = EvaluationSummary(
         eval_id="valid-role-evaluation",
@@ -126,8 +126,7 @@ def test_promotion_registry_promotes_and_rolls_back_a_valid_evaluation(tmp_path)
     )
     registry.record_evaluation(evaluation)
 
-    promoted = registry.promote(evaluation.eval_id, owner_approved=True)
-    rolled_back = registry.rollback()
-
-    assert promoted["active_student"] == "azark-engineer:v3"
-    assert rolled_back["active_student"] == "azark-4b-artemis-textonly:latest"
+    with pytest.raises(PermissionError, match="FounderGate"):
+        registry.promote(evaluation.eval_id, owner_approved=True)
+    with pytest.raises(PermissionError, match="FounderGate"):
+        registry.rollback()

@@ -276,6 +276,13 @@ const ChatMessageRow = memo(function ChatMessageRow({
                     : "neutral"
               }
             >
+              {msg.route.includes("FAILED") ? (
+                <AlertTriangle className="me-1 inline h-3 w-3" aria-hidden="true" />
+              ) : msg.route.includes("COMPLETED") ? (
+                <CheckCircle2 className="me-1 inline h-3 w-3" aria-hidden="true" />
+              ) : (
+                <Activity className="me-1 inline h-3 w-3" aria-hidden="true" />
+              )}
               {msg.route}
             </StatusBadge>
           )}
@@ -285,7 +292,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
             </StatusBadge>
           )}
           {isVerified && (
-            <span className="inline-flex items-center gap-1 rounded border border-lime-accent/35 bg-lime-accent/10 px-1.5 py-0.5 text-[9px] text-lime-accent">
+            <span className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[9px] text-primary">
               <CheckCircle2 className="h-2.5 w-2.5" />
               <span>VERIFIED</span>
             </span>
@@ -329,10 +336,15 @@ const ChatMessageRow = memo(function ChatMessageRow({
                   key={st.step_id}
                   type="button"
                   onClick={() => task && onInspectTask?.(task)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-[10px] text-ink-secondary hover:border-primary/45 hover:text-primary cursor-pointer"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 font-mono text-[10px] text-ink-secondary hover:border-primary/45 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
                 >
                   <Wrench className="h-3 w-3 text-primary" />
                   <span>{st.tool_name}</span>
+                  {st.risk_level && (
+                    <span className="rounded border border-border-subtle bg-surface px-1 py-0.5 text-[9px] uppercase text-ink-secondary">
+                      {st.risk_level}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -353,7 +365,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
                 <div
                   key={idx}
                   dir="auto"
-                  className="prose prose-invert max-w-none break-words font-sans text-[13.5px] leading-6"
+                  className="prose max-w-none break-words font-sans text-[13.5px] leading-6 text-foreground prose-p:text-foreground prose-li:text-foreground prose-strong:text-foreground prose-code:text-primary"
                 >
                   <ReactMarkdown
                     remarkPlugins={[remarkGfm]}
@@ -513,7 +525,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
               <button
                 type="button"
                 onClick={() => setShowGroundedNotes((v) => !v)}
-                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted hover:text-cyan-accent cursor-pointer"
+                aria-expanded={showGroundedNotes}
+                className="inline-flex min-h-11 items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
               >
                 <Activity className="h-3 w-3 text-lime-accent" />
                 <span>
@@ -538,7 +551,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
               <button
                 type="button"
                 onClick={() => setShowSources((v) => !v)}
-                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted hover:text-cyan-accent cursor-pointer"
+                aria-expanded={showSources}
+                className="inline-flex min-h-11 items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
               >
                 <Database className="h-3 w-3 text-cyan-accent" />
                 <span>
@@ -560,12 +574,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
                             {src.tier}
                           </span>
                         )}
-                        <span className="truncate text-cyan-accent">{src.source}</span>
+                        <span className="truncate text-primary">{src.source}</span>
                         {src.title && (
                           <span className="truncate text-ink-muted">· {src.title}</span>
                         )}
                       </span>
-                      <span className="shrink-0 font-bold text-lime-accent tabular-nums">
+                      <span className="shrink-0 font-bold text-primary tabular-nums">
                         {(src.score * 100).toFixed(0)}%
                       </span>
                     </div>
@@ -607,9 +621,10 @@ const ChatMessageList = memo(function ChatMessageList({
     }
 
     const frameId = requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
       container.scrollTo({
         top: container.scrollHeight,
-        behavior: newMessageAdded ? "smooth" : "auto",
+        behavior: newMessageAdded && !reduceMotion ? "smooth" : "auto",
       });
     });
     return () => cancelAnimationFrame(frameId);
@@ -619,7 +634,7 @@ const ChatMessageList = memo(function ChatMessageList({
     <div
       ref={containerRef}
       className={cn(
-        "min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto space-y-4 p-4",
+        "min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto space-y-4 p-3 sm:p-4 motion-reduce:scroll-auto",
         isInitialState && "flex items-center justify-center"
       )}
     >
@@ -651,7 +666,7 @@ const ChatMessageList = memo(function ChatMessageList({
                 Dispatching instruction to Nexus Core...
               </div>
             ) : (
-              <div className="space-y-1.5 border-t border-border-subtle pt-2">
+              <div aria-label="Live execution timeline" className="space-y-1.5 border-t border-border-subtle pt-2">
                 {liveSteps.map((step, idx) => {
                   const isLatest = idx === liveSteps.length - 1;
                   return (

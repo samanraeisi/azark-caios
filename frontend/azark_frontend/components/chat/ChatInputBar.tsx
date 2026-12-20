@@ -9,6 +9,8 @@ import { StatusBadge } from "@/components/ui/primitives";
 import { Matrix } from "@/components/ui/matrix";
 import { LiveWaveform } from "@/components/ui/live-waveform";
 import { cn } from "@/lib/ui/cn";
+import { SegmentedControl } from "@/components/segmented-control";
+import type { ChatDispatchMode } from "@/services/chatDispatchService";
 import QuickCommands from "./QuickCommands";
 import {
   fetchProactiveScenarios,
@@ -29,6 +31,8 @@ interface ChatInputBarProps {
   onRemoveQueuedPrompt?: (id: string) => void;
   onClearQueue?: () => void;
   isEmptyState?: boolean;
+  executionMode: ChatDispatchMode;
+  onExecutionModeChange: (mode: ChatDispatchMode) => void;
 }
 
 type BadgeTone = "emerald" | "amber" | "rose" | "cyan" | "neutral";
@@ -60,6 +64,8 @@ const ChatInputBar = memo(function ChatInputBar({
   onRemoveQueuedPrompt,
   onClearQueue,
   isEmptyState = false,
+  executionMode,
+  onExecutionModeChange,
 }: ChatInputBarProps) {
   const [prompt, setPrompt] = useState("");
   const [showPresets, setShowPresets] = useState(false);
@@ -381,7 +387,8 @@ const ChatInputBar = memo(function ChatInputBar({
         <button
           type="button"
           onClick={() => setShowPresets((prev) => !prev)}
-          className="inline-flex items-center gap-1.5 hover:text-cyan-accent cursor-pointer"
+          aria-expanded={showPresets}
+          className="inline-flex min-h-11 items-center gap-1.5 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
         >
           <Sparkles className="h-3 w-3 text-primary" />
           <span>
@@ -393,15 +400,35 @@ const ChatInputBar = memo(function ChatInputBar({
           </span>
         </button>
 
+        <SegmentedControl
+          value={executionMode}
+          onChange={(mode) => {
+            if (mode === "auto" || mode === "chat" || mode === "operator" || mode === "plan") {
+              onExecutionModeChange(mode);
+            }
+          }}
+          aria-label="Execution mode"
+          size="sm"
+          options={[
+            { value: "auto", label: "Auto" },
+            { value: "chat", label: "Chat" },
+            { value: "operator", label: "Operator" },
+            { value: "plan", label: "Plan" },
+          ]}
+        />
+
         <div className="flex flex-wrap items-center gap-2.5 text-[10px]">
-          <span className="hidden text-ink-muted @2xl/workspace:inline">
-            Enter send · Shift+Enter newline
+          <span id="chat-input-shortcuts" className="inline-flex items-center gap-1 text-[9px] text-ink-muted">
+            <kbd className="rounded border border-border-subtle bg-surface px-1 py-0.5">Enter</kbd>
+            <span>send ·</span>
+            <kbd className="rounded border border-border-subtle bg-surface px-1 py-0.5">Shift+Enter</kbd>
+            <span>newline</span>
           </span>
           <button
             type="button"
             onClick={handleToggleSttLanguage}
             title="Toggle speech recognition between automatic and English"
-            className="rounded border border-border-strong bg-surface px-1.5 py-0.5 text-ink-secondary transition-colors hover:border-cyan-accent/50 hover:text-cyan-accent cursor-pointer"
+            className="min-h-11 rounded border border-border-strong bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
           >
             {`STT: ${sttLang === "auto" ? "AUTO" : "EN"}`}
           </button>
@@ -455,7 +482,7 @@ const ChatInputBar = memo(function ChatInputBar({
                 type="button"
                 disabled={isLoadingCycle}
                 onClick={() => void loadCycle({ rotate: true, useSystemOne: true })}
-                className="inline-flex items-center gap-1 rounded border border-border-strong bg-surface px-2 py-0.5 text-ink-secondary transition-colors hover:border-cyan-accent/50 hover:text-cyan-accent disabled:opacity-50 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-1 rounded border border-border-strong bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50 cursor-pointer @lg/workspace:min-h-9"
                 title="Rotate to fresh suggestions with System-1 scoring"
               >
                 <RefreshCw className={cn("h-3 w-3", isLoadingCycle && "animate-spin")} />
@@ -480,7 +507,7 @@ const ChatInputBar = memo(function ChatInputBar({
               {[0, 1, 2, 3].map((idx) => (
                 <div
                   key={idx}
-                  className="h-16 animate-pulse rounded-lg border border-border-subtle bg-surface"
+                  className="h-16 animate-pulse rounded-lg border border-border-subtle bg-surface motion-reduce:animate-none"
                 />
               ))}
             </div>
@@ -492,7 +519,7 @@ const ChatInputBar = memo(function ChatInputBar({
               <button
                 type="button"
                 onClick={() => void loadCycle({ rotate: true, useSystemOne: true })}
-                className="font-mono text-[11px] text-cyan-accent hover:underline cursor-pointer"
+                className="min-h-11 font-mono text-[11px] text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
               >
                 Probe now
               </button>
@@ -659,7 +686,7 @@ const ChatInputBar = memo(function ChatInputBar({
       )}
       <form
         onSubmit={handleSubmit}
-        className="mx-auto mb-3 mt-1 flex w-[calc(100%-2rem)] max-w-3xl min-w-0 items-end gap-2 rounded-2xl border border-border-strong bg-surface p-2 shadow-lg transition-colors focus-within:border-primary/45"
+        className="mx-auto mb-3 mt-1 flex w-[calc(100%-1.5rem)] max-w-3xl min-w-0 items-end gap-1.5 rounded-2xl border border-border-strong bg-surface p-2 shadow-lg transition-colors focus-within:border-primary/60 focus-within:ring-2 focus-within:ring-primary/20 motion-reduce:transition-none sm:w-[calc(100%-2rem)]"
       >
         <textarea
           ref={promptInputRef}
@@ -674,8 +701,9 @@ const ChatInputBar = memo(function ChatInputBar({
             }
           }}
           aria-label="Command instruction"
+          aria-describedby="chat-input-shortcuts"
           placeholder="Write a clear command in English, or choose a Quick Command above..."
-          className="min-h-[40px] max-h-36 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 font-sans text-sm text-foreground placeholder:text-ink-muted focus:outline-none"
+          className="min-h-11 max-h-36 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 font-sans text-sm text-foreground placeholder:text-ink-muted focus:outline-none"
         />
         <button
           type="button"
@@ -684,7 +712,7 @@ const ChatInputBar = memo(function ChatInputBar({
           title={isRecording ? "Stop recording and transcribe" : "Local voice input (Whisper)"}
           aria-label={isRecording ? "Stop voice recording" : "Start voice recording"}
           className={cn(
-            "inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 font-mono text-xs font-semibold transition-colors cursor-pointer",
+            "inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 font-mono text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:h-9 @lg/workspace:min-w-9",
             isRecording
               ? "border-accent-danger/60 bg-accent-danger/15 text-accent-danger"
               : isTranscribing
@@ -709,12 +737,12 @@ const ChatInputBar = memo(function ChatInputBar({
           type="submit"
           disabled={!prompt.trim()}
           className={cn(
-            "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 font-mono text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer",
+            "inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 font-mono text-xs font-semibold uppercase tracking-wider transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer sm:px-4 @lg/workspace:h-9",
             !prompt.trim()
               ? "border border-border-subtle bg-surface-elevated text-ink-muted cursor-not-allowed"
               : isSending
               ? "border border-primary/45 bg-primary/15 text-primary hover:bg-primary/25"
-              : "bg-[#EDEDEF] text-primary-foreground hover:bg-white"
+              : "bg-primary text-primary-foreground hover:bg-primary/90"
           )}
         >
           {isSending && prompt.trim() ? (

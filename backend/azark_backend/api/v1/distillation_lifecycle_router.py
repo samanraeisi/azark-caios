@@ -53,7 +53,10 @@ def _get_founder_gate(request: Request) -> FounderGate:
     registry = getattr(request.app.state, "founder_registry", None) if request is not None else None
     if not isinstance(registry, TrustedExecutionRegistry):
         registry = TrustedExecutionRegistry()
-    return FounderGate.from_env(registry)
+        request.app.state.founder_registry = registry
+    gate = FounderGate.from_env(registry)
+    request.app.state.founder_gate = gate
+    return gate
 
 
 def _require_founder_artifact(body: Dict[str, Any]) -> Any:
@@ -269,7 +272,7 @@ async def get_evaluation_history(
 async def promote_student(
     request: Request,
     body: Dict[str, Any],
-    _principal: AuthPrincipal = Depends(OPERATOR_AUTH),
+    _principal: AuthPrincipal = Depends(ADMIN_AUTH),
 ) -> Dict[str, Any]:
     registry = _get_registry()
 
@@ -291,10 +294,19 @@ async def promote_student(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc),
         ) from exc
-    if candidate_model_digest and str(candidate_model_digest) != bindings["candidate_model_digest"]:
+    if candidate_model_digest is not None and (
+        not isinstance(candidate_model_digest, str)
+        or candidate_model_digest != bindings["candidate_model_digest"]
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Candidate model digest does not match the registered evaluation.",
+        )
+    runtime_target = body.get("runtime_target")
+    if runtime_target is not None and runtime_target != bindings["runtime_target"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Runtime target does not match the registered promotion target.",
         )
 
     founder_gate = _get_founder_gate(request)
@@ -324,16 +336,25 @@ async def promote_student(
 async def rollback_student(
     request: Request,
     body: Dict[str, Any] = Body(default_factory=dict),
-    _principal: AuthPrincipal = Depends(OPERATOR_AUTH),
+    _principal: AuthPrincipal = Depends(ADMIN_AUTH),
 ) -> Dict[str, Any]:
     registry = _get_registry()
     founder_artifact = _require_founder_artifact(body or {})
     candidate_model_digest = (body or {}).get("candidate_model_digest")
     bindings = registry.rollback_bindings()
-    if candidate_model_digest and str(candidate_model_digest) != bindings["candidate_model_digest"]:
+    if candidate_model_digest is not None and (
+        not isinstance(candidate_model_digest, str)
+        or candidate_model_digest != bindings["candidate_model_digest"]
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Candidate model digest does not match the active student.",
+        )
+    runtime_target = (body or {}).get("runtime_target")
+    if runtime_target is not None and runtime_target != bindings["runtime_target"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Runtime target does not match the active student.",
         )
     founder_gate = _get_founder_gate(request)
     try:

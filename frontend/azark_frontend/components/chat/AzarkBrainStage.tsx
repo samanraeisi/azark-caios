@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  Activity,
   AudioLines,
+  CheckCircle2,
   Keyboard,
   Loader2,
   MessageSquareText,
@@ -736,7 +738,7 @@ export default function AzarkBrainStage({
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas text-foreground">
       {/* Minimalist Top Chrome */}
-      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 bg-canvas/95 px-4 py-2.5">
+      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-surface text-primary">
             <AudioLines className="h-3.5 w-3.5" />
@@ -745,13 +747,10 @@ export default function AzarkBrainStage({
             <h2 className="truncate font-mono text-xs font-semibold tracking-[0.14em] uppercase text-foreground">
               {isFa ? "هسته صوتی آزارک" : "AZARK BRAIN"}
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  voiceStatus?.ready ? "bg-primary" : "bg-amber-accent"
-                )}
-              />
+            <span className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
+              {voiceStatus?.ready
+                ? <CheckCircle2 className="h-3 w-3 text-primary" aria-hidden="true" />
+                : <Activity className="h-3 w-3 text-amber-accent" aria-hidden="true" />}
               <span>
                 {voiceStatus?.ready
                   ? isFa
@@ -777,7 +776,7 @@ export default function AzarkBrainStage({
               setSttLang((prev) => (prev === "auto" ? "fa" : prev === "fa" ? "en" : "auto"))
             }
             title={isFa ? "زبان تشخیص گفتار (FA/EN)" : "Speech recognition language (FA/EN)"}
-            className="h-7 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground cursor-pointer"
+            className="min-h-11 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
           >
             {sttLang === "auto" ? (isFa ? "فارسی / انگلیسی" : "FA/EN") : sttLang === "fa" ? (isFa ? "فارسی" : "FA") : (isFa ? "انگلیسی" : "EN")}
           </button>
@@ -786,7 +785,7 @@ export default function AzarkBrainStage({
             type="button"
             onClick={() => voiceController.cycleSpeed()}
             title={isFa ? "سرعت خواندن پاسخ" : "Playback speed"}
-            className="h-7 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground tabular-nums cursor-pointer"
+            className="min-h-11 rounded-md border border-border-subtle bg-surface px-2 text-ink-secondary transition-colors hover:border-primary/45 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary tabular-nums cursor-pointer @lg/workspace:min-h-9"
           >
             {playback.speed.toFixed(2).replace(/\.00$/, ".0")}x
           </button>
@@ -795,7 +794,7 @@ export default function AzarkBrainStage({
             type="button"
             onClick={() => void handleVoiceCheck()}
             disabled={isRecording || isTranscribing}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 text-ink-secondary transition-colors hover:border-primary/45 hover:text-primary disabled:opacity-40 cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 text-ink-secondary transition-colors hover:border-primary/45 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40 cursor-pointer @lg/workspace:min-h-9"
           >
             <Volume2 className="h-3 w-3" />
             <span className="hidden @lg/workspace:inline">{isFa ? "تست صدا" : "Test"}</span>
@@ -804,7 +803,7 @@ export default function AzarkBrainStage({
           <button
             type="button"
             onClick={onSwitchToChat}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong bg-surface px-2.5 text-foreground transition-colors hover:border-primary/50 hover:text-primary cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-strong bg-surface px-2.5 text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
           >
             <MessageSquareText className="h-3.5 w-3.5" />
             <span>{isFa ? "چت متنی" : "Chat"}</span>
@@ -812,8 +811,25 @@ export default function AzarkBrainStage({
         </div>
       </header>
 
+      <div aria-label="Session context" className="relative z-10 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle bg-surface-subtle px-4 py-2 font-mono text-[10px] text-ink-secondary">
+        <span className="inline-flex items-center gap-1.5">
+          <Activity className="h-3 w-3 text-primary" aria-hidden="true" />
+          {phase === "idle" ? "Ready for command" : statusLabel}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          {wsConnected
+            ? <CheckCircle2 className="h-3 w-3 text-primary" aria-hidden="true" />
+            : <Activity className="h-3 w-3 text-amber-accent" aria-hidden="true" />}
+          {wsConnected ? "Live stream connected" : "REST connection"}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Keyboard className="h-3 w-3" aria-hidden="true" />
+          Space to speak · Esc to cancel
+        </span>
+      </div>
+
       {/* Open Editorial Stage: 3D Particle Core + Floating Typography */}
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto px-6 py-3">
+      <section aria-label="AZARK Brain stage and current context" className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center gap-3.5 overflow-y-auto px-4 py-3 sm:px-6">
         {/* Interactive 3D Neural Sphere */}
         <div className="flex flex-col items-center">
           <button
@@ -830,7 +846,7 @@ export default function AzarkBrainStage({
                   : "Talk to AZARK Brain"
             }
             className={cn(
-              "group relative flex h-[min(52vh,440px)] w-[min(52vh,440px)] sm:h-[min(56vh,520px)] sm:w-[min(56vh,520px)] @xl/workspace:h-[min(60vh,580px)] @xl/workspace:w-[min(60vh,580px)] items-center justify-center rounded-full transition-transform duration-300 focus:outline-none",
+              "group relative flex h-[min(44vh,440px)] w-[min(44vh,440px)] sm:h-[min(52vh,520px)] sm:w-[min(52vh,520px)] @xl/workspace:h-[min(60vh,580px)] @xl/workspace:w-[min(60vh,580px)] items-center justify-center rounded-full transition-transform duration-300 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary motion-reduce:transition-none",
               isTranscribing || isThinking
                 ? "cursor-wait"
                 : "cursor-pointer hover:scale-[1.015] active:scale-[0.985]"
@@ -840,7 +856,7 @@ export default function AzarkBrainStage({
           </button>
 
           {/* Status Pill directly beneath the core */}
-          <div className="-mt-2 inline-flex items-center gap-2.5 rounded-full border border-border-subtle bg-surface/90 px-4 py-1.5 font-mono text-xs text-ink-secondary shadow-md">
+          <div role="status" aria-live="polite" className="-mt-2 inline-flex items-center gap-2.5 rounded-full border border-border-subtle bg-surface/90 px-4 py-1.5 font-mono text-xs text-ink-secondary shadow-md">
             <span className={cn("h-2 w-2 rounded-full", phaseDotClass)} />
             {phase === "thinking" || phase === "transcribing" || phase === "synthesizing" ? (
               <TextShimmer className="font-semibold">{statusLabel}</TextShimmer>
@@ -929,14 +945,14 @@ export default function AzarkBrainStage({
             </p>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Floating Quiet-Luxury Bottom Action Capsule */}
       <div className="relative z-10 flex shrink-0 flex-col items-center gap-2.5 px-4 pb-5 pt-2">
         {showQuickInput && (
           <form
             onSubmit={(e) => void handleQuickSubmit(e)}
-            className="flex w-full max-w-xl items-center gap-2 rounded-full border border-border-strong bg-surface py-1.5 pe-1.5 ps-4 shadow-lg"
+            className="flex w-full max-w-xl items-center gap-2 rounded-full border border-border-strong bg-surface py-1.5 pe-1.5 ps-4 shadow-lg focus-within:ring-2 focus-within:ring-primary/25"
           >
             <input
               ref={quickInputRef}
@@ -950,12 +966,12 @@ export default function AzarkBrainStage({
                   ? "دستور را تایپ کن تا آزارک با صدا پاسخ دهد..."
                   : "Type a command and AZARK will answer aloud..."
               }
-              className="h-8 min-w-0 flex-1 bg-transparent font-sans text-xs text-foreground placeholder:text-ink-muted focus:outline-none"
+              className="min-h-11 min-w-0 flex-1 bg-transparent font-sans text-xs text-foreground placeholder:text-ink-muted focus:outline-none"
             />
             <button
               type="submit"
               disabled={!quickPrompt.trim() || isThinking || isTranscribing}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-35 cursor-pointer"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-35 motion-reduce:transition-none cursor-pointer"
               aria-label={isFa ? "ارسال" : "Send"}
             >
               <Send className="h-3.5 w-3.5" />
@@ -969,8 +985,9 @@ export default function AzarkBrainStage({
             type="button"
             onClick={() => setShowQuickInput((v) => !v)}
             title={isFa ? "تایپ سریع دستور" : "Quick text input"}
+            aria-expanded={showQuickInput}
             className={cn(
-              "inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors cursor-pointer",
+              "inline-flex h-11 w-11 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer",
               showQuickInput
                 ? "border-primary/50 bg-primary/12 text-primary"
                 : "border-transparent text-ink-secondary hover:bg-surface hover:text-foreground"
@@ -985,12 +1002,12 @@ export default function AzarkBrainStage({
             onClick={handleCoreClick}
             disabled={isTranscribing || isThinking}
             className={cn(
-              "inline-flex h-11 items-center gap-2.5 rounded-full px-7 font-mono text-sm font-semibold transition-colors cursor-pointer disabled:opacity-45",
+              "inline-flex h-11 items-center gap-2.5 rounded-full px-5 font-mono text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer disabled:opacity-45 sm:px-7",
               isRecording
                 ? "bg-accent-danger text-primary-foreground hover:bg-accent-danger/90"
                 : phase === "speaking"
                   ? "border border-primary/55 bg-primary/15 text-primary hover:bg-primary/25"
-                  : "bg-[#EDEDEF] text-primary-foreground hover:bg-white"
+                  : "bg-primary text-primary-foreground hover:bg-primary/90"
             )}
           >
             {isRecording ? (
@@ -1017,7 +1034,7 @@ export default function AzarkBrainStage({
               type="button"
               onClick={cancelListening}
               title={isFa ? "لغو ضبط (Esc)" : "Cancel recording (Esc)"}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-transparent text-ink-secondary transition-colors hover:border-accent-danger/40 hover:bg-accent-danger/10 hover:text-accent-danger cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-transparent text-ink-secondary transition-colors hover:border-accent-danger/40 hover:bg-accent-danger/10 hover:text-accent-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -1026,7 +1043,7 @@ export default function AzarkBrainStage({
               type="button"
               onClick={() => voiceController.stop()}
               title={isFa ? "توقف پخش صدا" : "Stop speaking"}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-accent-danger/40 bg-accent-danger/10 text-accent-danger transition-colors hover:bg-accent-danger/20 cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-accent-danger/40 bg-accent-danger/10 text-accent-danger transition-colors hover:bg-accent-danger/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer"
             >
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
@@ -1036,7 +1053,7 @@ export default function AzarkBrainStage({
               onClick={() => void handleReplayLast()}
               disabled={isTranscribing || isThinking}
               title={isFa ? "پخش مجدد آخرین پاسخ" : "Replay last response"}
-              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-transparent text-ink-secondary transition-colors hover:bg-surface hover:text-primary disabled:opacity-40 cursor-pointer"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-transparent text-ink-secondary transition-colors hover:bg-surface hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none disabled:opacity-40 cursor-pointer"
             >
               <RotateCcw className="h-5 w-5" />
             </button>

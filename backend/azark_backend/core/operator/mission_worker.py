@@ -38,6 +38,7 @@ import asyncio
 import inspect
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -68,6 +69,12 @@ from core.security.approval_tiers import compute_action_fingerprint
 logger = logging.getLogger("AZARK.Operator.MissionWorker")
 
 _TRUTHY = {"1", "true", "yes", "on"}
+
+# LISTEN/NOTIFY reconnect supervision: exponential backoff (1s -> 30s cap).
+# While the listener is down the slow safety poll remains the only wakeup
+# source, and telemetry never claims event-driven mode.
+LISTENER_RETRY_BASE_SECONDS = 1.0
+LISTENER_RETRY_MAX_SECONDS = 30.0
 
 STATE_QUEUED = "QUEUED"
 STATE_RUNNING = "RUNNING"
@@ -198,6 +205,9 @@ class MissionWorker:
         self._evolution_max_runtime_seconds = max(0.0, float(evolution_max_runtime_seconds))
         self._lock = asyncio.Lock()
         self._listener_active: bool = False
+        self._listener_last_error: Optional[str] = None
+        self._listener_reconnect_attempts: int = 0
+        self._listener_next_retry_at: float = 0.0
 
     # -- durable store ------------------------------------------------------
 
@@ -212,8 +222,24 @@ class MissionWorker:
 
     @property
     def listener_active(self) -> bool:
-        """True only while the store holds a live LISTEN subscription."""
-        return bool(self._listener_active or getattr(self._store, "listener_active", False))
+        """True only while the store holds a live LISTEN subscription.
+
+        For listening-capable stores the worker's own supervision flag is
+        authoritative: once a wakeup failure deactivates it, a stale store
+        flag can never resurrect event-driven reporting.
+        """
+        store_active = bool(getattr(self._store, "listener_active", False))
+        if self._store_supports_listening():
+            return bool(self._listener_active and store_active)
+        return store_active
+
+    @property
+    def listener_last_error(self) -> Optional[str]:
+        """Most recent LISTEN failure (None while healthy / not applicable)."""
+        if self._listener_last_error:
+            return self._listener_last_error
+        store_error = getattr(self._store, "listener_last_error", None)
+        return str(store_error) if store_error else None
 
     def load_state(self) -> WorkerQueueState:
         """Loads durable queue state; a missing store means a fresh queue."""
@@ -322,6 +348,7 @@ class MissionWorker:
             "durable_store": self._store.kind,
             "store_backend": self.store_backend,
             "listener_active": self.listener_active,
+            "listener_last_error": self.listener_last_error,
             "counts": counts,
             "total_tasks": len(state.tasks),
         }
@@ -751,7 +778,21 @@ class MissionWorker:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
-                logger.debug("mission wakeup wait error (ignored): %s", exc)
+                if waiter is wake_waiter:
+                    # The LISTEN subscription failed underneath us: stop
+                    # claiming event-driven mode, remember why, and let
+                    # _ensure_store_listener reconnect with backoff while
+                    # the safety poll keeps the loop alive meanwhile.
+                    self._listener_active = False
+                    self._listener_last_error = f"{type(exc).__name__}: {exc}"[:500]
+                    self._schedule_listener_retry()
+                    logger.warning(
+                        "Mission store wakeup listener failed (%s); safety polling "
+                        "fallback until reconnect succeeds.",
+                        exc,
+                    )
+                else:
+                    logger.debug("mission wakeup wait error (ignored): %s", exc)
 
     def _store_supports_listening(self) -> bool:
         if isinstance(self._store, PostgresMissionStore):
@@ -761,6 +802,16 @@ class MissionWorker:
             getattr(type(self._store), "start_listening", None)
             is not getattr(DurableMissionStore, "start_listening", None)
         )
+
+    def _schedule_listener_retry(self) -> None:
+        """Arm exponential reconnect backoff (1s doubling, 30s cap)."""
+        self._listener_reconnect_attempts += 1
+        exponent = min(self._listener_reconnect_attempts - 1, 10)
+        delay = min(
+            LISTENER_RETRY_MAX_SECONDS,
+            LISTENER_RETRY_BASE_SECONDS * (2 ** exponent),
+        )
+        self._listener_next_retry_at = time.monotonic() + delay
 
     async def _start_store_listener(self) -> bool:
         """Initialize store LISTEN when supported; never claim event mode on failure."""
@@ -772,26 +823,49 @@ class MissionWorker:
         except Exception as exc:
             logger.warning("Mission store LISTEN failed (%s); safety polling fallback.", exc)
             self._listener_active = False
+            self._listener_last_error = f"{type(exc).__name__}: {exc}"[:500]
+            self._schedule_listener_retry()
             return False
         self._listener_active = bool(started)
-        if not self._listener_active:
+        if self._listener_active:
+            self._listener_last_error = None
+            self._listener_reconnect_attempts = 0
+            self._listener_next_retry_at = 0.0
+        else:
+            if not self._listener_last_error:
+                store_error = getattr(self._store, "listener_last_error", None)
+                self._listener_last_error = (
+                    str(store_error)[:500]
+                    if store_error
+                    else f"LISTEN unavailable (backend={self.store_backend}); safety polling fallback"
+                )
             logger.warning(
                 "Mission store LISTEN unavailable (backend=%s); safety polling fallback "
                 "(not event-driven).",
                 self.store_backend,
             )
+            self._schedule_listener_retry()
         return self._listener_active
 
     async def _ensure_store_listener(self) -> bool:
-        """Reconnect the listener when it dropped; a no-op for plain polling stores."""
+        """Reconnect the listener when it dropped, honoring retry backoff.
+
+        A no-op for plain polling stores. While a retry is backing off this
+        returns False immediately (the loop keeps safety-polling) instead of
+        hammering a dead connection every tick.
+        """
         if not self._store_supports_listening():
             return False
         if self.listener_active:
             return True
+        if time.monotonic() < self._listener_next_retry_at:
+            return False
         return await self._start_store_listener()
 
     async def _stop_store_listener(self) -> None:
         self._listener_active = False
+        self._listener_reconnect_attempts = 0
+        self._listener_next_retry_at = 0.0
         stop = getattr(self._store, "stop_listening", None)
         if callable(stop):
             try:

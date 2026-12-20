@@ -66,7 +66,8 @@ class ExecutionSandbox:
         self,
         workspace: str | os.PathLike[str],
         *,
-        require_os_sandbox: bool = False,
+        require_os_sandbox: Optional[bool] = None,
+        diagnostic_readonly_mode: bool = False,
         bwrap_path: Optional[str] = None,
         platform: Optional[str] = None,
         environ: Optional[Mapping[str, str]] = None,
@@ -80,8 +81,40 @@ class ExecutionSandbox:
         if not self.workspace.is_dir():
             raise ValueError("Execution sandbox workspace must be an existing directory.")
         self.execution_profile = normalize_execution_profile(execution_profile)
-        # Write-capable/builder profiles are always OS-sandbox mandatory.
-        self.require_os_sandbox = bool(require_os_sandbox) or (
+        self.diagnostic_readonly_mode = bool(diagnostic_readonly_mode)
+        if self.diagnostic_readonly_mode:
+            if self.execution_profile in WRITE_CAPABLE_PROFILES:
+                raise ValueError(
+                    "diagnostic_readonly_mode cannot be combined with a "
+                    "write-capable execution profile."
+                )
+            if require_os_sandbox is True:
+                raise ValueError(
+                    "diagnostic_readonly_mode conflicts with require_os_sandbox=True."
+                )
+            if self.execution_profile is None:
+                self.execution_profile = PROFILE_READONLY_DIAGNOSTIC
+        # OS sandboxing is mandatory by default for standard/Builder/
+        # untrusted execution. The only opt-out is the explicitly named
+        # diagnostic read-only mode (or the readonly_diagnostic profile);
+        # silently running unsandboxed on the host is never the default.
+        if require_os_sandbox is None:
+            resolved_require = self.execution_profile not in READONLY_PROFILES
+        elif require_os_sandbox:
+            resolved_require = True
+        else:
+            if not self.diagnostic_readonly_mode and (
+                self.execution_profile not in READONLY_PROFILES
+            ):
+                raise ValueError(
+                    "require_os_sandbox=False requires the explicit opt-in "
+                    "diagnostic_readonly_mode=True; use a sandboxed profile "
+                    "for write-capable or network execution."
+                )
+            resolved_require = False
+        # Write-capable/builder profiles are always OS-sandbox mandatory,
+        # even if a caller attempted to opt out above.
+        self.require_os_sandbox = bool(resolved_require) or (
             self.execution_profile in WRITE_CAPABLE_PROFILES
         )
         self.platform = platform or sys.platform
@@ -191,6 +224,21 @@ class ExecutionSandbox:
             raise PermissionError(
                 "Tainted sessions cannot request network access without OS network isolation."
             )
+        # Diagnostic read-only bypass (Linux, no bubblewrap, sandbox not
+        # required) may only run non-mutating, non-network commands. Any
+        # network request here would silently execute on the host network
+        # namespace, so it is rejected fail-closed.
+        sandbox_bypassed = (
+            self.platform.startswith("linux")
+            and not self.bwrap_path
+            and not effective_require_os_sandbox
+        )
+        if sandbox_bypassed and requested_network:
+            raise PermissionError(
+                "Diagnostic read-only execution cannot request network access "
+                "without OS sandboxing; install bubblewrap (bwrap) or use a "
+                "sandboxed execution profile."
+            )
         metadata: dict[str, Any] = {
             "network_requested": requested_network,
             "network_allowed": network_allowed,
@@ -201,6 +249,8 @@ class ExecutionSandbox:
             "flowsh_guard": self.flowsh_guard is not None,
             "execution_profile": effective_profile or "",
             "require_os_sandbox": effective_require_os_sandbox,
+            "diagnostic_readonly_mode": bool(self.diagnostic_readonly_mode),
+            "sandbox_bypassed": sandbox_bypassed,
         }
 
         if self.platform.startswith("linux") and self.bwrap_path:

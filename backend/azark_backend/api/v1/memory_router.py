@@ -44,10 +44,166 @@ class MemoryQueryRequest(BaseModel):
     query: str
     limit: int = 10
     memory_type: Optional[str] = None
+    include_audit: bool = False
 
 
 def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+_SENSITIVITY_DATA_CLASS = {
+    "public_reference": "D0",
+    "internal": "D1",
+    "personal": "D2",
+    "restricted": "D3",
+}
+_ACL_PROVENANCE_KEYS = {
+    "tenant_id",
+    "project_scope",
+    "agent_id",
+    "principal_id",
+    "sensitivity",
+    "data_class",
+    "trust_tier",
+    "status",
+    "expired_at",
+}
+
+
+def _acl_data_class(item: Dict[str, Any]) -> str:
+    raw_class = str(item.get("data_class") or "").strip().upper()
+    if raw_class in {"D0", "D1", "D2", "D3"}:
+        return raw_class
+    return _SENSITIVITY_DATA_CLASS.get(
+        str(item.get("sensitivity") or "").strip().lower(), "D3"
+    )
+
+
+def _acl_trust_tier(item: Dict[str, Any]) -> str:
+    raw = str(item.get("trust_tier") or "").strip().upper()
+    return raw if raw in {"OWNER_VERIFIED", "EXTERNAL_UNTRUSTED"} else "EXTERNAL_UNTRUSTED"
+
+
+def _acl_status(item: Dict[str, Any]) -> str:
+    raw = item.get("status")
+    if raw is None:
+        return "active"
+    normalized = str(raw).strip().lower()
+    return normalized if normalized in {"active", "quarantined", "deleted"} else "quarantined"
+
+
+def _normalize_scoped_agent(value: Any, owner_id: str) -> str:
+    agent_id = str(value or "").strip()
+    prefix = f"{owner_id}:" if owner_id else ""
+    if prefix and agent_id.startswith(prefix):
+        return agent_id[len(prefix) :]
+    return agent_id
+
+
+def _acl_record_from_item(item: Dict[str, Any], record_id: str):
+    """Convert a retrieved result dict into a canonical ACL MemoryRecord.
+
+    Provenance comes from the per-source properties attached when the item
+    was fetched (tenant/project/agent/trust/class/status). Missing agent or
+    owner provenance yields empty strings that can never match the caller
+    context, so unverifiable items are blocked fail-closed.
+    """
+    from core.memory.retrieval_acl import MemoryRecord
+
+    owner_id = str(item.get("tenant_id") or "")
+    expired_at = None
+    raw_expired = item.get("expired_at")
+    if raw_expired:
+        try:
+            expired_at = datetime.fromisoformat(str(raw_expired))
+        except ValueError:
+            expired_at = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return MemoryRecord(
+        record_id=record_id,
+        content=str(item.get("content") or ""),
+        owner_id=owner_id,
+        project_scope=str(item.get("project_scope") or owner_id),
+        agent_id=_normalize_scoped_agent(
+            item.get("agent_id") or item.get("principal_id"), owner_id
+        ),
+        source_origin=str(item.get("store") or "retrieved"),
+        trust_tier=_acl_trust_tier(item),  # type: ignore[arg-type]
+        data_class=_acl_data_class(item),  # type: ignore[arg-type]
+        subject=str(item.get("subject") or ""),
+        status=_acl_status(item),  # type: ignore[arg-type]
+        expired_at=expired_at,
+    )
+
+
+def _apply_canonical_retrieval_gate(
+    results: List[Dict[str, Any]],
+    *,
+    tenant_id: str,
+    caller_agent: str,
+    limit: int,
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Funnel every retrieved item through RetrievalACL + A-MemGuard.
+
+    Fail-closed: any gate error admits nothing. Returns the admitted items
+    (provenance keys stripped, original shape preserved) plus non-leaking
+    audit counts (counts/codes only, never record content).
+    """
+    try:
+        from core.memory.retrieval_acl import (
+            MemoryAccessContext,
+            RetrievalACL,
+        )
+
+        effective_limit = max(1, min(int(limit or 0), 50))
+        owner_scope = str(tenant_id or "local")
+        records = []
+        items_by_record_id: Dict[str, Dict[str, Any]] = {}
+        seen_ids: set = set()
+        for idx, item in enumerate(results):
+            base_id = str(item.get("id") or f"mem-{idx}")
+            record_id = base_id if base_id not in seen_ids else f"{base_id}-{idx}"
+            seen_ids.add(record_id)
+            records.append(_acl_record_from_item(item, record_id))
+            items_by_record_id[record_id] = item
+
+        acl = RetrievalACL(hard_top_k_ceiling=max(5, effective_limit))
+        context = MemoryAccessContext(
+            owner_id=owner_scope,
+            project_scope=owner_scope,
+            agent_id=_normalize_scoped_agent(caller_agent, owner_scope) or "local",
+            allowed_trust_tiers=("OWNER_VERIFIED", "EXTERNAL_UNTRUSTED"),
+            max_data_class="D2",
+            top_k=effective_limit,
+        )
+        verdict = acl.retrieve_with_verdict(records, context)
+        admitted = [
+            {
+                key: value
+                for key, value in items_by_record_id[rec.record_id].items()
+                if key not in _ACL_PROVENANCE_KEYS
+            }
+            for rec in verdict.admitted_records
+        ]
+        audit = {
+            "candidate_count": len(results),
+            "admitted_count": len(admitted),
+            "blocked_count": max(
+                0, len(results) - len(admitted) - len(verdict.quarantined_records)
+            ),
+            "quarantined_count": len(verdict.quarantined_records),
+            "consensus_score": float(verdict.consensus_score),
+            "attack_indicators": list(verdict.attack_indicators),
+        }
+        return admitted, audit
+    except Exception as exc:  # fail closed: never fall back to ungated results
+        logger.warning("Canonical retrieval gate failed closed: %s", exc)
+        return [], {
+            "candidate_count": len(results),
+            "admitted_count": 0,
+            "blocked_count": len(results),
+            "quarantined_count": 0,
+            "error": type(exc).__name__,
+        }
 
 
 async def _fetch_qdrant_live(limit: int = 8, tenant_id: str = "local") -> Dict[str, Any]:
@@ -219,6 +375,7 @@ async def _fetch_episodic_live(mem_mgr: Any, limit: int = 6, tenant_id: str = "l
             ts = created.isoformat() if hasattr(created, "isoformat") else str(created or _iso_now())
             meta = getattr(rec, "metadata", None) or {}
             subject = redact_string(str(meta.get("subject") or ev_type))
+            rec_tenant = str(getattr(rec, "tenant_id", "") or meta.get("tenant_id") or tenant_id)
             items.append(
                 {
                     "id": f"pg-{str(rec_id)[:10]}",
@@ -228,6 +385,16 @@ async def _fetch_episodic_live(mem_mgr: Any, limit: int = 6, tenant_id: str = "l
                     "content": content,
                     "similarity": float(getattr(rec, "importance_score", 0.0) or 0.0),
                     "updatedAt": ts,
+                    # Canonical ACL provenance (stripped from /query responses;
+                    # retained on overview items as additive metadata).
+                    "tenant_id": rec_tenant,
+                    "project_scope": str(meta.get("project_scope") or rec_tenant),
+                    "agent_id": str(getattr(rec, "agent_id", "") or ""),
+                    "principal_id": str(meta.get("principal_id") or ""),
+                    "sensitivity": str(getattr(rec, "sensitivity", "") or meta.get("sensitivity") or ""),
+                    "trust_tier": "OWNER_VERIFIED",
+                    "status": str(meta.get("status") or "active"),
+                    "expired_at": str(meta.get("expired_at") or ""),
                 }
             )
         return {"online": True, "count": len(items), "items": items}
@@ -463,7 +630,16 @@ async def query_memory(
                 include_kiwix=True,
                 include_code=True,
             )
+            _caller_agent = str(_principal.principal_id or _principal.actor or "local")
             for idx, it in enumerate(pkg.items):
+                # Provenance by resolver tier: tenant-personal/promoted items
+                # are the tenant's own curated memory; public/external
+                # sources are untrusted and screened by A-MemGuard.
+                _trust = (
+                    "OWNER_VERIFIED"
+                    if it.source_tier in {"qdrant_personal", "promoted_memory"}
+                    else "EXTERNAL_UNTRUSTED"
+                )
                 results.append(
                     {
                         "id": f"ctx-{idx}-{str(it.source_id)[:12]}",
@@ -473,6 +649,12 @@ async def query_memory(
                         "content": redact_string(str(it.excerpt)[:600]),
                         "similarity": float(it.score),
                         "updatedAt": _iso_now(),
+                        "tenant_id": tenant_id,
+                        "project_scope": tenant_id,
+                        "agent_id": _caller_agent,
+                        "sensitivity": str(getattr(it, "sensitivity", "") or "internal"),
+                        "trust_tier": _trust,
+                        "status": "quarantined" if getattr(it, "is_stale", False) else "active",
                     }
                 )
         except Exception as exc:
@@ -493,13 +675,27 @@ async def query_memory(
                   coalesce(n.id, elementId(n)) AS nid,
                   coalesce(n.name, n.title, n.subject, n.id, 'Node') AS subject,
                   coalesce(n.content, n.description, n.summary, '') AS content,
-                  coalesce(n.updated_at, n.created_at, '') AS updated_at
+                  coalesce(n.updated_at, n.created_at, '') AS updated_at,
+                  coalesce(n.tenant_id, 'local') AS tenant_id,
+                  coalesce(n.project_scope, coalesce(n.tenant_id, 'local')) AS project_scope,
+                  coalesce(n.agent_id, '') AS agent_id,
+                  coalesce(n.principal_id, '') AS principal_id,
+                  coalesce(n.sensitivity, 'internal') AS sensitivity,
+                  coalesce(n.status, 'active') AS status,
+                  coalesce(n.trust_tier, '') AS trust_tier
                 LIMIT $lim
                 """,
                 {"q": q, "lim": payload.limit, "tenant_id": tenant_id},
             )
             for row in rows:
                 labels = ":".join(str(x) for x in (row.get("labels") or [])) or "Node"
+                _principal_id = str(row.get("principal_id") or "")
+                _trust_raw = str(row.get("trust_tier") or "").strip().upper()
+                _trust = (
+                    _trust_raw
+                    if _trust_raw in {"OWNER_VERIFIED", "EXTERNAL_UNTRUSTED"}
+                    else ("OWNER_VERIFIED" if _principal_id else "EXTERNAL_UNTRUSTED")
+                )
                 results.append(
                     {
                         "id": f"neo4j-{str(row.get('nid', ''))[:12]}",
@@ -509,6 +705,13 @@ async def query_memory(
                         "content": redact_string(str(row.get("content") or "")[:600]),
                         "similarity": 0.9,
                         "updatedAt": str(row.get("updated_at") or _iso_now()),
+                        "tenant_id": str(row.get("tenant_id") or "local"),
+                        "project_scope": str(row.get("project_scope") or row.get("tenant_id") or "local"),
+                        "agent_id": str(row.get("agent_id") or ""),
+                        "principal_id": _principal_id,
+                        "sensitivity": str(row.get("sensitivity") or "internal"),
+                        "trust_tier": _trust,
+                        "status": str(row.get("status") or "active"),
                     }
                 )
         except Exception as exc:
@@ -525,56 +728,30 @@ async def query_memory(
         except Exception as exc:
             logger.debug("Episodic memory query skipped: %s", exc)
 
-    trimmed = results[: payload.limit]
+    # Funnel every retrieved item (resolver, Neo4j, episodic) through the
+    # canonical RetrievalACL + A-MemGuard gate using each item's real
+    # provenance. Cross-owner/cross-project, quarantined, expired, and
+    # poisoned records are stripped fail-closed; there is no ungated
+    # fallback path.
+    _caller_agent = str(_principal.principal_id or _principal.actor or "local")
+    admitted, audit = _apply_canonical_retrieval_gate(
+        results,
+        tenant_id=tenant_id,
+        caller_agent=_caller_agent,
+        limit=payload.limit,
+    )
+    trimmed = admitted[: max(1, min(int(payload.limit or 0), 50))]
 
-    # Funnel all retrieved memory through the CanonicalMemoryGateway
-    # (RetrievalACL + AMemGuard) before returning to the caller. Cross-project
-    # and quarantined/poisoned records are filtered fail-closed.
-    try:
-        from core.memory.canonical_retrieval import CanonicalMemoryGateway
-        from core.memory.retrieval_acl import MemoryRecord
-
-        _agent_id = str(_principal.actor or _principal.principal_id or "local")
-        _records = [
-            MemoryRecord(
-                record_id=str(it.get("id", f"mem-{idx}")),
-                content=str(it.get("content", "")),
-                owner_id=tenant_id,
-                project_scope=tenant_id,
-                agent_id=_agent_id,
-                source_origin=str(it.get("store", "retrieved")),
-                trust_tier="OWNER_VERIFIED",
-                data_class="D1",
-                subject=str(it.get("subject") or ""),
-            )
-            for idx, it in enumerate(results)
-        ]
-        _gateway = CanonicalMemoryGateway()
-        _verdict = _gateway.filter_for_api(
-            _records,
-            owner_id=tenant_id,
-            project_scope=tenant_id,
-            agent_id=_agent_id,
-            top_k=payload.limit,
-            max_data_class="D2",
-        )
-        trimmed = [
-            {
-                "id": rec.record_id,
-                "type": "SEMANTIC_VECTOR",
-                "store": rec.source_origin,
-                "subject": rec.subject or "",
-                "content": rec.content,
-                "similarity": 1.0,
-                "updatedAt": _iso_now(),
-            }
-            for rec in _verdict.admitted_records
-        ]
-    except Exception as exc:  # pragma: no cover - defensive fallback
-        logger.debug("CanonicalMemoryGateway fallback: %s", exc)
-        trimmed = results[: payload.limit]
-
-    return {"query": payload.query, "count": len(trimmed), "results": trimmed}
+    response: Dict[str, Any] = {
+        "query": payload.query,
+        "count": len(trimmed),
+        "results": trimmed,
+    }
+    # Non-leaking audit counts (counts/codes only) are exposed when a caller
+    # explicitly requests them or when the gate actually filtered items.
+    if payload.include_audit or audit.get("blocked_count") or audit.get("quarantined_count"):
+        response["audit"] = audit
+    return response
 
 
 class ContextResolveRequest(BaseModel):

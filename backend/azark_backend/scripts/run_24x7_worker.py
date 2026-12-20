@@ -33,21 +33,26 @@ from core.operator.mission_worker import (  # noqa: E402
 
 
 def _build_worker(args: argparse.Namespace) -> MissionWorker:
-    # Only an explicit --queue pins the atomic JSON store. Omitting it lets
-    # MissionWorker select via create_durable_store(), so
-    # AZARK_DURABLE_STORE=postgres + DATABASE_URL genuinely selects Postgres.
-    worker_kwargs: dict = {}
-    if args.queue:
-        worker_kwargs["queue_path"] = Path(args.queue)
+    # Only an explicit --queue pins the atomic JSON store. When --queue is
+    # NOT supplied we pass queue_path=None explicitly so MissionWorker
+    # selects via create_durable_store(): AZARK_DURABLE_STORE=postgres +
+    # DATABASE_URL then genuinely selects PostgresMissionStore, and the
+    # default JSON queue is only ever reached through that factory.
+    queue_path = Path(args.queue) if args.queue else None
     return MissionWorker(
+        queue_path=queue_path,
         poll_seconds=args.poll_seconds,
         observer_interval_seconds=args.observer_seconds,
-        **worker_kwargs,
     )
 
 
 async def _run(args: argparse.Namespace) -> int:
     worker = _build_worker(args)
+    print(
+        f"[24x7 worker] store_backend={worker.store_backend} "
+        f"queue={worker.queue_path} listener_active={worker.listener_active}",
+        flush=True,
+    )
     worker.recover_incomplete(worker.load_state())
 
     if args.status:

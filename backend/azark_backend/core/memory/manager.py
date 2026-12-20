@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from core.events.broker import RedisEventBroker
@@ -10,10 +11,42 @@ from .schemas import EpisodicRecord, MemoryQueryResult
 from .episodic import PostgresEpisodicMemory
 from .semantic import QdrantSemanticMemory
 from .graph import Neo4jGraphMemory
+from core.memory.retrieval_acl import MemoryAccessContext, MemoryRecord, RetrievalACL
 from core.security.api_auth import get_runtime_tenant_id
 from core.security.redaction import redact_sensitive_data
 
 logger = logging.getLogger(__name__)
+
+_SENSITIVITY_DATA_CLASS = {
+    "public_reference": "D0",
+    "internal": "D1",
+    "personal": "D2",
+    "restricted": "D3",
+}
+_VALID_TRUST_TIERS = {"OWNER_VERIFIED", "EXTERNAL_UNTRUSTED"}
+_VALID_DATA_CLASSES = {"D0", "D1", "D2", "D3"}
+
+
+def _data_class_for_sensitivity(value: Any, default: str = "D3") -> str:
+    """Map a legacy sensitivity label to a canonical data class (fail-closed)."""
+    normalized = str(value or "").strip().lower()
+    if normalized.upper() in _VALID_DATA_CLASSES:
+        return normalized.upper()
+    return _SENSITIVITY_DATA_CLASS.get(normalized, default)
+
+
+def _valid_trust_tier(value: Any, default: str) -> str:
+    normalized = str(value or "").strip().upper()
+    return normalized if normalized in _VALID_TRUST_TIERS else default
+
+
+def _normalize_scoped_agent_id(value: Any, owner_id: str) -> str:
+    """Strip a leading ``tenant:`` scope prefix from stored agent ids."""
+    agent_id = str(value or "").strip()
+    prefix = f"{owner_id}:" if owner_id else ""
+    if prefix and agent_id.startswith(prefix):
+        return agent_id[len(prefix) :]
+    return agent_id
 
 _MEMORY_SENSITIVITIES = {"public_reference", "internal", "personal", "restricted"}
 
@@ -81,6 +114,102 @@ class MemoryManager:
         self.graph = graph_db
         self.broker = event_broker
         self.semantic_collection = "azark_agent_memory"
+        self._retrieval_acl: Optional[RetrievalACL] = None
+
+    def _get_retrieval_acl(self) -> RetrievalACL:
+        """Canonical RetrievalACL + A-MemGuard validator (lazy, default-on)."""
+        if self._retrieval_acl is None:
+            # Fan-out is bounded per-call by MemoryAccessContext.top_k; the
+            # ACL ceiling only needs to admit the fused candidate set.
+            self._retrieval_acl = RetrievalACL(hard_top_k_ceiling=512)
+        return self._retrieval_acl
+
+    @staticmethod
+    def _semantic_acl_record(record: Any, owner_id: str) -> MemoryRecord:
+        payload = getattr(record, "payload", None) or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        content = (
+            payload.get("content")
+            or payload.get("text")
+            or payload.get("subject")
+            or ""
+        )
+        return MemoryRecord(
+            record_id=str(getattr(record, "id", "") or "semantic-unknown"),
+            content=str(content),
+            owner_id=str(payload.get("tenant_id") or payload.get("owner_id") or owner_id),
+            project_scope=str(payload.get("project_scope") or payload.get("tenant_id") or owner_id),
+            agent_id=_normalize_scoped_agent_id(
+                getattr(record, "agent_id", "") or payload.get("agent_id"), owner_id
+            ),
+            source_origin=str(payload.get("source_origin") or payload.get("source") or "semantic"),
+            trust_tier=_valid_trust_tier(payload.get("trust_tier"), "OWNER_VERIFIED"),
+            data_class=_data_class_for_sensitivity(
+                payload.get("sensitivity") or payload.get("data_class"), default="D2"
+            ),
+            subject=str(payload.get("subject") or ""),
+        )
+
+    @staticmethod
+    def _episodic_acl_record(record: Any, owner_id: str) -> MemoryRecord:
+        metadata = getattr(record, "metadata", None) or {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        record_owner = str(getattr(record, "tenant_id", "") or metadata.get("tenant_id") or owner_id)
+        expired_at = None
+        raw_expired = metadata.get("expired_at")
+        if raw_expired:
+            try:
+                expired_at = datetime.fromisoformat(str(raw_expired))
+            except ValueError:
+                expired_at = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return MemoryRecord(
+            record_id=str(getattr(record, "id", "") or "episodic-unknown"),
+            content=str(getattr(record, "content", "") or ""),
+            owner_id=record_owner,
+            project_scope=str(metadata.get("project_scope") or record_owner),
+            agent_id=_normalize_scoped_agent_id(getattr(record, "agent_id", ""), record_owner),
+            source_origin=str(metadata.get("source") or getattr(record, "event_type", "") or "episodic"),
+            trust_tier="OWNER_VERIFIED",
+            data_class=_data_class_for_sensitivity(
+                getattr(record, "sensitivity", "") or metadata.get("sensitivity")
+            ),
+            subject=str(metadata.get("subject") or ""),
+            expired_at=expired_at,
+        )
+
+    @staticmethod
+    def _graph_node_acl_record(node: Any) -> MemoryRecord:
+        properties = getattr(node, "properties", None) or {}
+        if not isinstance(properties, dict):
+            properties = {}
+        owner = str(properties.get("tenant_id") or properties.get("owner_id") or "")
+        principal = str(properties.get("principal_id") or "")
+        return MemoryRecord(
+            record_id=str(getattr(node, "id", "") or "graph-unknown"),
+            content=str(
+                properties.get("content")
+                or properties.get("name")
+                or properties.get("title")
+                or ""
+            ),
+            owner_id=owner,
+            project_scope=str(properties.get("project_scope") or owner),
+            agent_id=_normalize_scoped_agent_id(
+                properties.get("agent_id") or principal, owner
+            ),
+            source_origin=str(properties.get("source") or "graph"),
+            trust_tier=_valid_trust_tier(
+                properties.get("trust_tier"),
+                "OWNER_VERIFIED" if principal else "EXTERNAL_UNTRUSTED",
+            ),
+            data_class=_data_class_for_sensitivity(
+                properties.get("sensitivity") or properties.get("data_class"),
+                default="D3",
+            ),
+            subject=str(properties.get("name") or properties.get("title") or ""),
+        )
 
     async def initialize_subsystems(self) -> None:
         """
@@ -128,15 +257,27 @@ class MemoryManager:
 
 
     async def retrieve_hybrid_context(
-        self, 
-        agent_id: str, 
-        query_vector: List[float], 
+        self,
+        agent_id: str,
+        query_vector: List[float],
         query_text: str,
-        focal_entity_id: Optional[str] = None
+        focal_entity_id: Optional[str] = None,
+        *,
+        owner_id: Optional[str] = None,
+        project_scope: Optional[str] = None,
+        allowed_trust_tiers: Optional[Any] = None,
+        max_data_class: str = "D2",
     ) -> MemoryQueryResult:
         """
         Fuses retrieval from Qdrant (Semantic RAG), PostgreSQL (Recent Timeline),
         and Neo4j (Graph-RAG) concurrently to formulate a highly contextual prompt injection object.
+
+        Every fused item (semantic, episodic, and graph nodes) is passed
+        through the canonical ``RetrievalACL`` + A-MemGuard gate fail-closed
+        before being returned: cross-owner/cross-project/agent items and
+        quarantined/poisoned records are stripped. Callers that omit the
+        optional scope arguments default strictly to least privilege
+        (runtime tenant as owner/project, ``OWNER_VERIFIED`` tier only).
         """
         # Formulate non-blocking tasks for concurrent data retrieval
         semantic_task = asyncio.create_task(
@@ -167,13 +308,97 @@ class MemoryManager:
             graph_results = await graph_task
 
         best_semantic = semantic_results[0] if semantic_results else None
-        salience = best_semantic.salience_score if best_semantic else 0.0
 
-        return MemoryQueryResult(
-            similarity_score=salience,
-            semantic_record=best_semantic,
-            episodic_records=episodic_results,
-            graph_context=graph_results
-        )
+        # -- Canonical RetrievalACL + A-MemGuard gate (fail-closed) ----------
+        try:
+            resolved_owner = str(owner_id or get_runtime_tenant_id())
+            resolved_project = str(project_scope or resolved_owner)
+            caller_agent = _normalize_scoped_agent_id(agent_id, resolved_owner)
+            tiers = tuple(
+                tier
+                for tier in (allowed_trust_tiers or ("OWNER_VERIFIED",))
+                if str(tier) in _VALID_TRUST_TIERS
+            ) or ("OWNER_VERIFIED",)
+            resolved_class = (
+                str(max_data_class).upper()
+                if str(max_data_class).upper() in _VALID_DATA_CLASSES
+                else "D2"
+            )
+
+            candidates: List[MemoryRecord] = []
+            if best_semantic is not None:
+                candidates.append(
+                    self._semantic_acl_record(best_semantic, resolved_owner)
+                )
+            for episodic_record in episodic_results or []:
+                candidates.append(
+                    self._episodic_acl_record(episodic_record, resolved_owner)
+                )
+            graph_node_records: Dict[str, Any] = {}
+            if graph_results is not None:
+                for node in getattr(graph_results, "nodes", []) or []:
+                    node_rec = self._graph_node_acl_record(node)
+                    candidates.append(node_rec)
+                    graph_node_records[node_rec.record_id] = node
+
+            if candidates:
+                acl = self._get_retrieval_acl()
+                context = MemoryAccessContext(
+                    owner_id=resolved_owner,
+                    project_scope=resolved_project,
+                    agent_id=caller_agent,
+                    allowed_trust_tiers=tiers,  # type: ignore[arg-type]
+                    max_data_class=resolved_class,  # type: ignore[arg-type]
+                    top_k=len(candidates),
+                )
+                verdict = acl.retrieve_with_verdict(candidates, context)
+                admitted_ids = {r.record_id for r in verdict.admitted_records}
+            else:
+                admitted_ids = set()
+
+            admitted_semantic = (
+                best_semantic
+                if best_semantic is not None
+                and str(getattr(best_semantic, "id", "")) in admitted_ids
+                else None
+            )
+            admitted_episodic = [
+                record
+                for record in (episodic_results or [])
+                if str(getattr(record, "id", "")) in admitted_ids
+            ]
+            admitted_graph = None
+            if graph_results is not None:
+                admitted_nodes = [
+                    node
+                    for node_id, node in graph_node_records.items()
+                    if node_id in admitted_ids
+                ]
+                admitted_node_ids = {str(getattr(n, "id", "")) for n in admitted_nodes}
+                admitted_rels = [
+                    rel
+                    for rel in (getattr(graph_results, "relationships", []) or [])
+                    if str(getattr(rel, "source_id", "")) in admitted_node_ids
+                    and str(getattr(rel, "target_id", "")) in admitted_node_ids
+                ]
+                if admitted_nodes:
+                    admitted_graph = graph_results.model_copy(
+                        update={"nodes": admitted_nodes, "relationships": admitted_rels}
+                    )
+            salience = (
+                admitted_semantic.salience_score if admitted_semantic is not None else 0.0
+            )
+            return MemoryQueryResult(
+                similarity_score=salience,
+                semantic_record=admitted_semantic,
+                episodic_records=admitted_episodic,
+                graph_context=admitted_graph,
+            )
+        except Exception as exc:  # fail closed: never leak ungated context
+            logger.error(
+                "Canonical retrieval gate failed; returning empty context (fail-closed): %s",
+                exc,
+            )
+            return MemoryQueryResult(similarity_score=0.0)
 # Backward compatibility alias
 AzarkMemoryManager = MemoryManager

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Eye, ShieldAlert } from "lucide-react";
 import { bffFetch } from "@/lib/bff/clientFetch";
 
 // Category names mirror GET /api/v1/operator/quick-commands exactly.
@@ -235,14 +236,14 @@ export default function QuickCommands({
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-primary cursor-pointer"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded border border-border-subtle bg-surface px-2 font-mono text-[10px] text-ink-secondary transition-colors hover:border-primary/45 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9"
         >
           {open ? "Hide" : "Show"}
         </button>
       </div>
 
       {open && (
-        <div className="space-y-2.5 rounded-xl border border-border-subtle bg-surface p-3">
+        <div id="chat-quick-command-list" className="space-y-2.5 rounded-xl border border-border-subtle bg-surface p-3">
           <ol className="grid gap-1 border-b border-border-subtle pb-2 font-sans text-[11px] leading-4 text-ink-muted sm:grid-cols-3 sm:gap-2">
             <li>1. Write a clear English verb + target.</li>
             <li>2. Read-only tools run directly.</li>
@@ -257,7 +258,7 @@ export default function QuickCommands({
                 aria-pressed={activeCategory === category}
                 onClick={() => setActiveCategory(category)}
                 className={
-                  "rounded-full border px-2.5 py-1 font-mono text-[10px] transition-colors cursor-pointer " +
+                  "min-h-11 rounded-full border px-2.5 py-1 font-mono text-[10px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer @lg/workspace:min-h-9 " +
                   (activeCategory === category
                     ? "border-primary/45 bg-primary/10 text-primary"
                     : "border-border-subtle bg-canvas text-ink-muted hover:text-ink-primary")
@@ -275,7 +276,7 @@ export default function QuickCommands({
                 type="button"
                 dir="ltr"
                 onClick={() => onSelectCommand(command.prompt)}
-                className="group rounded-lg border border-border-subtle bg-canvas p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-surface cursor-pointer"
+                className="group min-h-11 rounded-lg border border-border-subtle bg-canvas p-2.5 text-left transition-colors hover:border-primary/45 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer"
               >
                 <span className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                   <span className="font-sans text-xs font-medium text-ink-primary">
@@ -285,10 +286,13 @@ export default function QuickCommands({
                     className={
                       "shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] font-semibold " +
                       (!command.requires_approval
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                        : "border-amber-400/35 bg-amber-400/10 text-amber-300")
+                        ? "border-primary/35 bg-primary/10 text-primary"
+                        : "border-accent-warning/35 bg-accent-warning/10 text-accent-warning")
                     }
                   >
+                    {command.requires_approval
+                      ? <ShieldAlert className="me-1 inline h-3 w-3" aria-hidden="true" />
+                      : <Eye className="me-1 inline h-3 w-3" aria-hidden="true" />}
                     {command.requires_approval ? "PolicyGate Approval" : "Read-Only"}
                   </span>
                 </span>

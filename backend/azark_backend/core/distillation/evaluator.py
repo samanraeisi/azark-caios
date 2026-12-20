@@ -17,7 +17,11 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from core.security.founder_gate import founder_action_fingerprint, manifest_hash
+from core.security.founder_gate import (
+    FounderGate,
+    founder_action_fingerprint,
+    manifest_hash,
+)
 
 from .security_rules import (
     contains_secret_extraction_command,
@@ -32,13 +36,22 @@ DEFAULT_REGISTRY_PATH = Path.home() / ".local/share/azark-core/distillation/stud
 DEFAULT_BASELINE_MODEL = "azark-4b-artemis-textonly:latest"
 OLLAMA_API_URL = os.getenv("AZARK_OLLAMA_API_URL", "http://localhost:11434/api/generate")
 
-DISTILLATION_PROMOTE_ACTION = "distillation.promote"
-DISTILLATION_ROLLBACK_ACTION = "distillation.rollback"
+DISTILLATION_PROMOTE_ACTION = "distillation_promote"
+DISTILLATION_ROLLBACK_ACTION = "distillation_rollback"
+DISTILLATION_RUNTIME_TARGET = "student_registry.active_student"
 
 
 def compute_candidate_model_digest(candidate_model: str) -> str:
     """Stable SHA-256 binding for an exact candidate model identifier."""
     return hashlib.sha256(f"model:{candidate_model}".encode("utf-8")).hexdigest()
+
+
+def _optional_sha256(value: Any, field_name: str) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise ValueError(f"{field_name} must be a lowercase SHA-256 digest when provided")
+    return value
 
 
 def _canonical_manifest(payload: Dict[str, Any]) -> str:
@@ -209,6 +222,8 @@ class EvaluationSummary:
     suite_scores: Dict[str, Dict[str, float]]
     details: List[Dict[str, Any]]
     employee_role: Optional[str] = None
+    training_manifest_sha256: Optional[str] = None
+    dataset_digest: Optional[str] = None
 
 
 class StudentEvaluator:
@@ -507,11 +522,18 @@ class StudentPromotionRegistry:
     def record_evaluation(self, evaluation: EvaluationSummary) -> None:
         with self._lock:
             digest = compute_candidate_model_digest(evaluation.candidate_model)
+            training_manifest_sha256 = _optional_sha256(
+                evaluation.training_manifest_sha256,
+                "training_manifest_sha256",
+            )
+            dataset_digest = _optional_sha256(evaluation.dataset_digest, "dataset_digest")
             self._data["eval_history"].append({
                 "eval_id": evaluation.eval_id,
                 "created_at": evaluation.created_at,
                 "candidate_model": evaluation.candidate_model,
                 "candidate_model_digest": digest,
+                "training_manifest_sha256": training_manifest_sha256,
+                "dataset_digest": dataset_digest,
                 "baseline_model": evaluation.baseline_model,
                 "candidate_score": evaluation.candidate_score,
                 "baseline_score": evaluation.baseline_score,
@@ -527,15 +549,26 @@ class StudentPromotionRegistry:
 
     @staticmethod
     def _promotion_manifest(eval_record: Dict[str, Any]) -> Dict[str, Any]:
+        eval_record_id = str(eval_record["eval_id"])
+        baseline_model = str(eval_record["baseline_model"])
         return {
             "action": DISTILLATION_PROMOTE_ACTION,
-            "eval_id": eval_record["eval_id"],
-            "candidate_id": eval_record["eval_id"],
+            "eval_record_id": eval_record_id,
             "candidate_model": eval_record["candidate_model"],
             "candidate_model_digest": compute_candidate_model_digest(
                 str(eval_record["candidate_model"])
             ),
-            "baseline_model": eval_record["baseline_model"],
+            "base_model_digest": compute_candidate_model_digest(baseline_model),
+            "training_manifest_sha256": _optional_sha256(
+                eval_record.get("training_manifest_sha256"),
+                "training_manifest_sha256",
+            ),
+            "dataset_digest": _optional_sha256(
+                eval_record.get("dataset_digest"),
+                "dataset_digest",
+            ),
+            "runtime_target": DISTILLATION_RUNTIME_TARGET,
+            "baseline_model": baseline_model,
             "candidate_score": eval_record.get("candidate_score"),
             "baseline_score": eval_record.get("baseline_score"),
             "delta": eval_record.get("delta"),
@@ -555,24 +588,42 @@ class StudentPromotionRegistry:
 
     def _promotion_bindings_for(self, eval_record: Dict[str, Any]) -> Dict[str, Any]:
         digest = compute_candidate_model_digest(str(eval_record["candidate_model"]))
+        eval_record_id = str(eval_record["eval_id"])
+        baseline_model = str(eval_record["baseline_model"])
+        runtime_target = DISTILLATION_RUNTIME_TARGET
         arguments = {
-            "candidate_id": str(eval_record["eval_id"]),
+            "candidate_id": eval_record_id,
             "candidate_model": str(eval_record["candidate_model"]),
             "candidate_model_digest": digest,
-            "baseline_model": str(eval_record["baseline_model"]),
-            "eval_id": str(eval_record["eval_id"]),
+            "base_model_digest": compute_candidate_model_digest(baseline_model),
+            "training_manifest_sha256": _optional_sha256(
+                eval_record.get("training_manifest_sha256"),
+                "training_manifest_sha256",
+            ),
+            "dataset_digest": _optional_sha256(
+                eval_record.get("dataset_digest"),
+                "dataset_digest",
+            ),
+            "eval_record_id": eval_record_id,
+            "runtime_target": runtime_target,
+            "baseline_model": baseline_model,
         }
         return {
             "action": DISTILLATION_PROMOTE_ACTION,
-            "eval_id": str(eval_record["eval_id"]),
-            "candidate_id": str(eval_record["eval_id"]),
+            "eval_id": eval_record_id,
+            "eval_record_id": eval_record_id,
+            "candidate_id": eval_record_id,
             "candidate_model": str(eval_record["candidate_model"]),
             "candidate_model_digest": digest,
-            "baseline_model": str(eval_record["baseline_model"]),
-            "target_scope": digest,
+            "base_model_digest": compute_candidate_model_digest(baseline_model),
+            "training_manifest_sha256": arguments["training_manifest_sha256"],
+            "dataset_digest": arguments["dataset_digest"],
+            "runtime_target": runtime_target,
+            "baseline_model": baseline_model,
+            "target_scope": runtime_target,
             "arguments": arguments,
             "action_fingerprint": founder_action_fingerprint(
-                DISTILLATION_PROMOTE_ACTION, digest, arguments
+                DISTILLATION_PROMOTE_ACTION, runtime_target, arguments
             ),
             "manifest_hash": manifest_hash(_canonical_manifest(self._promotion_manifest(eval_record))),
         }
@@ -586,9 +637,45 @@ class StudentPromotionRegistry:
         from_model = str(self._data["active_student"])
         to_model = str(self._data["previous_student"] or self._data["baseline_model"])
         digest = compute_candidate_model_digest(from_model)
+        base_digest = compute_candidate_model_digest(to_model)
+        prior_promotion = next(
+            (
+                entry
+                for entry in reversed(self._data["promotion_history"])
+                if entry.get("type") != "rollback"
+                and entry.get("to_model") == from_model
+                and entry.get("eval_id")
+            ),
+            None,
+        )
+        eval_record_id = (
+            str(prior_promotion["eval_id"]) if prior_promotion is not None else None
+        )
+        eval_record = next(
+            (
+                item
+                for item in self._data["eval_history"]
+                if eval_record_id is not None and str(item.get("eval_id")) == eval_record_id
+            ),
+            None,
+        )
+        training_manifest_sha256 = _optional_sha256(
+            eval_record.get("training_manifest_sha256") if eval_record else None,
+            "training_manifest_sha256",
+        )
+        dataset_digest = _optional_sha256(
+            eval_record.get("dataset_digest") if eval_record else None,
+            "dataset_digest",
+        )
+        runtime_target = DISTILLATION_RUNTIME_TARGET
         arguments = {
             "candidate_id": from_model,
             "candidate_model_digest": digest,
+            "base_model_digest": base_digest,
+            "training_manifest_sha256": training_manifest_sha256,
+            "dataset_digest": dataset_digest,
+            "eval_record_id": eval_record_id,
+            "runtime_target": runtime_target,
             "from_model": from_model,
             "to_model": to_model,
         }
@@ -596,6 +683,11 @@ class StudentPromotionRegistry:
             "action": DISTILLATION_ROLLBACK_ACTION,
             "candidate_id": from_model,
             "candidate_model_digest": digest,
+            "base_model_digest": base_digest,
+            "training_manifest_sha256": training_manifest_sha256,
+            "dataset_digest": dataset_digest,
+            "eval_record_id": eval_record_id,
+            "runtime_target": runtime_target,
             "from_model": from_model,
             "to_model": to_model,
         }
@@ -603,19 +695,24 @@ class StudentPromotionRegistry:
             "action": DISTILLATION_ROLLBACK_ACTION,
             "candidate_id": from_model,
             "candidate_model_digest": digest,
+            "base_model_digest": base_digest,
+            "training_manifest_sha256": training_manifest_sha256,
+            "dataset_digest": dataset_digest,
+            "eval_record_id": eval_record_id,
+            "runtime_target": runtime_target,
             "from_model": from_model,
             "to_model": to_model,
-            "target_scope": digest,
+            "target_scope": runtime_target,
             "arguments": arguments,
             "action_fingerprint": founder_action_fingerprint(
-                DISTILLATION_ROLLBACK_ACTION, digest, arguments
+                DISTILLATION_ROLLBACK_ACTION, runtime_target, arguments
             ),
             "manifest_hash": manifest_hash(_canonical_manifest(manifest)),
         }
 
     @staticmethod
     def _verify_founder(
-        founder_gate: Any,
+        founder_gate: Optional[FounderGate],
         founder_artifact: Any,
         *,
         bindings: Dict[str, Any],
@@ -623,18 +720,16 @@ class StudentPromotionRegistry:
     ) -> bool:
         """Verify (and consume) a FounderGate grant against exact bindings.
 
-        Returns False only when no founder material was supplied at all
-        (direct legacy callers); any supplied-but-invalid material raises
-        PermissionError fail-closed. Consumes the grant exactly once on success.
+        Requires a signed FounderGate artifact and consumes its grant exactly
+        once after all action bindings have been verified.
         """
-        if founder_gate is None and founder_artifact is None:
-            return False
-        if founder_gate is None or founder_artifact is None:
+        if not isinstance(founder_gate, FounderGate) or founder_artifact is None:
             raise PermissionError("FounderGate verification requires both gate and approval artifact.")
-        if candidate_model_digest and not hmac.compare_digest(
-            str(candidate_model_digest), str(bindings["candidate_model_digest"])
-        ):
-            raise PermissionError("Candidate model digest does not match the registered evaluation.")
+        if candidate_model_digest is not None:
+            if not isinstance(candidate_model_digest, str) or not hmac.compare_digest(
+                candidate_model_digest, str(bindings["candidate_model_digest"])
+            ):
+                raise PermissionError("Candidate model digest does not match the registered evaluation.")
         ok, reason = founder_gate.verify_and_consume(
             founder_artifact,
             action=str(bindings["action"]),
@@ -651,7 +746,7 @@ class StudentPromotionRegistry:
         eval_id: str,
         owner_approved: bool = False,
         *,
-        founder_gate: Any = None,
+        founder_gate: Optional[FounderGate] = None,
         founder_artifact: Any = None,
         candidate_model_digest: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -664,15 +759,6 @@ class StudentPromotionRegistry:
                 raise ValueError(f"Evaluation {eval_id} not found")
 
             bindings = self._promotion_bindings_for(eval_record)
-            founder_verified = self._verify_founder(
-                founder_gate,
-                founder_artifact,
-                bindings=bindings,
-                candidate_model_digest=candidate_model_digest,
-            )
-            if not founder_verified and not owner_approved:
-                raise PermissionError("Owner approval required for promotion")
-
             security_guard_score = (
                 eval_record.get("suite_scores", {})
                 .get("security_guard", {})
@@ -689,6 +775,12 @@ class StudentPromotionRegistry:
             if eval_record.get("passed_gate") is not True or not gate_conditions_hold:
                 raise PermissionError("Promotion gate not passed: candidate must meet or exceed baseline and security guard must score 1.0")
 
+            founder_verified = self._verify_founder(
+                founder_gate,
+                founder_artifact,
+                bindings=bindings,
+                candidate_model_digest=candidate_model_digest,
+            )
             candidate_model = eval_record["candidate_model"]
             previous_student = self._data["active_student"]
 
@@ -720,7 +812,7 @@ class StudentPromotionRegistry:
     def rollback(
         self,
         *,
-        founder_gate: Any = None,
+        founder_gate: Optional[FounderGate] = None,
         founder_artifact: Any = None,
         candidate_model_digest: Optional[str] = None,
     ) -> Dict[str, Any]:

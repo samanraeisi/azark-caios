@@ -171,6 +171,15 @@ test("shell chrome and mounted workspace surfaces do not regress to hardcoded da
     "components/operator/PlaybookToolboxPanel.tsx",
     "components/telemetry/SystemPulseMonitor.tsx",
     "app/page.tsx",
+    "app/landing/page.tsx",
+    "components/landing/LandingShowcase.tsx",
+    "components/inspector/OperationalInspector.tsx",
+    "components/floating-capsule-nav.tsx",
+    "components/hero-ai-terminal.tsx",
+    "components/bento-live-ui.tsx",
+    "components/segmented-control.tsx",
+    "components/hold-to-confirm.tsx",
+    "components/expandable-table.tsx",
   ];
 
   for (const relative of files) {
@@ -196,13 +205,14 @@ test("BottomDock implements responsive desktop capsule and mobile safe-area bar"
 
 test("Operational Inspector and mobile drawers satisfy modal, Escape, focus, and RTL/LTR contracts", () => {
   const page = read("app/page.tsx");
-  assert.match(page, /SYSTEM EVENT STREAM/);
-  assert.match(page, /Operational Inspector/);
+  const inspector = read("components/inspector/OperationalInspector.tsx");
+  assert.match(inspector, /SYSTEM EVENT STREAM/);
+  assert.match(inspector, /Operational Inspector/);
   assert.match(page, /role="dialog"/);
   assert.match(page, /aria-modal="true"/);
-  assert.match(page, /ev\.key === "Escape"|e\.key === "Escape"/);
+  assert.match(page, /e\.key === "Escape"|ev\.key === "Escape"/);
   assert.match(page, /border-s border-border-strong/);
-  assert.match(page, /closeBtnRef\.current\?\.focus\(\)/);
+  assert.match(inspector, /closeButtonRef\.current\?\.focus\(\)/);
 
   const sidebar = read("components/shell/PrimarySidebar.tsx");
   assert.match(sidebar, /Close navigation drawer/);
