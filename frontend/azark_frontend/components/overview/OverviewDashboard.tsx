@@ -38,6 +38,7 @@ import { OverviewTelemetryResponse } from "@/types/overview";
 import { NetworkAuditEvent, NetworkProfileType } from "@/types/security";
 import { useAzarkStreamControl, useAzarkTelemetry } from "@/context/AzarkStreamContext";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { translateGatewayError, translateUiMessage } from "@/lib/ui/localeDictionary";
 import { ActionButton, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
 import FrontendRedesignStudio from "@/components/redesign/FrontendRedesignStudio";
 import { DataStateBadge } from "@/components/ui/DataStateBadge";
@@ -239,43 +240,7 @@ const ACTIVE_STATES = new Set([
 ]);
 
 function localizeOverviewValue(value: string, isFa: boolean): string {
-  if (!isFa) return value;
-  const translations: Record<string, string> = {
-    ACTIVE: "فعال",
-    "ACTIVE STREAM": "جریان فعال",
-    "ALL CLEAR": "همه‌چیز امن است",
-    ACCEPTED: "پذیرفته‌شده",
-    CANCELLED: "لغوشده",
-    COMPLETED: "تکمیل‌شده",
-    CONNECTED: "متصل",
-    DISCONNECTED: "قطع‌شده",
-    FAILED: "ناموفق",
-    HEALTHY: "سالم",
-    IDLE: "بی‌کار",
-    INTERRUPTED: "متوقف‌شده",
-    OFFLINE: "آفلاین",
-    OPEN: "باز",
-    "OPEN BRIDGE": "پل باز",
-    IN_PROGRESS: "در حال انجام",
-    NONE: "هیچ‌کدام",
-    NOT_REPORTED: "گزارش‌نشده",
-    READY: "آماده",
-    RECEIVED: "دریافت‌شده",
-    REJECTED: "ردشده",
-    RUNNING: "در حال اجرا",
-    STALE: "قدیمی",
-    UNKNOWN: "نامشخص",
-    UNAVAILABLE: "در دسترس نیست",
-    VERIFIED: "تأییدشده",
-    WAITING_APPROVAL: "در انتظار تأیید",
-    "WAITING APPROVAL": "در انتظار تأیید",
-    "AZARK Code Builder": "سازنده کد آذارک",
-    "ATLAS TABULAR ML SANDBOX": "محیط ایزوله یادگیری ماشین جدولی اطلس",
-    "REGISTERED OPERATOR TOOLS": "ابزارهای اپراتور ثبت‌شده",
-    "API & Network Routes": "رابط‌های API و مسیرهای شبکه",
-    "Operator & Agents": "اپراتورها و عامل‌ها",
-  };
-  return translations[value] ?? value;
+  return translateUiMessage(value, isFa ? "fa" : "en");
 }
 
 export default function OverviewDashboard({
@@ -327,12 +292,17 @@ export default function OverviewDashboard({
       setLastSyncedAt(new Date().toISOString());
       setError(null);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load system telemetry");
+      setError(
+        translateGatewayError(
+          err instanceof Error ? err.message : "Failed to load system telemetry",
+          isFa ? "fa" : "en"
+        )
+      );
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [isFa]);
 
   // Sync automatically whenever App Shell or another consumer refreshes the shared overview cache
   useEffect(() => {
@@ -439,7 +409,10 @@ export default function OverviewDashboard({
       } catch (err: unknown) {
         setMissionNotice({
           tone: "error",
-          text: err instanceof Error ? err.message : "Failed to dispatch mission.",
+          text: translateGatewayError(
+            err instanceof Error ? err.message : "Failed to dispatch mission.",
+            isFa ? "fa" : "en"
+          ),
         });
       } finally {
         setSubmittingMission(false);
@@ -457,14 +430,17 @@ export default function OverviewDashboard({
         toast.info(isFa ? "مأموریت با موفقیت متوقف شد." : "Mission aborted.");
         await loadSnapshot();
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to abort mission";
+        const msg = translateGatewayError(
+          err instanceof Error ? err.message : "Failed to abort mission",
+          isFa ? "fa" : "en"
+        );
         toast.error(msg);
         setMissionNotice({ tone: "error", text: msg });
       } finally {
         setBusyTaskId(null);
       }
     },
-    [loadSnapshot]
+    [isFa, loadSnapshot]
   );
 
   const handleRetryTask = useCallback(
@@ -479,14 +455,17 @@ export default function OverviewDashboard({
         toast.success(isFa ? "اجرای مجدد مأموریت ثبت شد." : "Mission retry queued.");
         await loadSnapshot();
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Failed to retry mission";
+        const msg = translateGatewayError(
+          err instanceof Error ? err.message : "Failed to retry mission",
+          isFa ? "fa" : "en"
+        );
         toast.error(msg);
         setMissionNotice({ tone: "error", text: msg });
       } finally {
         setBusyTaskId(null);
       }
     },
-    [loadSnapshot]
+    [isFa, loadSnapshot]
   );
 
   const formatUptime = (seconds?: number) => {
@@ -607,7 +586,12 @@ export default function OverviewDashboard({
         </div>
       </header>
 
-      {error && <InlineAlert message={error} onRetry={() => void loadSnapshot(true)} />}
+      {error && (
+        <InlineAlert
+          message={translateGatewayError(error, isFa ? "fa" : "en")}
+          onRetry={() => void loadSnapshot(true)}
+        />
+      )}
 
       <FrontendRedesignStudio />
 
@@ -705,7 +689,7 @@ export default function OverviewDashboard({
                 : "border-lime-accent/35 bg-lime-accent/10 text-lime-accent"
             )}
           >
-            {missionNotice.text}
+            {translateGatewayError(missionNotice.text, isFa ? "fa" : "en")}
           </div>
         )}
       </section>

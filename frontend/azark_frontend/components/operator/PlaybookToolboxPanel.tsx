@@ -5,19 +5,20 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
-  Layers,
   Loader2,
   Lock,
   RefreshCw,
   Search,
   ShieldCheck,
-  Wrench,
 } from "lucide-react";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { ActionButton, StatusBadge } from "@/components/ui/primitives";
 import { cn } from "@/lib/ui/cn";
 import { bffFetch } from "@/lib/bff/clientFetch";
 import { fetchSkillsCatalog, type SkillSummary } from "@/services/skillsMcpApi";
+import { ExpandableTable } from "@/components/expandable-table";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
+import { SplitButton } from "@/components/split-button";
 
 interface LocalizedText {
   en: string;
@@ -201,7 +202,6 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [fallback, setFallback] = useState<boolean>(false);
-  const [selectedId, setSelectedId] = useState<string>(PLAYBOOKS[0].id);
   const [livePlaybooks, setLivePlaybooks] = useState<LivePlaybook[]>([]);
   const [liveFallback, setLiveFallback] = useState<boolean>(false);
   const [patches, setPatches] = useState<PatchProposal[]>([]);
@@ -269,13 +269,6 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
     () => PLAYBOOKS.filter((playbook) => liveSkillMap.has(playbook.skillName)).length,
     [liveSkillMap]
   );
-
-  const selected = useMemo(
-    () => PLAYBOOKS.find((playbook) => playbook.id === selectedId) ?? PLAYBOOKS[0],
-    [selectedId]
-  );
-
-  const selectedLiveSkill = liveSkillMap.get(selected.skillName) ?? null;
 
   const pendingPatches = useMemo(
     () => patches.filter((proposal) => isPendingProposal(proposal)),
@@ -391,18 +384,6 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                     : `LIVE ${liveCount}/${PLAYBOOKS.length}`}
             </span>
           </StatusBadge>
-          <ActionButton
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => void load()}
-            disabled={loading}
-            aria-label={isFa ? "بازخوانی کتابچه‌ها" : "Refresh playbooks"}
-            title={isFa ? "بازخوانی کتابچه‌ها" : "Refresh playbooks"}
-            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} aria-hidden="true" />
-          </ActionButton>
         </div>
       </div>
 
@@ -423,42 +404,49 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
               <span>{isFa ? "در حال بارگذاری کتابچه‌ها..." : "Loading playbooks..."}</span>
             </div>
           ) : (
-            PLAYBOOKS.map((playbook) => {
-              const live = liveSkillMap.has(playbook.skillName);
-              const isSelected = selected.id === playbook.id;
-              return (
-                <button
-                  key={playbook.id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setSelectedId(playbook.id)}
-                  className={cn(
-                    "w-full rounded-lg border px-3 py-2.5 text-start transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                    isSelected
-                      ? "border-primary bg-primary/10"
-                      : "border-border-subtle bg-canvas hover:border-border-strong hover:bg-surface-elevated/60"
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {isFa ? playbook.title.fa : playbook.title.en}
-                    </span>
-                    <StatusBadge tone={live ? "emerald" : "neutral"}>
-                      {live ? (
-                        <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>{live ? (isFa ? "زنده" : "LIVE") : isFa ? "پایه" : "BASE"}</span>
-                    </StatusBadge>
+            <ExpandableTable<PlaybookEntry>
+              data={PLAYBOOKS}
+              caption={isFa ? "کتابچه‌های پایه" : "Curated playbooks"}
+              getRowId={(playbook) => playbook.id}
+              rowLabel={(playbook) => isFa ? playbook.title.fa : playbook.title.en}
+              columns={[
+                { key: "title", header: isFa ? "کتابچه" : "Playbook", render: (playbook) => <span className="font-medium text-foreground">{isFa ? playbook.title.fa : playbook.title.en}</span> },
+                { key: "version", header: isFa ? "نسخه" : "Version", render: (playbook) => <span dir="ltr" className="font-mono">{playbook.version}</span>, narrowHide: true },
+                { key: "live", header: isFa ? "وضعیت" : "Status", render: (playbook) => <StatusBadge tone={liveSkillMap.has(playbook.skillName) ? "emerald" : "neutral"}>{liveSkillMap.has(playbook.skillName) ? (isFa ? "زنده" : "LIVE") : (isFa ? "پایه" : "BASE")}</StatusBadge> },
+              ]}
+              renderDetail={(playbook) => {
+                const liveSkill = liveSkillMap.get(playbook.skillName);
+                return (
+                  <div className="space-y-3">
+                    <p className="text-xs leading-relaxed text-foreground">
+                      {liveSkill?.description || (isFa ? playbook.summary.fa : playbook.summary.en)}
+                    </p>
+                    <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                      <span dir="ltr" className="font-mono">{playbook.skillName}</span>
+                      {liveSkill && <span>· P{liveSkill.priority} · ~{liveSkill.estimated_tokens}t</span>}
+                    </div>
+                    <div>
+                      <h4 className="mb-2 text-xs font-semibold text-foreground">{isFa ? "چک‌لیست بازبینی" : "Review checklist"}</h4>
+                      <ul className="space-y-1.5">
+                        {playbook.checklist.map((item, index) => (
+                          <li key={index} className="flex items-start gap-2 text-xs text-muted-foreground">
+                            <span className="mt-0.5 inline-grid h-5 w-5 shrink-0 place-items-center rounded-full border border-border-strong text-[10px] tabular-nums">{index + 1}</span>
+                            <span className="leading-relaxed">{isFa ? item.fa : item.en}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <h4 className="mb-2 text-xs font-semibold text-foreground">{isFa ? "دارایی‌های جعبه‌ابزار" : "Linked toolbox assets"}</h4>
+                      <ul dir="ltr" className="flex flex-wrap gap-2">
+                        {playbook.assets.map((asset) => <li key={asset} className="rounded border border-border-subtle bg-surface px-2 py-1 font-mono text-[10px] text-muted-foreground">{asset}</li>)}
+                      </ul>
+                    </div>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
-                    <span dir="ltr" className="truncate">{playbook.skillName}</span>
-                    <span dir="ltr">{playbook.version}</span>
-                  </div>
-                </button>
-              );
-            })
+                );
+              }}
+              single
+            />
           )}
 
           <div className="mt-2 rounded-lg border border-border-subtle bg-canvas p-3">
@@ -495,114 +483,45 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                 {isFa ? "هیچ کتابچه زنده‌ای ثبت نشده است." : "No live playbooks registered yet."}
               </p>
             ) : (
-              <ul className="space-y-1.5">
-                {livePlaybooks.map((playbook, index) => {
-                  const id = String(playbook.playbook_id ?? playbook.id ?? `playbook-${index}`);
-                  const ruleCount = Array.isArray(playbook.rules) ? playbook.rules.length : 0;
-                  return (
-                    <li
-                      key={id}
-                      className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface px-2 py-1.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] text-foreground">
-                          {playbook.title || id}
-                        </div>
-                        <div dir="ltr" className="truncate font-mono text-[9px] text-muted-foreground">
-                          {id}
-                        </div>
-                      </div>
-                      <div dir="ltr" className="flex shrink-0 items-center gap-1 font-mono text-[9px] text-foreground">
-                        <span className="rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5">v{playbook.version ?? 1}</span>
-                        <span className="rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5">{ruleCount} rules</span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+              <ExpandableTable
+                data={livePlaybooks.map((playbook, index) => ({
+                  ...playbook,
+                  rowId: String(playbook.playbook_id ?? playbook.id ?? `live-playbook-${index}`),
+                }))}
+                caption={isFa ? "رجیستری زنده کتابچه‌ها" : "Live playbook registry"}
+                getRowId={(playbook) => playbook.rowId}
+                rowLabel={(playbook) => playbook.title || playbook.rowId}
+                columns={[
+                  { key: "title", header: isFa ? "عنوان" : "Title", render: (playbook) => <span className="font-medium text-foreground">{playbook.title || playbook.rowId}</span> },
+                  { key: "version", header: isFa ? "نسخه" : "Version", render: (playbook) => <span dir="ltr" className="font-mono">v{playbook.version ?? "—"}</span> },
+                  { key: "rules", header: isFa ? "قواعد" : "Rules", render: (playbook) => Array.isArray(playbook.rules) ? playbook.rules.length : "—", align: "right", narrowHide: true },
+                ]}
+                renderDetail={(playbook) => (
+                  <div className="space-y-2">
+                    <p dir="ltr" className="break-all font-mono text-xs text-muted-foreground">{playbook.rowId}</p>
+                    {Array.isArray(playbook.rules) && playbook.rules.length > 0 ? (
+                      <ul className="space-y-2">
+                        {playbook.rules.map((rule, index) => (
+                          <li key={rule.rule_id ?? `${playbook.rowId}-rule-${index}`} className="rounded border border-border-subtle bg-surface p-2 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span dir="ltr" className="font-mono font-semibold text-foreground">{rule.rule_id || (isFa ? "قاعده" : "Rule")}</span>
+                              <StatusBadge tone={rule.enabled === false ? "neutral" : "emerald"}>{rule.enabled === false ? (isFa ? "غیرفعال" : "Disabled") : (isFa ? "فعال" : "Enabled")}</StatusBadge>
+                            </div>
+                            {rule.description && <p className="mt-1 leading-relaxed text-muted-foreground">{rule.description}</p>}
+                            {rule.check && <p dir="ltr" className="mt-1 break-words font-mono text-muted-foreground">{rule.check}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-xs text-muted-foreground">{isFa ? "جزئیات قاعده گزارش نشده است." : "No rule details were reported."}</p>}
+                  </div>
+                )}
+                single
+              />
             )}
           </div>
         </div>
 
         <div className="min-h-0 space-y-3 md:col-span-3">
-          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Layers className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-                <span className="text-xs font-semibold text-foreground">
-                  {isFa ? selected.title.fa : selected.title.en}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <StatusBadge tone="neutral">{selected.version}</StatusBadge>
-                <StatusBadge tone={selectedLiveSkill ? "emerald" : "amber"}>
-                  {selectedLiveSkill ? (
-                    <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>
-                    {selectedLiveSkill
-                      ? isFa
-                        ? "SKILL.md زنده"
-                        : "LIVE SKILL.md"
-                      : isFa
-                        ? "تعریف پایه"
-                        : "BASE DEFINITION"}
-                  </span>
-                </StatusBadge>
-              </div>
-            </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-ink-secondary">
-              {selectedLiveSkill?.description ||
-                (isFa ? selected.summary.fa : selected.summary.en)}
-            </p>
-            <div dir="ltr" className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[10px] text-muted-foreground">
-              <span className="text-ink-secondary">{selected.skillName}</span>
-              {selectedLiveSkill && (
-                <>
-                  <span>· P{selectedLiveSkill.priority}</span>
-                  <span>· ~{selectedLiveSkill.estimated_tokens}t</span>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
-            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>{isFa ? "چک‌لیست بازبینی پیش از تحویل" : "Pre-Delivery Self-Review Checklist"}</span>
-            </div>
-            <ul className="space-y-1.5">
-              {selected.checklist.map((item, index) => (
-                <li key={index} className="flex items-start gap-2 text-[11px] text-ink-secondary">
-                  <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-primary/50 bg-primary/10 text-[9px] font-semibold text-primary tabular-nums">
-                    {index + 1}
-                  </span>
-                  <span className="leading-relaxed">{isFa ? item.fa : item.en}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
-            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-foreground">
-              <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>{isFa ? "دارایی‌های جعبه‌ابزار" : "Linked Toolbox Assets"}</span>
-            </div>
-            <div dir="ltr" className="flex flex-wrap gap-1.5">
-              {selected.assets.map((asset) => (
-                <span
-                  key={asset}
-                  className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-1 font-mono text-[10px] text-foreground"
-                >
-                  <Layers className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
-                  {asset}
-                </span>
-              ))}
-            </div>
-          </div>
-
           <div className="rounded-lg border border-border-subtle bg-canvas p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-medium text-foreground">
@@ -650,81 +569,58 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                   : "No patch proposals are awaiting owner approval."}
               </p>
             ) : (
-              <ul className="space-y-2">
-                {pendingPatches.map((proposal) => {
+              <ExpandableTable<PatchProposal>
+                data={pendingPatches}
+                caption={isFa ? "پیشنهادهای وصله در انتظار تأیید" : "Pending patch proposals"}
+                getRowId={(proposal) => String(proposal.proposal_id ?? proposal.id ?? "pending-proposal")}
+                rowLabel={(proposal) => `${proposal.playbook_id || "playbook"}, ${proposal.failure_reason || (isFa ? "پیشنهاد وصله" : "Patch proposal")}`}
+                columns={[
+                  { key: "proposal_id", header: isFa ? "شناسه" : "Proposal", render: (proposal) => <span dir="ltr" className="font-mono font-medium text-foreground">{proposal.proposal_id ?? proposal.id ?? "—"}</span> },
+                  { key: "playbook_id", header: isFa ? "کتابچه" : "Playbook", render: (proposal) => <span dir="ltr" className="font-mono text-xs">{proposal.playbook_id || "—"} · v{proposal.base_version ?? "—"}</span> },
+                  { key: "status", header: isFa ? "تأیید" : "Approval", render: (proposal) => <StatusBadge tone="amber">{proposal.approval_policy || "AZK-R15"}</StatusBadge>, narrowHide: true },
+                ]}
+                renderDetail={(proposal) => {
                   const proposalId = String(proposal.proposal_id ?? proposal.id ?? "");
                   const confirmed = Boolean(patchConfirmation[proposalId]);
                   const approving = approvingId === proposalId;
                   return (
-                    <li
-                      key={proposalId}
-                      className="rounded-lg border border-accent-warning/35 bg-accent-warning/10 p-2.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div dir="ltr" className="truncate font-mono text-[10px] font-semibold text-accent-warning">
-                            {proposalId || "—"}
-                          </div>
-                          <div dir="ltr" className="mt-0.5 truncate font-mono text-[9px] text-muted-foreground">
-                            {proposal.playbook_id || "playbook"} · v{proposal.base_version ?? 1}
-                          </div>
-                        </div>
-                        <StatusBadge tone="amber">
-                          <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          <span>{proposal.approval_policy || "AZK-R15"}</span>
-                        </StatusBadge>
-                      </div>
-                      {proposal.failure_reason && (
-                        <p className="mt-1.5 text-[10px] leading-relaxed text-foreground">
-                          {proposal.failure_reason}
-                        </p>
-                      )}
+                    <div className="space-y-3">
+                      {proposal.failure_reason && <p className="text-xs leading-relaxed text-foreground">{proposal.failure_reason}</p>}
                       {proposal.suggested_rule && (
-                        <div dir="ltr" className="mt-1.5 rounded border border-border-subtle bg-surface p-1.5 font-mono text-[9px] text-muted-foreground">
-                          <span className="font-semibold text-primary">{proposal.suggested_rule.rule_id || "rule"}</span>
-                          {proposal.suggested_rule.check ? ` · ${proposal.suggested_rule.check}` : ""}
-                          {proposal.suggested_rule.description ? ` — ${proposal.suggested_rule.description}` : ""}
+                        <div dir="ltr" className="space-y-1 rounded border border-border-subtle bg-surface p-3 font-mono text-xs">
+                          <div className="font-semibold text-primary">{proposal.suggested_rule.rule_id || "rule"}</div>
+                          {proposal.suggested_rule.check && <p className="break-words text-muted-foreground">{proposal.suggested_rule.check}</p>}
+                          {proposal.suggested_rule.description && <p className="break-words text-muted-foreground">{proposal.suggested_rule.description}</p>}
                         </div>
                       )}
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-[10px] text-foreground">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <label className="flex min-h-11 items-center gap-2 text-xs text-foreground">
                           <input
                             type="checkbox"
                             checked={confirmed}
-                            onChange={(event) =>
-                              setPatchConfirmation((previous) => ({
-                                ...previous,
-                                [proposalId]: event.target.checked,
-                              }))
-                            }
-                            className="h-3.5 w-3.5 rounded border border-border-strong bg-surface accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                            onChange={(event) => setPatchConfirmation((previous) => ({ ...previous, [proposalId]: event.target.checked }))}
+                            className="h-4 w-4 rounded border border-border-strong bg-surface accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                           />
-                          <span>
-                            {isFa
-                              ? "تأیید مالک را می‌پذیرم (AZK-R15)"
-                              : "I confirm explicit owner approval (AZK-R15)"}
-                          </span>
+                          <span>{isFa ? "تأیید صریح مالک (AZK-R15)" : "I confirm explicit owner approval (AZK-R15)"}</span>
                         </label>
-                        <ActionButton
-                          type="button"
-                          size="sm"
-                          variant="primary"
-                          onClick={() => void handleApprovePatch(proposalId)}
-                          disabled={!confirmed || approving || !proposalId}
-                          className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                        >
-                          {approving ? (
-                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                          )}
-                          <span>{isFa ? "تأیید وصله" : "Approve Patch"}</span>
-                        </ActionButton>
+                        <div className="flex items-center gap-2">
+                          <HoldToConfirm
+                            tone="accent"
+                            icon={approving ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                            label={isFa ? "برای تأیید وصله نگه دارید" : "Hold to approve patch"}
+                            holdingLabel={isFa ? "برای تأیید نگه دارید..." : "Keep holding to approve..."}
+                            doneLabel={isFa ? "تأیید فیزیکی کامل شد" : "Confirmation complete"}
+                            resetAfter={1200}
+                            disabled={!confirmed || approving || !proposalId}
+                            onConfirm={() => void handleApprovePatch(proposalId)}
+                          />
+                        </div>
                       </div>
-                    </li>
+                    </div>
                   );
-                })}
-              </ul>
+                }}
+                single
+              />
             )}
           </div>
 
@@ -762,20 +658,26 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                 placeholder={isFa ? "کتاب (اختیاری)" : "book (optional)"}
                 className="h-8 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-[10px] text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:w-36"
               />
-              <ActionButton
-                type="button"
-                size="sm"
-                onClick={() => void handleKiwixSearch()}
-                disabled={kiwixLoading || !kiwixQuery.trim()}
-                className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              >
-                {kiwixLoading ? (
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Search className="h-3 w-3" aria-hidden="true" />
-                )}
-                <span>{isFa ? "جستجو" : "Search"}</span>
-              </ActionButton>
+              <SplitButton
+                label={kiwixLoading ? (isFa ? "در حال جستجو" : "Searching") : (isFa ? "جستجوی Kiwix" : "Search Kiwix")}
+                icon={kiwixLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                primaryDisabled={kiwixLoading || !kiwixQuery.trim()}
+                groupLabel={isFa ? "اقدامات مستندات محلی" : "Local documentation actions"}
+                menuLabel={isFa ? "اقدامات بیشتر" : "More actions"}
+                items={[
+                  {
+                    id: "refresh-catalogs",
+                    label: isFa ? "بازخوانی رجیستری‌ها" : "Refresh registries",
+                    description: isFa ? "کتابچه‌ها، قواعد و پیشنهادهای زنده را دوباره بارگیری کنید." : "Reload live skills, playbooks, and patch proposals.",
+                    icon: <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />,
+                    disabled: loading,
+                  },
+                ]}
+                onPrimary={() => void handleKiwixSearch()}
+                onSelect={(item) => {
+                  if (item.id === "refresh-catalogs") void load();
+                }}
+              />
             </div>
             {kiwixError && (
               <div

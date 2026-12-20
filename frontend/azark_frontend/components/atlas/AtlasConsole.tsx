@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Table2,
   Upload,
@@ -11,7 +11,6 @@ import {
   Cpu,
   CheckCircle2,
   AlertTriangle,
-  FileSpreadsheet,
   Award,
   BookmarkPlus,
   Radio,
@@ -21,6 +20,7 @@ import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { useAzarkStreamControl } from "@/context/AzarkStreamContext";
 import { ActionButton, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
 import { DataStateBadge } from "@/components/ui/DataStateBadge";
+import { DataTable, type DataTableColumn } from "@/components/data-table";
 import {
   fetchAtlasDatasets,
   fetchAtlasExperimentDetail,
@@ -32,6 +32,7 @@ import {
   uploadAtlasDataset,
 } from "@/services/atlasApi";
 import { resumeOperatorTask } from "@/services/operatorApi";
+import { translateUiMessage } from "@/lib/ui/localeDictionary";
 import {
   AtlasDatasetItem,
   AtlasEngineMode,
@@ -89,6 +90,61 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingRunRef = useRef<PendingRunRef | null>(null);
+
+  const experimentColumns = useMemo<DataTableColumn<AtlasExperimentSummary>[]>(
+    () => [
+      {
+        key: "experiment_id",
+        header: isFa ? "شناسه آزمایش" : "Experiment",
+        width: "34%",
+        sortValue: (experiment) => experiment.experiment_id,
+        render: (experiment) => (
+          <button
+            type="button"
+            dir="ltr"
+            aria-pressed={selectedExpId === experiment.experiment_id}
+            aria-label={
+              isFa
+                ? `نمایش جزئیات آزمایش ${experiment.experiment_id}`
+                : `Inspect experiment ${experiment.experiment_id}`
+            }
+            onClick={() => setSelectedExpId(experiment.experiment_id)}
+            className="max-w-full truncate rounded text-start font-mono text-[11px] font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            {experiment.experiment_id}
+          </button>
+        ),
+      },
+      {
+        key: "dataset_path",
+        header: isFa ? "مجموعه‌داده" : "Dataset",
+        narrowHide: true,
+        sortValue: (experiment) => experiment.dataset_path,
+        render: (experiment) => (
+          <span dir="ltr" className="block truncate font-mono text-[10px] text-ink-secondary">
+            {experiment.dataset_path}
+          </span>
+        ),
+      },
+      {
+        key: "best_score",
+        header: isFa ? "امتیاز" : "Score",
+        align: "right",
+        numeric: true,
+        width: "5rem",
+        sortValue: (experiment) => experiment.best_score ?? Number.NEGATIVE_INFINITY,
+        render: (experiment) => (
+          <span dir="ltr" className="font-mono text-[10px] text-ink-secondary">
+            {typeof experiment.best_score === "number"
+              ? experiment.best_score.toFixed(4)
+              : translateUiMessage(experiment.status, isFa ? "fa" : "en")}
+          </span>
+        ),
+      },
+    ],
+    [isFa, selectedExpId]
+  );
+
   useEffect(() => {
     pendingRunRef.current = pendingRun;
   }, [pendingRun]);
@@ -874,35 +930,17 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
             {isFa ? "۳. تاریخچه آزمایش‌ها" : "3. Local Experiments"}
           </h3>
           {experiments.length > 0 ? (
-            <div className="max-h-80 space-y-2 overflow-y-auto p-1">
-              {experiments.map((exp) => {
-                const active = selectedExpId === exp.experiment_id;
-                return (
-                  <button
-                    key={exp.experiment_id}
-                    type="button"
-                    onClick={() => setSelectedExpId(exp.experiment_id)}
-                    className={`w-full cursor-pointer border p-3 text-start font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
-                      active
-                        ? "border-primary/55 bg-primary/10"
-                        : "border-border-subtle bg-surface-subtle hover:border-border-strong"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="truncate font-bold text-ink-primary">
-                        {exp.experiment_id}
-                      </span>
-                      <span dir="ltr" className="shrink-0 text-[10px] text-primary tabular-nums">
-                        {typeof exp.best_score === "number" ? exp.best_score.toFixed(4) : exp.status}
-                      </span>
-                    </div>
-                    <div dir="ltr" className="mt-1 truncate text-[10px] text-ink-muted">
-                      {exp.best_model || "--"} · {exp.dataset_path} ({exp.target_column})
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            <DataTable<AtlasExperimentSummary>
+              data={experiments}
+              columns={experimentColumns}
+              getRowId={(experiment) => experiment.experiment_id}
+              caption={isFa ? "تاریخچه آزمایش‌های اطلس" : "ATLAS experiment history"}
+              pageSize={5}
+              maxHeight={320}
+              selectable={false}
+              locale={isFa ? "fa" : "en"}
+              noun={isFa ? ["آزمایش", "آزمایش‌ها"] : ["experiment", "experiments"]}
+            />
           ) : (
             <div className="border border-dashed border-border-strong bg-surface-subtle p-6 text-center font-mono text-xs text-ink-muted">
               {isFa ? "هنوز آزمایشی تکمیل نشده است." : "No completed experiments yet."}

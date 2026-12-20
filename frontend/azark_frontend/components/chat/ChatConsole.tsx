@@ -47,6 +47,11 @@ import {
 const THREADS_STORAGE_KEY = "azark_chat_threads_v1";
 const HISTORY_THREAD_ID = "thread-operator-main";
 
+interface ChatConsoleProps {
+  inspectorOpenInCompactLayout?: boolean;
+  onCloseOperationalInspector?: () => void;
+}
+
 interface StoredChatThread {
   id: string;
   title: string;
@@ -130,7 +135,10 @@ function readStoredThreads(): StoredChatThread[] | null {
   return null;
 }
 
-export default function ChatConsole() {
+export default function ChatConsole({
+  inspectorOpenInCompactLayout = false,
+  onCloseOperationalInspector,
+}: ChatConsoleProps = {}) {
   const { status: streamStatus, subscribe } = useAzarkStreamControl();
   const locale = "en";
   const wsConnected = streamStatus === "CONNECTED";
@@ -138,7 +146,17 @@ export default function ChatConsole() {
   // Deterministic SSR initial state prevents React hydration mismatches
   const [threads, setThreads] = useState<StoredChatThread[]>(() => [createDefaultThread()]);
   const [activeThreadId, setActiveThreadId] = useState<string>(HISTORY_THREAD_ID);
-  const [showThreadSidebar, setShowThreadSidebar] = useState<boolean>(false);
+  const [threadRail, setThreadRail] = useState(() => ({
+    compactInspectorOpen: inspectorOpenInCompactLayout,
+    open: false,
+  }));
+  if (threadRail.compactInspectorOpen !== inspectorOpenInCompactLayout) {
+    setThreadRail((current) => ({
+      compactInspectorOpen: inspectorOpenInCompactLayout,
+      open: inspectorOpenInCompactLayout ? false : current.open,
+    }));
+  }
+  const showThreadSidebar = threadRail.open;
 
   const [isSending, setIsSending] = useState(false);
   const [liveSteps, setLiveSteps] = useState<LiveProgressStep[]>([]);
@@ -162,6 +180,12 @@ export default function ChatConsole() {
   const threadsRef = useRef<StoredChatThread[]>(threads);
   const queuedPromptsRef = useRef<Array<{ id: string; text: string }>>([]);
   const handleSendInstructionRef = useRef<(instructionText: string) => Promise<void>>(async () => {});
+
+  const handleToggleThreadSidebar = () => {
+    const nextOpen = !showThreadSidebar;
+    if (nextOpen && inspectorOpenInCompactLayout) onCloseOperationalInspector?.();
+    setThreadRail((current) => ({ ...current, open: nextOpen }));
+  };
 
   // Hydrate persisted client preferences & threads strictly after mount
   useEffect(() => {
@@ -825,7 +849,7 @@ export default function ChatConsole() {
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowThreadSidebar((v) => !v)}
+                onClick={handleToggleThreadSidebar}
                 title={showThreadSidebar ? "Hide conversation list" : "Show conversation list"}
                 aria-label={showThreadSidebar ? "Hide conversation list" : "Show conversation list"}
                 aria-expanded={showThreadSidebar}

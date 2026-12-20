@@ -20,7 +20,19 @@ import {
 } from "@/components/ui/sidebar";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 
-export type PrimarySidebarTab = "OVERVIEW" | "CHAT" | "SHELL" | "DAG" | "GRAPH" | "MODELS" | "ATLAS" | "MEMORY" | "SECURITY";
+export type PrimarySidebarTab =
+  | "OVERVIEW"
+  | "CHAT"
+  | "SHELL"
+  | "DAG"
+  | "GRAPH"
+  | "MODELS"
+  | "ATLAS"
+  | "MEMORY"
+  | "SECURITY"
+  | "CODE_SYNAPSE"
+  | "VAULT"
+  | "OFFLINE_SOURCES";
 
 export interface PrimarySidebarItem {
   id: PrimarySidebarTab;

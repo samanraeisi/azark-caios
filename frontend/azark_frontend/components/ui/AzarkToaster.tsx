@@ -14,14 +14,15 @@ export default function AzarkToaster() {
     <Toaster
       dir={isRtl ? "rtl" : "ltr"}
       position={isRtl ? "bottom-left" : "bottom-right"}
-      theme="dark"
+      theme="light"
       richColors
       closeButton
       toastOptions={{
         style: {
-          background: "#0D131A",
-          border: "1px solid #22313B",
-          color: "#E5EDF1",
+          background: "var(--popover)",
+          border: "1px solid var(--border-strong)",
+          color: "var(--popover-foreground)",
+          boxShadow: "var(--az-shadow-menu)",
           fontFamily: "var(--font-sans)",
         },
       }}

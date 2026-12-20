@@ -5,9 +5,7 @@ import { useAzarkStreamControl } from "@/context/AzarkStreamContext";
 import {
   Brain,
   Search,
-  HardDrive,
   Loader2,
-  X,
   ShieldCheck,
   RotateCcw,
   Layers,
@@ -32,13 +30,15 @@ import {
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import MemoryStatsBar from "./MemoryStatsBar";
 import MemoryInjector from "./MemoryInjector";
-import NomadVault from "./NomadVault";
 import { Button } from "@/components/ui/button";
 import { EmptyPlaceholder, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
 import { Input } from "@/components/ui/input";
+import { SearchCommand } from "@/components/search-command";
+import { SegmentedControl } from "@/components/segmented-control";
+import { ExpandableTable } from "@/components/expandable-table";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
 
-const DEFAULT_CTX_QUERY_FA = "معماری حافظه و گیت سیاست در سیستم‌عامل آذارک چطور کار می‌کند؟";
-const DEFAULT_CTX_QUERY_EN = "How do Tri-Hybrid Memory and PolicyGate work in AZARK OS?";
+type MemoryValidityFilter = "ALL" | "RECENT" | "PROMOTED" | "SUPERSEDED";
 
 function localizeMemoryType(type: string, isFa: boolean): string {
   if (!isFa) return type.replace(/_/g, " ");
@@ -124,7 +124,7 @@ export default function MemoryConsole() {
   const { locale } = useAzarkLocale();
   const isFa = locale === "fa";
 
-  const [subView, setSubView] = useState<"HYBRID" | "PROMOTIONS" | "RESOLVER" | "NOMAD">("HYBRID");
+  const [subView, setSubView] = useState<"HYBRID" | "PROMOTIONS" | "RESOLVER">("HYBRID");
   const [data, setData] = useState<MemoryOverviewResponse | null>(null);
   const [isLoadingOverview, setIsLoadingOverview] = useState<boolean>(true);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -133,7 +133,10 @@ export default function MemoryConsole() {
   const [hasSearched, setHasSearched] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
+  const [validityFilter, setValidityFilter] = useState<MemoryValidityFilter>("ALL");
+  const [recentCutoff, setRecentCutoff] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [promotionsError, setPromotionsError] = useState<string | null>(null);
   const searchActiveRef = useRef(false);
 
   const [promotions, setPromotions] = useState<MemoryPromotionRecord[]>([]);
@@ -144,35 +147,33 @@ export default function MemoryConsole() {
   const [isPromoting, setIsPromoting] = useState(false);
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
 
-  const [ctxQuery, setCtxQuery] = useState<string>(() =>
-    locale === "fa" ? DEFAULT_CTX_QUERY_FA : DEFAULT_CTX_QUERY_EN
-  );
+  const [ctxQuery, setCtxQuery] = useState("");
   const [ctxDepth, setCtxDepth] = useState<"L0" | "L1" | "L2">("L1");
   const [ctxResult, setCtxResult] = useState<ResolvedContextPackage | null>(null);
   const [isResolvingCtx, setIsResolvingCtx] = useState(false);
-
-  const [prevIsFa, setPrevIsFa] = useState(isFa);
-  if (isFa !== prevIsFa) {
-    setPrevIsFa(isFa);
-    setCtxQuery((prev) => {
-      if (prev === DEFAULT_CTX_QUERY_FA && !isFa) return DEFAULT_CTX_QUERY_EN;
-      if (prev === DEFAULT_CTX_QUERY_EN && isFa) return DEFAULT_CTX_QUERY_FA;
-      return prev;
-    });
-  }
-
+  const [ctxError, setCtxError] = useState<string | null>(null);
+  const [isSearchCommandOpen, setIsSearchCommandOpen] = useState(false);
   const loadData = useCallback(async () => {
     try {
-      const [res, promoList] = await Promise.all([
-        fetchMemoryOverview(),
-        fetchMemoryPromotions().catch(() => []),
-      ]);
+      const res = await fetchMemoryOverview();
       setData(res);
-      setPromotions(promoList);
       if (!searchActiveRef.current) {
         setMemories(Array.isArray(res.recent_memories) ? res.recent_memories : []);
       }
       setError(null);
+      try {
+        setPromotions(await fetchMemoryPromotions());
+        setPromotionsError(null);
+      } catch (promotionError) {
+        setPromotions([]);
+        setPromotionsError(
+          promotionError instanceof Error
+            ? promotionError.message
+            : isFa
+              ? "بارگذاری سوابق ارتقا ناموفق بود."
+              : "Failed to load promotion history."
+        );
+      }
     } catch (err: unknown) {
       setError(
         err instanceof Error
@@ -258,15 +259,16 @@ export default function MemoryConsole() {
     }
   };
 
-  const handleResolveContext = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!ctxQuery.trim() || isResolvingCtx) return;
+  const handleResolveContext = async (query: string) => {
+    if (!query.trim() || isResolvingCtx) return;
+    setCtxQuery(query.trim());
+    setCtxError(null);
     setIsResolvingCtx(true);
     try {
-      const pkg = await resolveProgressiveContext(ctxQuery.trim(), ctxDepth);
+      const pkg = await resolveProgressiveContext(query.trim(), ctxDepth);
       setCtxResult(pkg);
     } catch (err: unknown) {
-      setError(
+      setCtxError(
         err instanceof Error
           ? err.message
           : isFa
@@ -278,8 +280,8 @@ export default function MemoryConsole() {
     }
   };
 
-  const executeSearch = async () => {
-    const query = searchQuery.trim();
+  const executeSearch = async (rawQuery: string) => {
+    const query = rawQuery.trim();
     if (!query) {
       clearSearch();
       return;
@@ -308,9 +310,13 @@ export default function MemoryConsole() {
     }
   };
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    void executeSearch();
+  const handleDomainQuery = (query: string) => {
+    if (subView === "RESOLVER") {
+      void handleResolveContext(query);
+      return;
+    }
+    setSubView("HYBRID");
+    void executeSearch(query);
   };
 
   const clearSearch = () => {
@@ -321,74 +327,148 @@ export default function MemoryConsole() {
     setMemories(Array.isArray(data?.recent_memories) ? data.recent_memories : []);
   };
 
-  const filteredMemories = useMemo(
-    () => memories.filter((m) => activeFilter === "ALL" || m.type === activeFilter),
-    [memories, activeFilter]
-  );
+  const filteredMemories = useMemo(() => {
+    const promotedPointIds = new Set(
+      promotions
+        .filter((promotion) => promotion.status === "ACTIVE")
+        .map((promotion) => promotion.qdrant_point_id)
+    );
+    return memories.filter((memory) => {
+      if (activeFilter !== "ALL" && memory.type !== activeFilter) return false;
+      if (validityFilter === "RECENT") {
+        const updatedAt = Date.parse(memory.updatedAt);
+        return Number.isFinite(updatedAt) && updatedAt >= recentCutoff;
+      }
+      if (validityFilter === "PROMOTED") {
+        return promotedPointIds.has(memory.id);
+      }
+      if (validityFilter === "SUPERSEDED") return false;
+      return true;
+    });
+  }, [activeFilter, memories, promotions, recentCutoff, validityFilter]);
 
   const activePromotionsCount = useMemo(
     () => promotions.reduce((acc, p) => acc + (p.status === "ACTIVE" ? 1 : 0), 0),
     [promotions]
   );
 
+  const subViewOptions = [
+    { value: "HYBRID", label: isFa ? "حافظه سه‌گانه" : "Tri-Hybrid Memory", icon: <Brain className="h-3.5 w-3.5" /> },
+    { value: "PROMOTIONS", label: isFa ? `ارتقا و بازگردانی (${activePromotionsCount})` : `Promotions & Rollback (${activePromotionsCount})`, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+    { value: "RESOLVER", label: isFa ? "بازرس زمینه" : "Context Resolver", icon: <Layers className="h-3.5 w-3.5" /> },
+  ];
+
   return (
     <div className="h-full space-y-4 overflow-y-auto p-4 md:p-6">
-      {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
+        <SegmentedControl
+          options={subViewOptions}
+          value={subView}
+          onChange={(value) => setSubView(value as typeof subView)}
+          selectionRole="radio"
+          aria-label={isFa ? "نمای حافظه" : "Memory view"}
+          className="max-w-full"
+        />
+        {subView !== "PROMOTIONS" && (
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => setSubView("HYBRID")}
-            className={subView === "HYBRID" ? "border-cyan-accent/50 bg-cyan-accent/15 text-cyan-accent" : ""}
+            onClick={() => setIsSearchCommandOpen(true)}
+            className="min-h-11 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            <Brain className="h-3.5 w-3.5" />
-            <span>{isFa ? "حافظه سه‌گانه" : "Tri-Hybrid Memory"}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setSubView("PROMOTIONS")}
-            className={subView === "PROMOTIONS" ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300" : ""}
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <Search className="h-3.5 w-3.5" />
             <span>
-              {isFa
-                ? `ارتقا و بازگردانی (${activePromotionsCount})`
-                : `Promotions & Rollback (${activePromotionsCount})`}
+              {subView === "RESOLVER"
+                ? isFa ? "استخراج زمینه" : "Resolve Context"
+                : isFa ? "جستجو در حافظه" : "Search Memory"}
             </span>
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setSubView("RESOLVER")}
-            className={subView === "RESOLVER" ? "border-violet-400/50 bg-violet-500/15 text-violet-300" : ""}
-          >
-            <Layers className="h-3.5 w-3.5" />
-            <span>{isFa ? "بازرس زمینه لایه‌ای" : "Context Resolver L0/L1/L2"}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setSubView("NOMAD")}
-            className={subView === "NOMAD" ? "border-amber-400/50 bg-amber-500/15 text-amber-300" : ""}
-          >
-            <HardDrive className="h-3.5 w-3.5" />
-            <span>{isFa ? "خزانه اسناد آفلاین" : "Nomad & Kiwix Vault"}</span>
-          </Button>
-        </div>
+        )}
       </div>
 
       {error && <InlineAlert message={error} onRetry={loadData} />}
 
-      {subView === "NOMAD" && <NomadVault />}
+      <SearchCommand
+        open={isSearchCommandOpen}
+        onOpenChange={setIsSearchCommandOpen}
+        sections={[]}
+        hotkey={false}
+        locale={isFa ? "fa" : "en"}
+        placeholder={
+          subView === "RESOLVER"
+            ? isFa ? "پرسش برای استخراج زمینه..." : "Query to resolve operational context..."
+            : isFa ? "جستجو در حافظه ترکیبی..." : "Search hybrid memory..."
+        }
+        querySubmitLabel={
+          subView === "RESOLVER"
+            ? isFa ? "استخراج زمینه" : "Resolve context"
+              : isFa ? "جستجو در حافظه" : "Search memory"
+        }
+        isQuerySubmitting={isSearching || isResolvingCtx}
+        onQuerySubmit={handleDomainQuery}
+      >
+        {subView === "HYBRID" && (
+          <SegmentedControl
+            options={["ALL", "SEMANTIC_VECTOR", "KNOWLEDGE_GRAPH", "EPISODIC_FACT"].map((filter) => ({
+              value: filter,
+              label: localizeMemoryType(filter, isFa),
+            }))}
+            value={activeFilter}
+            onChange={setActiveFilter}
+            aria-label={isFa ? "فیلتر نوع حافظه" : "Memory type filter"}
+            fullWidth
+          />
+        )}
+        {subView === "RESOLVER" && (
+          <label className="flex items-center justify-between gap-3 text-xs text-foreground">
+            <span>{isFa ? "عمق استخراج" : "Resolution depth"}</span>
+            <select
+              value={ctxDepth}
+              onChange={(event) => setCtxDepth(event.target.value as "L0" | "L1" | "L2")}
+              className="min-h-11 rounded-md border border-border-strong bg-surface px-3 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              {(["L0", "L1", "L2"] as const).map((tier) => (
+                <option key={tier} value={tier}>{localizeDepthTier(tier, isFa)}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </SearchCommand>
+
+      {subView === "HYBRID" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-3 py-2">
+          <span className="text-xs font-medium text-foreground" title={isFa ? "اخیر: به‌روزرسانی‌شده در ۳۰ روز گذشته" : "Recent means updated within the last 30 days"}>
+            {isFa ? "فیلتر تازگی و اعتبار" : "Recency & validity"}
+          </span>
+          <SegmentedControl
+            options={[
+              { value: "ALL", label: isFa ? "همه" : "All" },
+              { value: "RECENT", label: isFa ? "اخیر" : "Recent" },
+              { value: "PROMOTED", label: isFa ? "ارتقایافته" : "Promoted" },
+              { value: "SUPERSEDED", label: isFa ? "منسوخ‌شده" : "Superseded" },
+            ]}
+            value={validityFilter}
+            onChange={(value) => {
+              const nextFilter = value as MemoryValidityFilter;
+              if (nextFilter === "RECENT") {
+                setRecentCutoff(Date.now() - 30 * 24 * 60 * 60 * 1000);
+              }
+              setValidityFilter(nextFilter);
+            }}
+            aria-label={isFa ? "فیلتر تازگی و اعتبار حافظه" : "Memory recency and validity filter"}
+            className="max-w-full"
+          />
+        </div>
+      )}
+
+      {subView === "HYBRID" && promotionsError && (
+        <InlineAlert message={promotionsError} />
+      )}
 
       {subView === "PROMOTIONS" && (
         <div className="space-y-4">
+          {promotionsError && <InlineAlert message={promotionsError} />}
           <SurfaceCard padding="md" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
@@ -487,68 +567,51 @@ export default function MemoryConsole() {
                 }
               />
             ) : (
-              promotions.map((item) => (
-                <SurfaceCard key={item.promotion_id} padding="md" className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 font-sans text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span dir="ltr" className="font-mono text-cyan-accent">
-                        {item.promotion_id}
-                      </span>
-                      <StatusBadge tone={item.status === "ACTIVE" ? "emerald" : "rose"}>
-                        {localizePromotionStatus(item.status, isFa)}
-                      </StatusBadge>
-                      <StatusBadge tone="neutral">
-                        {localizeSourceType(item.source_type, isFa)}
-                      </StatusBadge>
-                      <StatusBadge tone="neutral">
-                        {localizeSensitivity(item.sensitivity, isFa)}
-                      </StatusBadge>
+              <ExpandableTable<MemoryPromotionRecord>
+                data={promotions}
+                caption={isFa ? "سوابق ارتقای حافظه" : "Memory promotion history"}
+                getRowId={(item) => item.promotion_id}
+                rowLabel={(item) => `${item.subject}, ${localizePromotionStatus(item.status, isFa)}`}
+                columns={[
+                    { key: "subject", header: isFa ? "موضوع" : "Subject", render: (item) => <span className="font-medium text-foreground">{item.subject}</span> },
+                    { key: "status", header: isFa ? "وضعیت" : "Status", render: (item) => <StatusBadge tone={item.status === "ACTIVE" ? "emerald" : "neutral"}>{localizePromotionStatus(item.status, isFa)}</StatusBadge> },
+                    { key: "source_type", header: isFa ? "منبع" : "Source", render: (item) => localizeSourceType(item.source_type, isFa), narrowHide: true },
+                    { key: "promoted_at", header: isFa ? "زمان ارتقا" : "Promoted", render: (item) => <span dir="ltr" className="font-mono text-xs">{item.promoted_at}</span>, narrowHide: true },
+                ]}
+                renderDetail={(item) => (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge tone="neutral">{localizeSensitivity(item.sensitivity, isFa)}</StatusBadge>
+                        <span dir="ltr" className="font-mono text-xs text-muted-foreground">{item.promotion_id}</span>
+                      </div>
+                      <p dir="auto" className="whitespace-pre-wrap rounded border border-border-subtle bg-surface p-3 text-start text-sm text-foreground">
+                        {item.content}
+                      </p>
+                      <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted-foreground">
+                        <span>{isFa ? "شناسه نقطه: " : "Point ID: "}<span dir="ltr" className="font-mono">{item.qdrant_point_id}</span></span>
+                        <span>{isFa ? "مرجع منبع: " : "Source ref: "}<span dir="ltr" className="font-mono">{item.source_ref}</span></span>
+                        <span>{isFa ? "ارتقا توسط: " : "Promoted by: "}<span dir="auto">{item.promoted_by}</span></span>
+                        {item.rolled_back_at && <span>{isFa ? "زمان بازگردانی: " : "Rolled back: "}<span dir="ltr" className="font-mono">{item.rolled_back_at}</span></span>}
+                        {item.rollback_reason && <span>{isFa ? "دلیل بازگردانی: " : "Rollback reason: "}{item.rollback_reason}</span>}
+                      </div>
+                      {item.status === "ACTIVE" && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <HoldToConfirm
+                            tone="danger"
+                            icon={<RotateCcw className="h-4 w-4" />}
+                            label={isFa ? "برای بازگردانی نگه دارید" : "Hold to roll back"}
+                            holdingLabel={isFa ? "برای تأیید نگه دارید..." : "Keep holding to confirm..."}
+                            doneLabel={isFa ? "تأیید کامل شد" : "Confirmation complete"}
+                            resetAfter={1200}
+                            disabled={rollingBackId !== null}
+                            onConfirm={() => void handleRollback(item.promotion_id)}
+                          />
+                          {rollingBackId === item.promotion_id && <Loader2 className="h-4 w-4 animate-spin text-primary" aria-label={isFa ? "در حال بازگردانی" : "Rolling back"} />}
+                        </div>
+                      )}
                     </div>
-                    {item.status === "ACTIVE" && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={rollingBackId === item.promotion_id}
-                        onClick={() => void handleRollback(item.promotion_id)}
-                        className="border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                      >
-                        {rollingBackId === item.promotion_id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        )}
-                        <span>{isFa ? "بازگردانی" : "Rollback"}</span>
-                      </Button>
-                    )}
-                  </div>
-                  <h4 dir="auto" className="text-start text-sm font-semibold text-ink-primary">
-                    {item.subject}
-                  </h4>
-                  <p
-                    dir="auto"
-                    className="whitespace-pre-wrap rounded border border-border-subtle bg-canvas p-2.5 text-start text-xs text-ink-secondary"
-                  >
-                    {item.content}
-                  </p>
-                  <div className="flex flex-wrap justify-between gap-2 font-sans text-[10px] text-ink-muted">
-                    <span>
-                      {isFa ? "شناسه نقطه: " : "Point ID: "}
-                      <span dir="ltr" className="font-mono">{item.qdrant_point_id}</span>
-                    </span>
-                    <span>
-                      {isFa ? "زمان ارتقا: " : "Promoted: "}
-                      <span dir="ltr" className="font-mono">{item.promoted_at}</span>
-                    </span>
-                    {item.rolled_back_at && (
-                      <span className="text-rose-400">
-                        {isFa ? "زمان بازگردانی: " : "Rolled back: "}
-                        <span dir="ltr" className="font-mono">{item.rolled_back_at}</span>
-                      </span>
-                    )}
-                  </div>
-                </SurfaceCard>
-              ))
+                )}
+              />
             )}
           </div>
         </div>
@@ -556,111 +619,71 @@ export default function MemoryConsole() {
 
       {subView === "RESOLVER" && (
         <div className="space-y-4">
-          <SurfaceCard padding="md" className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
-                <Layers className="h-4 w-4 text-violet-400" />
-                {isFa
-                  ? "بازرس بارگذاری تدریجی زمینه (حافظه برداری، ساختار کد و آرشیو آفلاین)"
-                  : "Progressive Context Resolver (L0 / L1 / L2 + Provenance)"}
-              </h3>
-              <div className="flex items-center gap-1.5 font-sans text-xs">
-                {(["L0", "L1", "L2"] as const).map((tier) => (
-                  <button
-                    key={tier}
-                    type="button"
-                    onClick={() => setCtxDepth(tier)}
-                    className={`cursor-pointer rounded border px-2.5 py-1 ${
-                      ctxDepth === tier
-                        ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
-                        : "border-border-subtle text-ink-secondary"
-                    }`}
-                  >
-                    {localizeDepthTier(tier, isFa)}
-                  </button>
-                ))}
-              </div>
+          {ctxError && <InlineAlert message={ctxError} onRetry={() => void handleResolveContext(ctxQuery)} />}
+          {isResolvingCtx && (
+            <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-surface p-3 text-sm text-muted-foreground" role="status" aria-live="polite">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              <span>{isFa ? "در حال استخراج زمینه..." : "Resolving context..."}</span>
             </div>
-            <form onSubmit={handleResolveContext} className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                dir="auto"
-                value={ctxQuery}
-                onChange={(e) => setCtxQuery(e.target.value)}
-                placeholder={
-                  isFa
-                    ? "پرسش معماری یا فنی را وارد کنید..."
-                    : "Enter query to inspect resolved context..."
-                }
-                className="flex-1"
-              />
-              <Button type="submit" variant="outline" size="sm" disabled={isResolvingCtx}>
-                {isResolvingCtx ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Search className="h-3.5 w-3.5" />
-                )}
-                <span>{isFa ? "استخراج زمینه" : "Resolve Context"}</span>
-              </Button>
-            </form>
-          </SurfaceCard>
-
-          {ctxResult && (
-            <SurfaceCard padding="md" className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 font-sans text-xs">
+          )}
+          {ctxResult ? (
+            <SurfaceCard padding="md" className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {isFa ? "زمینه بازیابی‌شده" : "Resolved context"}
+                  </h3>
+                  <p dir="auto" className="mt-1 break-words text-xs text-muted-foreground">{ctxQuery}</p>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge tone={ctxResult.retrieval_status === "grounded" ? "emerald" : "neutral"}>
                     {localizeRetrievalStatus(ctxResult.retrieval_status, isFa)}
                   </StatusBadge>
                   <StatusBadge tone="neutral">
-                    {isFa
-                      ? `عمق: ${localizeDepthTier(ctxResult.depth, true)}`
-                      : `DEPTH: ${ctxResult.depth}`}
+                    {isFa ? `عمق: ${localizeDepthTier(ctxResult.depth, true)}` : `DEPTH: ${ctxResult.depth}`}
                   </StatusBadge>
-                  <span className="text-ink-secondary tabular-nums">
-                    {isFa
-                      ? `حدود ${ctxResult.estimated_tokens} توکن`
-                      : `~${ctxResult.estimated_tokens} tokens`}
-                  </span>
+                  <StatusBadge tone="neutral">
+                    {isFa ? `${ctxResult.estimated_tokens} توکن` : `${ctxResult.estimated_tokens} tokens`}
+                  </StatusBadge>
                 </div>
-                <span className="text-ink-muted tabular-nums">
-                  {isFa
-                    ? `${ctxResult.items.length} منبع استنادی`
-                    : `${ctxResult.items.length} provenance items`}
-                </span>
               </div>
-
-              <div className="space-y-2">
-                {ctxResult.items.map((it, idx) => (
-                  <div
-                    key={idx}
-                    className="space-y-1.5 rounded border border-border-subtle bg-canvas p-2.5 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 rounded bg-cyan-950/60 px-1.5 py-0.5 font-sans text-[10px] font-medium text-cyan-accent">
-                          {localizeSourceTier(it.source_tier, isFa)}
-                        </span>
-                        <span dir="ltr" className="truncate font-mono font-semibold text-cyan-accent">
-                          {it.source_id}
-                        </span>
+              {ctxResult.items.length ? (
+                <ExpandableTable<(typeof ctxResult.items)[number] & { rowId: string }>
+                  data={ctxResult.items.map((item, index) => ({ ...item, rowId: `${item.source_id}:${index}` }))}
+                  caption={isFa ? "منابع و منشأ زمینه" : "Context sources and provenance"}
+                  getRowId={(item) => item.rowId}
+                  rowLabel={(item) => `${item.title}, ${localizeSourceTier(item.source_tier, isFa)}`}
+                  columns={[
+                    { key: "title", header: isFa ? "منبع" : "Source", render: (item) => <span className="font-medium text-foreground">{item.title || localizeSourceTier(item.source_tier, isFa)}</span> },
+                    { key: "source_tier", header: isFa ? "لایه" : "Tier", render: (item) => localizeSourceTier(item.source_tier, isFa) },
+                    { key: "score", header: isFa ? "امتیاز" : "Score", render: (item) => <span className="tabular-nums">{(item.score * 100).toFixed(0)}%</span>, align: "right", narrowHide: true },
+                  ]}
+                  renderDetail={(item) => (
+                    <div className="space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StatusBadge tone="neutral">{localizeSensitivity(item.sensitivity, isFa)}</StatusBadge>
+                        <span dir="ltr" className="font-mono text-muted-foreground">{item.source_id}</span>
                       </div>
-                      <span className="shrink-0 font-sans text-emerald-400 tabular-nums">
-                        {isFa
-                          ? `امتیاز: ${(it.score * 100).toFixed(0)}٪`
-                          : `Score: ${(it.score * 100).toFixed(0)}%`}
-                      </span>
+                      <p dir="auto" className="whitespace-pre-wrap text-start leading-relaxed text-foreground">{item.excerpt}</p>
                     </div>
-                    <p
-                      dir="auto"
-                      className="whitespace-pre-wrap text-start font-mono text-xs text-ink-secondary"
-                    >
-                      {it.excerpt}
-                    </p>
-                  </div>
-                ))}
-              </div>
+                  )}
+                  single
+                />
+              ) : (
+                <EmptyPlaceholder
+                  icon={<Layers className="h-5 w-5" />}
+                  title={isFa ? "منشأ بازیابی‌شده‌ای موجود نیست" : "No context sources returned"}
+                  description={isFa ? "بسته زمینه وضعیت بازیابی را گزارش کرد اما موردی برای نمایش ندارد." : "The resolver returned no provenance records for this query."}
+                />
+              )}
             </SurfaceCard>
-          )}
+          ) : !isResolvingCtx ? (
+            <EmptyPlaceholder
+              icon={<Layers className="h-5 w-5" />}
+              title={isFa ? "زمینه‌ای استخراج نشده است" : "No context resolved"}
+              description={isFa ? "برای شروع، پرسش را از نوار جستجوی زمینه ارسال کنید." : "Submit a query from the context search command to inspect grounded sources."}
+            />
+          ) : null}
         </div>
       )}
 
@@ -693,76 +716,22 @@ export default function MemoryConsole() {
               </StatusBadge>
             </div>
 
-            <div className="azark-memory-filterbar flex flex-col justify-between gap-3 p-3 md:flex-row md:items-center">
-              <div
-                className="flex items-center gap-1.5 overflow-x-auto"
-                role="group"
-                aria-label={isFa ? "فیلتر منبع حافظه" : "Filter memory source"}
-              >
-                {["ALL", "SEMANTIC_VECTOR", "KNOWLEDGE_GRAPH", "EPISODIC_FACT"].map((filter) => (
-                  <Button
-                    key={filter}
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={activeFilter === filter}
-                    onClick={() => setActiveFilter(filter)}
-                    className={`azark-memory-filter-button ${activeFilter === filter ? "is-active" : ""}`}
-                  >
-                    {localizeMemoryType(filter, isFa)}
-                  </Button>
-                ))}
-              </div>
-
-              <form onSubmit={handleSearch} className="azark-memory-search-form flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <Search
-                    className="absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
-                    aria-hidden="true"
-                  />
-                  <Input
-                    type="search"
-                    dir="auto"
-                    aria-label={isFa ? "جستجو در حافظه ترکیبی" : "Search hybrid memory"}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={isFa ? "جستجو در حافظه..." : "Search memories..."}
-                    className="azark-memory-search ps-9"
-                  />
-                </div>
-                {searchQuery && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={clearSearch}
-                    aria-label={isFa ? "پاک کردن جستجو" : "Clear memory search"}
-                    title={isFa ? "پاک کردن جستجو" : "Clear search"}
-                    className="azark-memory-clear-search"
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                )}
-                <Button
-                  type="submit"
-                  variant="outline"
-                  size="sm"
-                  disabled={isSearching || !searchQuery.trim()}
-                  className="azark-memory-query"
-                >
-                  {isSearching ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Search className="h-3.5 w-3.5" />
-                  )}
-                  {isSearching ? (isFa ? "در حال جستجو" : "Searching") : isFa ? "جستجو" : "Search"}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+              <span className="text-xs text-muted-foreground">
+                {hasSearched
+                  ? isFa ? `آخرین پرسش: ${searchQuery}` : `Last query: ${searchQuery}`
+                  : isFa ? "نمایش حافظه‌های اخیر و زنده" : "Recent memory records"}
+              </span>
+              {hasSearched && (
+                <Button type="button" variant="ghost" size="sm" onClick={clearSearch} className="min-h-11">
+                  {isFa ? "پاک‌سازی نتایج" : "Clear results"}
                 </Button>
-              </form>
+              )}
             </div>
           </section>
 
           {searchError && (
-            <InlineAlert message={searchError} onRetry={executeSearch} className="azark-memory-error" />
+            <InlineAlert message={searchError} onRetry={() => void executeSearch(searchQuery)} className="azark-memory-error" />
           )}
 
           {isSearching ? (
@@ -782,7 +751,11 @@ export default function MemoryConsole() {
             <EmptyPlaceholder
               icon={<Brain className="h-5 w-5" />}
               title={
-                hasSearched
+                validityFilter === "SUPERSEDED"
+                  ? isFa
+                    ? "فراداده منسوخ‌شدن موجود نیست"
+                    : "No supersession metadata returned"
+                  : hasSearched
                   ? isFa
                     ? "نتیجه‌ای یافت نشد"
                     : "No matching knowledge"
@@ -794,49 +767,43 @@ export default function MemoryConsole() {
                       ? "تله‌متری حافظه در دسترس نیست"
                       : "Memory telemetry unavailable"
               }
+              description={
+                validityFilter === "SUPERSEDED"
+                  ? isFa
+                    ? "پاسخ فعلی حافظه زمان یا مرجع منسوخ‌شدن را ارائه نمی‌کند؛ هیچ رکوردی بر اساس حدس نمایش داده نمی‌شود."
+                    : "The current memory records expose no supersession or validity field, so this filter does not infer records."
+                  : undefined
+              }
               className="azark-memory-empty"
             />
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {filteredMemories.map((mem) => (
-                <SurfaceCard
-                  key={mem.id}
-                  padding="md"
-                  className="hud-panel rounded-md transition hover:border-cyan-accent/30"
-                >
-                  <div className="mb-2 flex items-center justify-between gap-2 font-sans text-[10px]">
-                    <StatusBadge tone="neutral" className="azark-memory-type">
-                      {localizeMemoryType(mem.type, isFa)}
-                      {mem.store ? ` · ${localizeMemoryStore(mem.store, isFa)}` : ""}
-                    </StatusBadge>
-                    <StatusBadge tone="emerald">
-                      {isFa
-                        ? `شباهت ${(mem.similarity * 100).toFixed(0)}٪`
-                        : `SIM ${(mem.similarity * 100).toFixed(0)}%`}
-                    </StatusBadge>
-                  </div>
-                  <h3 dir="auto" className="mb-1.5 text-start text-xs font-bold text-foreground">
-                    {mem.subject}
-                  </h3>
-                  <p
-                    dir="auto"
-                    className="rounded-sm border border-border-subtle bg-canvas p-2.5 text-start font-mono text-xs leading-relaxed text-ink-secondary"
-                  >
-                    {mem.content}
+            <ExpandableTable<MemoryItem>
+              data={filteredMemories}
+              caption={isFa ? "رکوردهای حافظه" : "Memory records"}
+              getRowId={(item) => item.id}
+              rowLabel={(item) => `${item.subject}, ${localizeMemoryType(item.type, isFa)}`}
+              columns={[
+                { key: "subject", header: isFa ? "موضوع" : "Subject", render: (item) => <span className="font-medium text-foreground">{item.subject}</span> },
+                { key: "type", header: isFa ? "نوع" : "Type", render: (item) => localizeMemoryType(item.type, isFa) },
+                { key: "store", header: isFa ? "مخزن" : "Store", render: (item) => localizeMemoryStore(item.store, isFa), narrowHide: true },
+                { key: "similarity", header: isFa ? "شباهت" : "Similarity", render: (item) => <span className="tabular-nums">{(item.similarity * 100).toFixed(0)}%</span>, align: "right", narrowHide: true },
+              ]}
+              renderDetail={(item) => (
+                <div className="space-y-3">
+                  <p dir="auto" className="whitespace-pre-wrap rounded border border-border-subtle bg-surface p-3 text-start text-sm leading-relaxed text-foreground">
+                    {item.content}
                   </p>
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-sans text-[10px] text-muted-foreground">
-                    <span className="truncate">
-                      {isFa ? "گره: " : "Node: "}
-                      <span dir="ltr" className="font-mono">{mem.id}</span>
-                    </span>
-                    <span>
-                      {isFa ? "به‌روزرسانی: " : "Updated: "}
-                      <span dir="ltr" className="font-mono">{mem.updatedAt}</span>
-                    </span>
+                  <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted-foreground">
+                    <span>{isFa ? "گره: " : "Node: "}<span dir="ltr" className="font-mono">{item.id}</span></span>
+                    <span>{isFa ? "نوع: " : "Type: "}<span>{localizeMemoryType(item.type, isFa)}</span></span>
+                    <span>{isFa ? "منبع: " : "Source store: "}<span>{localizeMemoryStore(item.store, isFa) || "—"}</span></span>
+                    <span>{isFa ? "به‌روزرسانی: " : "Updated: "}<span dir="ltr" className="font-mono">{item.updatedAt}</span></span>
+                    <span>{isFa ? "شباهت: " : "Similarity: "}<span className="tabular-nums">{(item.similarity * 100).toFixed(0)}%</span></span>
                   </div>
-                </SurfaceCard>
-              ))}
-            </div>
+                </div>
+              )}
+              single
+            />
           )}
 
           <MemoryStatsBar subsystems={data?.subsystems} />

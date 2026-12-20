@@ -9,7 +9,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any, Optional, Protocol
 from uuid import uuid4
@@ -17,6 +17,38 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger("AZARK.Memory.BiTemporalGraph")
+
+
+def _neo4j_value_to_native(value: Any) -> Any:
+    """Convert Neo4j temporal values recursively into Python-native UTC values."""
+    if isinstance(value, Mapping):
+        return {
+            key: _neo4j_value_to_native(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_neo4j_value_to_native(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_neo4j_value_to_native(item) for item in value)
+
+    to_native = getattr(value, "to_native", None)
+    if callable(to_native):
+        native = to_native()
+        if native is not value:
+            return _neo4j_value_to_native(native)
+
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    if isinstance(value, date):
+        return datetime.combine(value, time.min, tzinfo=UTC)
+    if isinstance(value, time):
+        anchored = datetime.combine(date(1970, 1, 1), value)
+        if anchored.tzinfo is None:
+            return anchored.replace(tzinfo=UTC)
+        return anchored.astimezone(UTC)
+    return value
 
 
 class BiTemporalFact(BaseModel):
@@ -209,7 +241,7 @@ class Neo4jFactBackend:
             values = record["fact"]
         if hasattr(values, "items"):
             values = dict(values.items())  # type: ignore[union-attr]
-        return BiTemporalFact.model_validate(values)
+        return BiTemporalFact.model_validate(_neo4j_value_to_native(values))
 
     def insert_fact(self, fact: BiTemporalFact) -> BiTemporalFact:
         if fact.trust_tier == "OWNER_VERIFIED":

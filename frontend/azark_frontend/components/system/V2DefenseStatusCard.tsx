@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { translateUiMessage } from "@/lib/ui/localeDictionary";
 import { bffFetch } from "@/lib/bff/clientFetch";
 import {
   defenseBadgeLabel,
@@ -43,22 +44,13 @@ function localizedPillarLabel(pillar: DefensePillarStatus, isFa: boolean): React
 }
 
 function localizedBadge(status: DefensePillarStatus["status"], isFa: boolean): string {
-  if (!isFa) return defenseBadgeLabel(status);
-  switch (status) {
-    case "active":
-      return "فعال";
-    case "dry-run":
-      return "اجرای آزمایشی";
-    case "degraded":
-      return "نیازمند بررسی";
-    case "unavailable":
-      return "در دسترس نیست";
-  }
+  return translateUiMessage(defenseBadgeLabel(status), isFa ? "fa" : "en");
 }
 
 function localizedDetail(pillar: DefensePillarStatus, isFa: boolean): ReactNode {
   if (!isFa) return pillar.detail;
-  if (pillar.detail === "Telemetry unavailable") return "تله‌متری در دسترس نیست";
+  const translatedDetail = translateUiMessage(pillar.detail, "fa");
+  if (translatedDetail !== pillar.detail) return translatedDetail;
 
   switch (pillar.id) {
     case "mcp_hash_pinning": {
@@ -146,6 +138,13 @@ export default function V2DefenseStatusCard() {
   const { locale } = useAzarkLocale();
   const isFa = locale === "fa";
   const [snapshot, setSnapshot] = useState<NormalizedDefenseStatus | null>(null);
+  const statusCounts = snapshot?.pillars.reduce<Record<DefensePillarStatus["status"], number>>(
+    (counts, pillar) => {
+      counts[pillar.status] += 1;
+      return counts;
+    },
+    { active: 0, "dry-run": 0, degraded: 0, unavailable: 0 }
+  );
 
   useEffect(() => {
     let active = true;
@@ -199,10 +198,10 @@ export default function V2DefenseStatusCard() {
 
       {!snapshot ? (
         <div role="status" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 7 }, (_, index) => (
+          {Array.from({ length: 4 }, (_, index) => (
             <div
               key={index}
-              className="h-14 animate-pulse rounded-lg border border-border-subtle bg-surface-elevated"
+              className="h-11 animate-pulse rounded-lg border border-border-subtle bg-surface-elevated"
             />
           ))}
           <span className="sr-only">
@@ -210,30 +209,57 @@ export default function V2DefenseStatusCard() {
           </span>
         </div>
       ) : (
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {snapshot.pillars.map((pillar) => (
-            <article
-              key={pillar.id}
-              className="min-w-0 rounded-lg border border-border-subtle bg-canvas px-2.5 py-2"
-            >
-              <div className="mb-1 flex items-start justify-between gap-2">
-                <h3 dir={isFa ? "rtl" : "ltr"} className="min-w-0 text-[11px] font-medium leading-4 text-ink-primary">
-                  {localizedPillarLabel(pillar, isFa)}
-                </h3>
+        <>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label={isFa ? "خلاصه وضعیت دفاعی" : "Defense status summary"}>
+            {(["active", "dry-run", "degraded", "unavailable"] as const).map((status) => (
+              <div
+                key={status}
+                className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border-subtle bg-canvas px-3 py-2"
+              >
                 <span
-                  className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] ${defenseBadgeTone(
-                    pillar.status
-                  )}`}
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${defenseBadgeTone(status)}`}
                 >
-                  {localizedBadge(pillar.status, isFa)}
+                  {localizedBadge(status, isFa)}
+                </span>
+                <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+                  {statusCounts?.[status] ?? 0}
                 </span>
               </div>
-              <p className="truncate font-mono text-[10px] text-ink-muted" title={isFa ? undefined : pillar.detail}>
-                {localizedDetail(pillar, isFa)}
-              </p>
-            </article>
-          ))}
-        </div>
+            ))}
+          </div>
+          <details className="mt-3 rounded-lg border border-border-subtle bg-surface">
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-3 px-3 text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+              <span>{isFa ? "نمایش جزئیات هفت ستون دفاعی" : "View all seven defense pillars"}</span>
+              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                {snapshot.pillars.length}
+              </span>
+            </summary>
+            <div className="grid gap-2 border-t border-border-subtle p-3 sm:grid-cols-2 xl:grid-cols-4">
+              {snapshot.pillars.map((pillar) => (
+                <article
+                  key={pillar.id}
+                  className="min-w-0 rounded-lg border border-border-subtle bg-canvas px-2.5 py-2"
+                >
+                  <div className="mb-1 flex items-start justify-between gap-2">
+                    <h3 dir={isFa ? "rtl" : "ltr"} className="min-w-0 text-[11px] font-medium leading-4 text-ink-primary">
+                      {localizedPillarLabel(pillar, isFa)}
+                    </h3>
+                    <span
+                      className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] ${defenseBadgeTone(
+                        pillar.status
+                      )}`}
+                    >
+                      {localizedBadge(pillar.status, isFa)}
+                    </span>
+                  </div>
+                  <p className="truncate font-mono text-[10px] text-ink-muted" title={isFa ? undefined : pillar.detail}>
+                    {localizedDetail(pillar, isFa)}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </details>
+        </>
       )}
     </section>
   );

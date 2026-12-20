@@ -9,213 +9,379 @@ export interface CommandItem {
   keywords?: string;
   shortcut?: string;
 }
+
 export interface CommandSection {
   id: string;
   heading: string;
   items: CommandItem[];
 }
 
-/** Subsequence fuzzy score with bonuses for word starts and runs. Returns null when it does not match. */
-export function fuzzyScore(query: string, text: string): { score: number; idx: number[] } | null {
-  const q = query.toLowerCase().replace(/\s+/g, "");
-  const t = text.toLowerCase();
-  if (!q) return { score: 0, idx: [] };
-  // exact substring wins
-  const sub = t.indexOf(query.toLowerCase().trim());
-  if (sub >= 0) return { score: 100 - sub + query.length, idx: Array.from({ length: query.trim().length }, (_, i) => sub + i) };
-  let ti = 0;
-  let score = 0;
-  let run = 0;
-  const idx: number[] = [];
-  for (const ch of q) {
-    const f = t.indexOf(ch, ti);
-    if (f < 0) return null;
-    const start = f === 0 || /[\s\-_/.#]/.test(t[f - 1]);
-    run = f === ti && idx.length ? run + 1 : 0;
-    score += 1 + (start ? 6 : 0) + run * 3 - Math.min(f - ti, 6) * 0.2;
-    idx.push(f);
-    ti = f + 1;
-  }
-  return { score, idx };
-}
-
-function Hl({ text, idx }: { text: string; idx: number[] }) {
-  if (!idx.length) return <>{text}</>;
-  const set = new Set(idx);
-  const out: ReactNode[] = [];
-  let buf = "";
-  let on = false;
-  for (let i = 0; i < text.length; i++) {
-    const m = set.has(i);
-    if (m !== on && buf) {
-      out.push(on ? <mark key={i}>{buf}</mark> : buf);
-      buf = "";
-    }
-    on = m;
-    buf += text[i];
-  }
-  if (buf) out.push(on ? <mark key="end">{buf}</mark> : buf);
-  return <>{out}</>;
-}
-
 export interface SearchCommandProps {
   open: boolean;
-  onOpenChange: (o: boolean) => void;
+  onOpenChange: (open: boolean) => void;
   sections: CommandSection[];
   recent?: string[];
   onSelect?: (item: CommandItem, section: CommandSection) => void;
+  onQuerySubmit?: (query: string) => void;
+  onQueryChange?: (query: string) => void;
+  querySubmitLabel?: string;
+  isQuerySubmitting?: boolean;
+  keepOpenOnQuerySubmit?: boolean;
+  children?: ReactNode;
   placeholder?: string;
   hotkey?: boolean;
   theme?: "light" | "dark";
+  locale?: "en" | "fa";
   className?: string;
 }
 
-export function SearchCommand({ open, onOpenChange, sections, recent = [], onSelect, placeholder = "Search or run a command…", hotkey = true, theme, className }: SearchCommandProps) {
-  const uid = useId();
-  const [q, setQ] = useState("");
-  const [cur, setCur] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  const opener = useRef<Element | null>(null);
-  const [mouse, setMouse] = useState(false);
+function fuzzyScore(query: string, text: string): { score: number; indices: number[] } | null {
+  const normalizedQuery = query.toLowerCase().replace(/\s+/g, "");
+  const normalizedText = text.toLowerCase();
+  if (!normalizedQuery) return { score: 0, indices: [] };
+
+  const substringIndex = normalizedText.indexOf(query.toLowerCase().trim());
+  if (substringIndex >= 0) {
+    return {
+      score: 100 - substringIndex + query.length,
+      indices: Array.from({ length: query.trim().length }, (_, index) => substringIndex + index),
+    };
+  }
+
+  let textIndex = 0;
+  let score = 0;
+  let run = 0;
+  const indices: number[] = [];
+  for (const character of normalizedQuery) {
+    const foundIndex = normalizedText.indexOf(character, textIndex);
+    if (foundIndex < 0) return null;
+    const atWordStart = foundIndex === 0 || /[\s\-_/.#]/.test(normalizedText[foundIndex - 1]);
+    run = foundIndex === textIndex && indices.length ? run + 1 : 0;
+    score += 1 + (atWordStart ? 6 : 0) + run * 3 - Math.min(foundIndex - textIndex, 6) * 0.2;
+    indices.push(foundIndex);
+    textIndex = foundIndex + 1;
+  }
+  return { score, indices };
+}
+
+function Highlight({ text, indices }: { text: string; indices: number[] }) {
+  if (!indices.length) return <>{text}</>;
+  const matched = new Set(indices);
+  const fragments: ReactNode[] = [];
+  let buffer = "";
+  let isMatched = false;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const nextMatched = matched.has(index);
+    if (nextMatched !== isMatched && buffer) {
+      fragments.push(isMatched ? <mark key={index}>{buffer}</mark> : buffer);
+      buffer = "";
+    }
+    isMatched = nextMatched;
+    buffer += text[index];
+  }
+  if (buffer) fragments.push(isMatched ? <mark key="end">{buffer}</mark> : buffer);
+  return <>{fragments}</>;
+}
+
+export function SearchCommand({
+  open,
+  onOpenChange,
+  sections,
+  recent = [],
+  onSelect,
+  onQuerySubmit,
+  onQueryChange,
+  querySubmitLabel,
+  isQuerySubmitting = false,
+  keepOpenOnQuerySubmit = false,
+  children,
+  placeholder,
+  hotkey = true,
+  theme,
+  locale = "en",
+  className,
+}: SearchCommandProps) {
+  const id = useId();
+  const isFa = locale === "fa";
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const [mouseActive, setMouseActive] = useState(false);
+
+  const requestOpenChange = useCallback((nextOpen: boolean) => {
+    setQuery("");
+    setActiveIndex(0);
+    onQueryChange?.("");
+    onOpenChange(nextOpen);
+  }, [onOpenChange, onQueryChange]);
+
+  const submitQuery = useCallback(() => {
+    const normalizedQuery = query.trim();
+    if (!normalizedQuery || !onQuerySubmit || isQuerySubmitting) return;
+    onQuerySubmit(normalizedQuery);
+    if (!keepOpenOnQuerySubmit) requestOpenChange(false);
+  }, [isQuerySubmitting, keepOpenOnQuerySubmit, onQuerySubmit, query, requestOpenChange]);
 
   useEffect(() => {
     if (!hotkey) return;
-    const on = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        onOpenChange(!open);
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        requestOpenChange(!open);
       }
     };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [hotkey, open, onOpenChange]);
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [hotkey, open, requestOpenChange]);
 
   useEffect(() => {
     if (open) {
-      opener.current = document.activeElement;
-      setQ("");
-      setCur(0);
-      const t = window.setTimeout(() => input.current?.focus(), 20);
-      return () => window.clearTimeout(t);
+      openerRef.current = document.activeElement as HTMLElement | null;
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+      return () => window.clearTimeout(timer);
     }
-    (opener.current as HTMLElement | null)?.focus?.();
+    openerRef.current?.focus?.();
   }, [open]);
 
   const groups = useMemo(() => {
-    const all = sections.flatMap((s) => s.items.map((i) => ({ i, s })));
-    if (!q.trim()) {
-      const rec = recent.map((id) => all.find((x) => x.i.id === id)).filter(Boolean) as typeof all;
-      const out: { section: CommandSection; heading: string; rows: { item: CommandItem; idx: number[] }[] }[] = [];
-      if (rec.length) out.push({ section: rec[0].s, heading: "Recent", rows: rec.map((x) => ({ item: x.i, idx: [] })) });
-      sections.forEach((s) => s.items.some((i) => !recent.includes(i.id)) && out.push({ section: s, heading: s.heading, rows: s.items.filter((i) => !recent.includes(i.id)).slice(0, 4).map((i) => ({ item: i, idx: [] })) }));
-      return out;
+    const allItems = sections.flatMap((section) =>
+      section.items.map((item) => ({ item, section }))
+    );
+    if (!query.trim()) {
+      const recentItems = recent
+        .map((itemId) => allItems.find(({ item }) => item.id === itemId))
+        .filter((entry): entry is (typeof allItems)[number] => Boolean(entry));
+      const result = recentItems.length
+        ? [{ section: recentItems[0].section, heading: isFa ? "اخیر" : "Recent", rows: recentItems.map(({ item }) => ({ item, indices: [] as number[] })) }]
+        : [];
+      sections.forEach((section) => {
+        const remaining = section.items
+          .filter((item) => !recent.includes(item.id))
+          .slice(0, 4)
+          .map((item) => ({ item, indices: [] as number[] }));
+        if (remaining.length) result.push({ section, heading: section.heading, rows: remaining });
+      });
+      return result;
     }
-    return sections
-      .map((s) => {
-        const rows = s.items
-          .map((item) => {
-            const a = fuzzyScore(q, item.label);
-            const b = a ? null : fuzzyScore(q, `${item.keywords ?? ""} ${item.hint ?? ""}`);
-            if (!a && !b) return null;
-            return { item, idx: a?.idx ?? [], score: a ? a.score + 20 : (b?.score ?? 0) };
-          })
-          .filter(Boolean) as { item: CommandItem; idx: number[]; score: number }[];
-        rows.sort((x, y) => y.score - x.score);
-        return { section: s, heading: s.heading, rows, top: rows[0]?.score ?? -1 };
-      })
-      .filter((g) => g.rows.length)
-      .sort((a, b) => (b as { top: number }).top - (a as { top: number }).top);
-  }, [q, sections, recent]);
 
-  const flat = groups.flatMap((g) => g.rows.map((r) => ({ ...r, section: g.section })));
-  useEffect(() => setCur(0), [q]);
+    return sections
+      .map((section) => {
+        const rows = section.items
+          .map((item) => {
+            const labelMatch = fuzzyScore(query, item.label);
+            const detailMatch = labelMatch
+              ? null
+              : fuzzyScore(query, `${item.keywords ?? ""} ${item.hint ?? ""}`);
+            if (!labelMatch && !detailMatch) return null;
+            return {
+              item,
+              indices: labelMatch?.indices ?? [],
+              score: labelMatch ? labelMatch.score + 20 : (detailMatch?.score ?? 0),
+            };
+          })
+          .filter((row): row is NonNullable<typeof row> => row !== null)
+          .sort((a, b) => b.score - a.score);
+        return { section, heading: section.heading, rows };
+      })
+      .filter((group) => group.rows.length > 0);
+  }, [isFa, query, recent, sections]);
+
+  const flat = useMemo(
+    () => groups.flatMap((group) => group.rows.map((row) => ({ ...row, section: group.section }))),
+    [groups]
+  );
+  const activeItemIndex = Math.min(activeIndex, Math.max(flat.length - 1, 0));
+
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>(`[data-i="${cur}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [cur]);
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-index="${activeItemIndex}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [activeItemIndex]);
 
   const run = useCallback(
-    (n: number) => {
-      const r = flat[n];
-      if (!r) return;
-      onSelect?.(r.item, r.section);
-      onOpenChange(false);
+    (index: number) => {
+      const selected = flat[index];
+      if (!selected) return;
+      onSelect?.(selected.item, selected.section);
+      requestOpenChange(false);
     },
-    [flat, onSelect, onOpenChange],
+    [flat, onSelect, requestOpenChange]
   );
 
-  const onKey = (e: React.KeyboardEvent) => {
-    setMouse(false);
-    if (e.key === "ArrowDown") (e.preventDefault(), setCur((c) => (c + 1) % Math.max(flat.length, 1)));
-    else if (e.key === "ArrowUp") (e.preventDefault(), setCur((c) => (c - 1 + flat.length) % Math.max(flat.length, 1)));
-    else if (e.key === "Home") (e.preventDefault(), setCur(0));
-    else if (e.key === "End") (e.preventDefault(), setCur(flat.length - 1));
-    else if (e.key === "Enter") (e.preventDefault(), run(cur));
-    else if (e.key === "Escape") (e.preventDefault(), onOpenChange(false));
-    else if (e.key === "Tab") e.preventDefault(); // keep focus in the palette
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    setMouseActive(false);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      requestOpenChange(false);
+      return;
+    }
+    if (event.key === "Tab") {
+      const focusable = Array.from(
+        event.currentTarget.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
+        )
+      ).filter((element) => element.offsetParent !== null);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        inputRef.current?.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    }
+    if (event.target !== inputRef.current) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => (index + 1) % Math.max(flat.length, 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => (index - 1 + flat.length) % Math.max(flat.length, 1));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActiveIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActiveIndex(Math.max(0, flat.length - 1));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (flat.length === 0 && query.trim() && onQuerySubmit) {
+        submitQuery();
+      } else {
+        run(activeItemIndex);
+      }
+    }
   };
 
-  if (!open) return <style>{css}</style>;
+  if (!open) return <style>{styles}</style>;
 
-  let n = -1;
+  let rowIndex = -1;
+  const activeOptionId = flat.length ? `${id}-option-${activeItemIndex}` : undefined;
   return (
-    <div className={`fd-cmd${className ? " " + className : ""}`} data-fd-theme={theme}>
-      <style>{css}</style>
-      <div className="fd-cmd-scrim" onMouseDown={() => onOpenChange(false)} />
-      <div className="fd-cmd-panel" role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={onKey}>
-        <div className="fd-cmd-top">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+    <div className={`fd-search-command${className ? ` ${className}` : ""}`} dir={isFa ? "rtl" : "ltr"} data-theme={theme}>
+      <style>{styles}</style>
+      <button
+        type="button"
+        className="fd-search-command-scrim"
+        onClick={() => requestOpenChange(false)}
+        aria-label={isFa ? "بستن جستجو" : "Close search"}
+      />
+      <section
+        className="fd-search-command-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={isFa ? "جستجو و اجرای فرمان" : "Search and run a command"}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="fd-search-command-field">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
           <input
-            ref={input}
+            ref={inputRef}
             role="combobox"
             aria-expanded="true"
-            aria-controls={`${uid}-list`}
-            aria-activedescendant={flat.length ? `${uid}-o${cur}` : undefined}
+            aria-controls={`${id}-list`}
+            aria-activedescendant={activeOptionId}
             aria-autocomplete="list"
             autoComplete="off"
             spellCheck={false}
-            placeholder={placeholder}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+            placeholder={placeholder ?? (isFa ? "جستجو یا اجرای فرمان…" : "Search or run a command…")}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(0);
+              onQueryChange?.(event.target.value);
+            }}
           />
-          {q && <button type="button" className="fd-cmd-clear" aria-label="Clear search" onClick={() => { setQ(""); input.current?.focus(); }}>Clear</button>}
-          <kbd>esc</kbd>
+          {query && (
+            <button
+              type="button"
+              className="fd-search-command-clear"
+              aria-label={isFa ? "پاک کردن جستجو" : "Clear search"}
+              onClick={() => {
+                setQuery("");
+                setActiveIndex(0);
+                onQueryChange?.("");
+                inputRef.current?.focus();
+              }}
+            >
+              {isFa ? "پاک کردن" : "Clear"}
+            </button>
+          )}
+          <kbd>Esc</kbd>
         </div>
 
-        <div ref={list} id={`${uid}-list`} className="fd-cmd-list" role="listbox" aria-label="Results" onMouseMove={() => !mouse && setMouse(true)}>
+        {children && (
+          <div className="fd-search-command-content" role="region" aria-label={isFa ? "فیلتر و جزئیات جستجو" : "Search filters and details"}>
+            {children}
+          </div>
+        )}
+
+        {onQuerySubmit && query.trim() && (
+          <div className="fd-search-command-submit-row">
+            <button
+              type="button"
+              className="fd-search-command-submit"
+              onClick={submitQuery}
+              disabled={isQuerySubmitting}
+            >
+              <span>{isQuerySubmitting ? (isFa ? "در حال جستجو..." : "Searching...") : querySubmitLabel ?? (isFa ? "جستجو در این منبع" : "Search this source")}</span>
+              <span className="fd-search-command-submit-query" dir="auto">{query.trim()}</span>
+            </button>
+          </div>
+        )}
+
+        <div
+          ref={listRef}
+          id={`${id}-list`}
+          className="fd-search-command-list"
+          role="listbox"
+          aria-label={isFa ? "نتایج" : "Results"}
+          onMouseMove={() => !mouseActive && setMouseActive(true)}
+        >
           {flat.length === 0 ? (
-            <div className="fd-cmd-empty">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5M8.5 11h5" /></svg>
-              <p>No results for “{q}”</p>
-              <span>Try a shipment ID, warehouse code or action.</span>
+            <div className="fd-search-command-empty">
+              <p>{query.trim() ? (isFa ? `نتیجه‌ای برای «${query}» یافت نشد.` : `No command matches “${query}”.`) : (isFa ? "برای شروع تایپ کنید." : "Type to search.")}</p>
+              {query.trim() && <span>{isFa ? "عبارت دیگری را جستجو کنید." : "Try another search term."}</span>}
             </div>
           ) : (
-            groups.map((g) => (
-              <div key={g.heading + g.section.id} role="group" aria-label={g.heading} className="fd-cmd-group">
-                <div className="fd-cmd-head" aria-hidden="true">{g.heading}</div>
-                {g.rows.map((r) => {
-                  n++;
-                  const i = n;
+            groups.map((group) => (
+              <div key={`${group.heading}-${group.section.id}`} role="group" aria-label={group.heading}>
+                <h3 className="fd-search-command-heading">{group.heading}</h3>
+                {group.rows.map((row) => {
+                  rowIndex += 1;
+                  const index = rowIndex;
                   return (
-                    <div
-                      key={r.item.id + g.heading}
-                      id={`${uid}-o${i}`}
+                    <button
+                      key={`${row.item.id}-${group.heading}`}
+                      id={`${id}-option-${index}`}
+                      type="button"
                       role="option"
-                      aria-selected={i === cur}
-                      data-i={i}
-                      className="fd-cmd-item"
-                      data-active={i === cur || undefined}
-                      onMouseMove={() => mouse && setCur(i)}
-                      onClick={() => run(i)}
+                      aria-selected={index === activeItemIndex}
+                      data-index={index}
+                      className="fd-search-command-option"
+                      onMouseMove={() => mouseActive && setActiveIndex(index)}
+                      onClick={() => run(index)}
                     >
-                      <span className="fd-cmd-ic">{r.item.icon}</span>
-                      <span className="fd-cmd-txt">
-                        <span className="fd-cmd-label"><Hl text={r.item.label} idx={r.idx} /></span>
-                        {r.item.hint && <span className="fd-cmd-hint">{r.item.hint}</span>}
+                      <span className="fd-search-command-icon" aria-hidden="true">{row.item.icon}</span>
+                      <span className="fd-search-command-copy">
+                        <span className="fd-search-command-label">
+                          <Highlight text={row.item.label} indices={row.indices} />
+                        </span>
+                        {row.item.hint && <span className="fd-search-command-hint">{row.item.hint}</span>}
                       </span>
-                      {r.item.shortcut && <kbd>{r.item.shortcut}</kbd>}
-                      <svg className="fd-cmd-enter" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 5v7a3 3 0 0 1-3 3H5M9 11l-4 4 4 4" /></svg>
-                    </div>
+                      {row.item.shortcut && <kbd>{row.item.shortcut}</kbd>}
+                    </button>
                   );
                 })}
               </div>
@@ -223,157 +389,185 @@ export function SearchCommand({ open, onOpenChange, sections, recent = [], onSel
           )}
         </div>
 
-        <div className="fd-cmd-foot" aria-hidden="true">
-          <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
-          <span><kbd>↵</kbd> select</span>
-          <span><kbd>esc</kbd> close</span>
-          <b>{flat.length} {flat.length === 1 ? "result" : "results"}</b>
-        </div>
-        <span className="fd-cmd-sr" role="status" aria-live="polite">{flat.length} results</span>
-      </div>
+        <footer className="fd-search-command-footer" aria-hidden="true">
+          <span><kbd>↑</kbd><kbd>↓</kbd> {isFa ? "حرکت" : "navigate"}</span>
+          <span><kbd>↵</kbd> {flat.length === 0 && onQuerySubmit && query.trim() ? (isFa ? "جستجو" : "search") : (isFa ? "انتخاب" : "select")}</span>
+          <span><kbd>Esc</kbd> {isFa ? "بستن" : "close"}</span>
+          <b>{isFa ? `${flat.length} نتیجه` : `${flat.length} ${flat.length === 1 ? "result" : "results"}`}</b>
+        </footer>
+        <span className="fd-search-command-sr" role="status" aria-live="polite">
+          {isFa ? `${flat.length} نتیجه` : `${flat.length} results`}
+        </span>
+      </section>
     </div>
   );
 }
 
-const css = `
-:where(.fd-cmd,.fd-cmd *){box-sizing:border-box;margin:0;padding:0;font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none;list-style:none}
-:where(.fd-cmd,.fd-cmd *)::before,:where(.fd-cmd,.fd-cmd *)::after{box-sizing:border-box}
-:where(.fd-cmd svg){display:block;flex-shrink:0}
-:where(.fd-cmd button,.fd-cmd input){appearance:none;-webkit-appearance:none;background:none;border:0;border-radius:0;outline:0}
-.fd-cmd{
-  --fd-ease-out:cubic-bezier(.22,1,.36,1);--fd-spring:cubic-bezier(.34,1.56,.64,1);--fd-dur-1:120ms;--fd-dur-2:240ms;--fd-dur-3:420ms;
-  --c-bg:rgba(255,255,255,.92);--c-solid:#fff;--c-fg:#0B0B0F;--c-mut:#6B6B76;--c-line:rgba(11,11,15,.08);--c-hover:rgba(11,11,15,.05);--c-active:rgba(0,122,255,.1);--c-accent:#007AFF;--c-mark:#0058C7;--c-kbd:rgba(11,11,15,.06);
-  position:fixed;inset:0;z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:min(14vh,120px) 16px 16px;
-  font:400 15px/1.4 ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,sans-serif;letter-spacing:-.005em;color:var(--c-fg);
+const styles = `
+.fd-search-command, .fd-search-command * { box-sizing: border-box; }
+.fd-search-command {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 7.5rem) 1rem 1rem;
+  color: var(--foreground);
+  font: 400 0.9375rem/1.4 var(--font-sans, ui-sans-serif, sans-serif);
 }
-[data-fd-theme="dark"].fd-cmd,.fd-cmd[data-fd-theme="dark"]{--c-bg:rgba(24,24,30,.86);--c-solid:#18181E;--c-fg:#F5F5F7;--c-mut:#9A9AA6;--c-line:rgba(255,255,255,.09);--c-hover:rgba(255,255,255,.06);--c-active:rgba(10,132,255,.22);--c-accent:#0A84FF;--c-mark:#6CB4FF;--c-kbd:rgba(255,255,255,.1)}
-.fd-cmd-scrim{position:absolute;inset:0;background:rgba(11,11,15,.35);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);animation:fd-cmd-fade var(--fd-dur-2) var(--fd-ease-out)}
-.fd-cmd-panel{position:relative;display:flex;flex-direction:column;width:100%;max-width:640px;max-height:min(560px,calc(100vh - 140px));border-radius:20px;overflow:hidden;
-  background:var(--c-bg);-webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6);
-  box-shadow:0 0 0 1px var(--c-line),0 1px 0 rgba(255,255,255,.1) inset,0 4px 8px rgba(0,0,0,.06),0 40px 80px -20px rgba(0,0,0,.45);animation:fd-cmd-in var(--fd-dur-3) var(--fd-spring)}
-.fd-cmd-top{flex:none;display:flex;align-items:center;gap:12px;padding:0 16px;height:60px;border-bottom:1px solid var(--c-line);color:var(--c-mut)}
-.fd-cmd-top input{flex:1;min-width:0;height:100%;color:var(--c-fg);font-family:inherit;font-size:17px;letter-spacing:-.01em;caret-color:var(--c-accent)}
-.fd-cmd-top input::placeholder{color:var(--c-mut);opacity:.8}
-.fd-cmd-clear{cursor:pointer;height:24px;padding:0 8px;border-radius:6px;font-family:inherit;font-size:12px;font-weight:500;color:var(--c-mut)}.fd-cmd-clear:hover{background:var(--c-hover);color:var(--c-fg)}
-.fd-cmd-clear:focus-visible{outline:2px solid var(--c-accent);outline-offset:1px}
-.fd-cmd kbd{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:6px;background:var(--c-kbd);color:var(--c-mut);font:500 11px/1 ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace}
-.fd-cmd-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:8px;scroll-padding:8px}
-.fd-cmd-group+.fd-cmd-group{margin-top:6px}
-.fd-cmd-head{padding:10px 12px 6px;font-size:12px;font-weight:600;line-height:1;letter-spacing:.02em;color:var(--c-mut)}
-.fd-cmd-item{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 12px;border-radius:12px;cursor:pointer;transition:background-color var(--fd-dur-1) var(--fd-ease-out)}
-.fd-cmd-item[data-active]{background:var(--c-active)}
-.fd-cmd-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--c-hover);color:var(--c-mut);transition:background-color var(--fd-dur-1),color var(--fd-dur-1)}
-.fd-cmd-item[data-active] .fd-cmd-ic{background:var(--c-accent);color:#fff}
-.fd-cmd-ic svg{width:16px;height:16px}
-.fd-cmd-txt{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
-.fd-cmd-label{font-size:15px;font-weight:500;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fd-cmd-hint{font-size:12.5px;line-height:1.3;color:var(--c-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fd-cmd mark{background:none;color:var(--c-mark);font-weight:700}
-.fd-cmd-enter{opacity:0;color:var(--c-mut);transform:translateX(-4px);transition:opacity var(--fd-dur-1),transform var(--fd-dur-2) var(--fd-ease-out)}
-.fd-cmd-item[data-active] .fd-cmd-enter{opacity:1;transform:none}
-.fd-cmd-item[data-active] kbd{display:none}
-.fd-cmd-empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:48px 16px;text-align:center;color:var(--c-mut)}
-.fd-cmd-empty p{margin-top:8px;font-size:15px;font-weight:500;color:var(--c-fg)}.fd-cmd-empty span{font-size:13px}
-.fd-cmd-foot{flex:none;display:flex;align-items:center;gap:16px;padding:0 16px;height:44px;border-top:1px solid var(--c-line);font-size:12px;color:var(--c-mut)}
-.fd-cmd-foot span{display:inline-flex;align-items:center;gap:4px}.fd-cmd-foot kbd{min-width:20px;height:20px}
-.fd-cmd-foot b{margin-left:auto;font-weight:500;font-variant-numeric:tabular-nums}
-.fd-cmd-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-@keyframes fd-cmd-fade{from{opacity:0}}
-@keyframes fd-cmd-in{from{opacity:0;transform:translateY(-12px) scale(.96)}}
-@media (max-width:560px){.fd-cmd{padding-top:12px}.fd-cmd-foot span:nth-child(n+2){display:none}.fd-cmd-panel{max-height:calc(100vh - 28px)}}
-@media (prefers-reduced-motion:reduce){.fd-cmd-panel{animation:fd-cmd-fade 100ms linear}.fd-cmd-scrim{animation:none}.fd-cmd-enter{transition:none}}
-@media (prefers-reduced-transparency:reduce),(prefers-contrast:more){.fd-cmd-panel{background:var(--c-solid);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 0 0 1px currentColor}.fd-cmd-scrim{-webkit-backdrop-filter:none;backdrop-filter:none}}
-`;
-
-/* ───────────────────────────── demo ───────────────────────────── */
-
-const I = (d: string) => <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
-const box = I("M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8");
-const truck = I("M1 6h13v10H1zM14 10h5l3 3v3h-8M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z");
-const pin = I("M12 21s7-6 7-12a7 7 0 1 0-14 0c0 6 7 12 7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z");
-const plus = I("M12 5v14M5 12h14");
-const alert = I("M12 3l10 18H2zM12 10v5M12 18h.01");
-const grid = I("M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z");
-const user = I("M20 21a8 8 0 0 0-16 0M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z");
-const moon = I("M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z");
-
-const SECTIONS: CommandSection[] = [
-  {
-    id: "ship",
-    heading: "Shipments",
-    items: [
-      { id: "s1", label: "SHP-48213 · Rotterdam → Chicago", hint: "In transit · ETA 3 Nov · 12 pallets", icon: box, keywords: "container ocean maersk" },
-      { id: "s2", label: "SHP-48190 · Shenzhen → Los Angeles", hint: "Customs hold · Port of LA", icon: alert, keywords: "delay hold customs" },
-      { id: "s3", label: "SHP-48177 · Hamburg → Singapore", hint: "Delivered 27 Oct · POD signed", icon: box, keywords: "delivered" },
-      { id: "s4", label: "SHP-48251 · Monterrey → Dallas", hint: "Out for delivery · Driver R. Alvarez", icon: truck, keywords: "truck road ftl" },
-    ],
-  },
-  {
-    id: "wh",
-    heading: "Warehouses",
-    items: [
-      { id: "w1", label: "DC-04 Memphis Hub", hint: "92% capacity · 38 docks", icon: pin, keywords: "tennessee distribution center" },
-      { id: "w2", label: "DC-11 Rotterdam Maasvlakte", hint: "71% capacity · 24 docks", icon: pin, keywords: "netherlands" },
-      { id: "w3", label: "DC-07 Reno Crossdock", hint: "58% capacity · 16 docks", icon: pin, keywords: "nevada" },
-    ],
-  },
-  {
-    id: "act",
-    heading: "Actions",
-    items: [
-      { id: "a1", label: "Create shipment", hint: "Start a new booking", icon: plus, shortcut: "C" },
-      { id: "a2", label: "Reassign carrier", hint: "Move selected loads to another carrier", icon: truck, shortcut: "R" },
-      { id: "a3", label: "Escalate to customs broker", hint: "Open a case for held shipments", icon: alert },
-      { id: "a4", label: "Toggle dark mode", hint: "Appearance", icon: moon, shortcut: "⌘ D" },
-    ],
-  },
-  {
-    id: "nav",
-    heading: "Go to",
-    items: [
-      { id: "n1", label: "Dashboard", icon: grid, shortcut: "G D" },
-      { id: "n2", label: "Carriers", icon: truck, shortcut: "G C" },
-      { id: "n3", label: "Team settings", icon: user, shortcut: "G S" },
-    ],
-  },
-];
-
-export function Demo() {
-  const [open, setOpen] = useState(true);
-  const [recent, setRecent] = useState<string[]>(["s2", "a1", "w1"]);
-  const [mac, setMac] = useState(true);
-  useEffect(() => setMac(/Mac|iPhone|iPad/.test(navigator.platform)), []);
-
-  return (
-    <div className="fd-cmdd">
-      <style>{demoCss}</style>
-      <button type="button" className="fd-cmdd-trigger" onClick={() => setOpen(true)} aria-haspopup="dialog">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-        <span>Search</span>
-        <kbd>{mac ? "⌘" : "Ctrl"} K</kbd>
-      </button>
-      <SearchCommand
-        open={open}
-        onOpenChange={setOpen}
-        sections={SECTIONS}
-        recent={recent}
-        theme="light"
-        onSelect={(it) => setRecent((r) => [it.id, ...r.filter((x) => x !== it.id)].slice(0, 4))}
-      />
-    </div>
-  );
+.fd-search-command-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: var(--az-overlay-bg);
 }
-
-const F = `ui-sans-serif,-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,sans-serif`;
-
-const demoCss = `
-.fd-cmdd,.fd-cmdd *,.fd-cmdd *::before,.fd-cmdd *::after{box-sizing:border-box}
-.fd-cmdd{display:flex;align-items:center;justify-content:center;min-height:100vh;width:100%;margin:0;padding:32px 20px;color:#1d1d1f;font:400 15px/1.4 ${F};letter-spacing:normal;background:#f1f1f2}
-.fd-cmdd .fd-cmd{align-items:center;padding-top:16px}
-.fd-cmdd .fd-cmd-panel{box-shadow:0 0 0 1px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.04),0 28px 60px -28px rgba(0,0,0,.28)}
-.fd-cmdd .fd-cmd-scrim{background:rgba(241,241,242,.55);-webkit-backdrop-filter:none;backdrop-filter:none}
-.fd-cmdd-trigger{display:flex;align-items:center;gap:10px;height:44px;margin:0;padding:0 10px 0 16px;border:0;border-radius:14px;cursor:pointer;background:#fff;color:#6b6b76;font:400 15px/1 ${F};box-shadow:0 0 0 1px rgba(0,0,0,.05),0 1px 2px rgba(0,0,0,.04),0 12px 28px -18px rgba(0,0,0,.25)}
-.fd-cmdd-trigger span{margin:0;padding:0;padding-right:28px}
-.fd-cmdd-trigger kbd{display:grid;place-items:center;height:24px;margin:0;padding:0 8px;border-radius:6px;background:rgba(11,11,15,.06);font:500 11px/1 ui-monospace,"SF Mono",Menlo,monospace}
-.fd-cmdd-trigger:focus-visible{outline:2px solid rgba(10,132,255,.7);outline-offset:2px}
+.fd-search-command-panel {
+  position: relative;
+  display: flex;
+  width: min(40rem, 100%);
+  max-height: min(35rem, calc(100dvh - 2rem));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 1rem;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--az-shadow-dialog);
+  animation: fd-search-in 180ms ease-out;
+}
+.fd-search-command-field {
+  display: flex;
+  min-height: 3.5rem;
+  flex: none;
+  align-items: center;
+  gap: 0.75rem;
+  padding-inline: 1rem;
+  border-block-end: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+.fd-search-command-field input {
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+}
+.fd-search-command-field input::placeholder { color: var(--muted-foreground); }
+.fd-search-command-field input:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+.fd-search-command button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.fd-search-command kbd {
+  display: inline-grid;
+  min-width: 1.375rem;
+  min-height: 1.375rem;
+  place-items: center;
+  padding-inline: 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--surface-elevated);
+  color: var(--muted-foreground);
+  font: 500 0.6875rem/1 var(--font-mono, ui-monospace, monospace);
+}
+.fd-search-command-clear {
+  min-height: 2rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.375rem;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+}
+.fd-search-command-clear:hover { background: var(--surface-elevated); color: var(--foreground); }
+.fd-search-command-content {
+  max-height: min(42vh, 20rem);
+  flex: none;
+  overflow: auto;
+  padding: 0.75rem 1rem;
+  border-block-end: 1px solid var(--border);
+}
+.fd-search-command-submit-row { flex: none; padding: 0.5rem 0.75rem 0; }
+.fd-search-command-submit {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.625rem;
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  color: var(--foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: start;
+}
+.fd-search-command-submit:hover:not(:disabled) { border-color: var(--primary); }
+.fd-search-command-submit:disabled { cursor: progress; opacity: 0.7; }
+.fd-search-command-submit-query { min-width: 0; overflow: hidden; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.fd-search-command-list { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0.5rem; }
+.fd-search-command-heading {
+  padding: 0.625rem 0.75rem 0.375rem;
+  color: var(--muted-foreground);
+  font: 600 0.6875rem/1.2 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.fd-search-command-option {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 3rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  text-align: start;
+}
+.fd-search-command-option[aria-selected="true"],
+.fd-search-command-option:hover {
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--border));
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+}
+.fd-search-command-icon {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--primary);
+}
+.fd-search-command-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 0.125rem; }
+.fd-search-command-label { overflow: hidden; font-size: 0.875rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.fd-search-command-hint { overflow: hidden; color: var(--muted-foreground); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+.fd-search-command mark { background: transparent; color: var(--primary); font-weight: 700; text-decoration: underline; text-underline-offset: 0.125rem; }
+.fd-search-command-empty { display: grid; gap: 0.375rem; padding: 2.5rem 1rem; color: var(--muted-foreground); text-align: center; }
+.fd-search-command-empty p { color: var(--foreground); font-weight: 600; }
+.fd-search-command-footer { display: flex; min-height: 2.75rem; flex: none; align-items: center; gap: 1rem; padding-inline: 1rem; border-block-start: 1px solid var(--border); color: var(--muted-foreground); font-size: 0.6875rem; }
+.fd-search-command-footer span { display: inline-flex; align-items: center; gap: 0.25rem; }
+.fd-search-command-footer b { margin-inline-start: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
+.fd-search-command-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@keyframes fd-search-in { from { opacity: 0; transform: translateY(-0.5rem); } }
+@media (max-width: 560px) {
+  .fd-search-command { padding: 0.5rem; }
+  .fd-search-command-panel { max-height: calc(100dvh - 1rem); }
+  .fd-search-command-footer span:nth-child(n + 2) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .fd-search-command-panel { animation: none; } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .fd-search-command-panel { box-shadow: 0 0 0 1px var(--border-strong); }
+}
 `;

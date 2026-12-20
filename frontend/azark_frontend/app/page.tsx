@@ -10,10 +10,14 @@ import {
 } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  BookOpen,
+  Brain,
+  HardDrive,
   Network,
   ShieldCheck,
   MessageSquare,
   Activity,
+  Table2,
   X,
   Terminal,
 } from "lucide-react";
@@ -81,13 +85,24 @@ const ModelsConsole = dynamic(() => import("@/components/models/ModelsConsole"),
 const AtlasConsole = dynamic(() => import("@/components/atlas/AtlasConsole"), {
   loading: () => <TabLoader label="Loading ATLAS tabular workspace..." />,
 });
+const VaultConsole = dynamic(() => import("@/components/vault/VaultConsole"), {
+  ssr: false,
+  loading: () => <TabLoader label="Loading Knowledge Vault..." />,
+});
+const KnowledgeSourcesConsole = dynamic(
+  () => import("@/components/explorer/KnowledgeSourcesConsole"),
+  { loading: () => <TabLoader label="Loading Offline Sources..." /> }
+);
+const CodeSynapseWorkspace = dynamic(
+  () => import("@/components/graph/CodeSynapseWorkspace"),
+  {
+    ssr: false,
+    loading: () => <TabLoader label="Code Synapse is in standby..." />,
+  }
+);
 const ShellWorkbench = dynamic(() => import("@/components/shell/ShellWorkbench"), {
   ssr: false,
   loading: () => <TabLoader label="Loading AZARK Code..." />,
-});
-const CodebaseGraphView = dynamic(() => import("@/components/graph/CodebaseGraphView"), {
-  ssr: false,
-  loading: () => <TabLoader label="Loading codebase knowledge graph..." />,
 });
 const MemoryConsole = dynamic(() => import("@/components/memory/MemoryConsole"), {
   loading: () => <TabLoader label="Loading memory explorer..." />,
@@ -100,10 +115,6 @@ const AutonomousLabConsole = dynamic(
   () => import("@/components/autonomous/AutonomousLabConsole"),
   { loading: () => <TabLoader label="Loading Autonomous Sandbox Lab..." /> }
 );
-const ExplorerHub = dynamic(
-  () => import("@/components/explorer/ExplorerHub"),
-  { loading: () => <TabLoader label="Loading Explorer workspace..." /> }
-);
 const SystemPolicyHub = dynamic(
   () => import("@/components/system/SystemPolicyHub"),
   { loading: () => <TabLoader label="Loading System & Policy workspace..." /> }
@@ -111,11 +122,24 @@ const SystemPolicyHub = dynamic(
 
 type WorkspaceTab = PrimarySidebarTab;
 
-const VALID_TABS: WorkspaceTab[] = ["OVERVIEW", "CHAT", "SHELL", "DAG", "GRAPH", "MODELS", "ATLAS", "MEMORY", "SECURITY"];
+const VALID_TABS: WorkspaceTab[] = [
+  "OVERVIEW",
+  "CHAT",
+  "SHELL",
+  "DAG",
+  "GRAPH",
+  "MODELS",
+  "ATLAS",
+  "MEMORY",
+  "SECURITY",
+  "CODE_SYNAPSE",
+  "VAULT",
+  "OFFLINE_SOURCES",
+];
 
 function parseTabParam(raw: string | null): WorkspaceTab {
   if (!raw) return "OVERVIEW";
-  const upper = raw.toUpperCase() as WorkspaceTab;
+  const upper = raw.replace(/-/g, "_").toUpperCase() as WorkspaceTab;
   return VALID_TABS.includes(upper) ? upper : "OVERVIEW";
 }
 
@@ -129,11 +153,14 @@ const TAB_HEADER_TEXT: Record<WorkspaceTab, { fa: string; en: string }> = {
   CHAT: { fa: "مرکز فرماندهی", en: "COMMAND CENTER" },
   SHELL: { fa: "AZARK Code", en: "AZARK CODE" },
   DAG: { fa: "توپولوژی وظایف", en: "TASK TOPOLOGY" },
-  GRAPH: { fa: "کاوشگر کد و حافظه", en: "EXPLORER" },
+  GRAPH: { fa: "شبکه عصبی کد", en: "CODE SYNAPSE" },
   MODELS: { fa: "مدل‌ها و ارائه‌دهندگان", en: "MODELS & PROVIDERS" },
   ATLAS: { fa: "اطلس / هوش جدولی", en: "ATLAS / TABULAR ML" },
-  MEMORY: { fa: "کاوشگر حافظه", en: "MEMORY EXPLORER" },
+  MEMORY: { fa: "حافظه و زمینه", en: "MEMORY & CONTEXT" },
   SECURITY: { fa: "سیستم و حاکمیت", en: "SYSTEM & POLICY" },
+  CODE_SYNAPSE: { fa: "شبکه عصبی کد", en: "CODE SYNAPSE" },
+  VAULT: { fa: "خزانه دانش", en: "KNOWLEDGE VAULT" },
+  OFFLINE_SOURCES: { fa: "منابع آفلاین", en: "OFFLINE SOURCES" },
 };
 
 function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
@@ -166,6 +193,7 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   const [dagMode, setDagMode] = useState<"LIVE" | "BLUEPRINT" | "SKILLS_MCP">("LIVE");
   const [isDesktopInspectorOpen, setIsDesktopInspectorOpen] = useState(false);
   const [isWideViewport, setIsWideViewport] = useState(false);
+  const [isBelowInspectorComfortWidth, setIsBelowInspectorComfortWidth] = useState(false);
   const [isMobileInspectorOpen, setIsMobileInspectorOpen] = useState(false);
   const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
 
@@ -183,11 +211,11 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   const [isShellDrawerOpen, setIsShellDrawerOpen] = useState(false);
   const [hasMountedShellDrawer, setHasMountedShellDrawer] = useState(false);
 
-  // Consolidate legacy 9-tab routes into the 4 canonical workspaces
+  // Keep legacy URLs mapped to their flattened workspace destinations.
   const activeWorkspace: WorkspaceTab = useMemo(() => {
     if (activeTab === "SHELL") return "CHAT";
     if (activeTab === "DAG") return "OVERVIEW";
-    if (activeTab === "MEMORY" || activeTab === "ATLAS") return "GRAPH";
+    if (activeTab === "GRAPH") return "CODE_SYNAPSE";
     if (activeTab === "MODELS") return "SECURITY";
     return activeTab;
   }, [activeTab]);
@@ -219,7 +247,7 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
       if (tab === "OVERVIEW") {
         params.delete("tab");
       } else {
-        params.set("tab", tab.toLowerCase());
+        params.set("tab", tab.toLowerCase().replace(/_/g, "-"));
       }
       const query = params.toString();
       router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
@@ -245,11 +273,19 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
   }, [setOpenMobile]);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(min-width: 1280px)");
-    const syncViewport = () => setIsWideViewport(mediaQuery.matches);
+    const wideViewport = window.matchMedia("(min-width: 1280px)");
+    const compactInspector = window.matchMedia("(max-width: 1439px)");
+    const syncViewport = () => {
+      setIsWideViewport(wideViewport.matches);
+      setIsBelowInspectorComfortWidth(compactInspector.matches);
+    };
     syncViewport();
-    mediaQuery.addEventListener("change", syncViewport);
-    return () => mediaQuery.removeEventListener("change", syncViewport);
+    wideViewport.addEventListener("change", syncViewport);
+    compactInspector.addEventListener("change", syncViewport);
+    return () => {
+      wideViewport.removeEventListener("change", syncViewport);
+      compactInspector.removeEventListener("change", syncViewport);
+    };
   }, []);
 
   const loadSidebarHardware = useCallback(async () => {
@@ -368,12 +404,44 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
         badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "خانه" : "HOME"}</StatusBadge>,
       },
       {
-        id: "GRAPH",
+        id: "CODE_SYNAPSE",
         section: "INTELLIGENCE",
-        label: locale === "fa" ? "کاوشگر کد و حافظه" : "Explorer",
-        shortLabel: locale === "fa" ? "کاوشگر" : "Explorer",
+        label: locale === "fa" ? "شبکه عصبی کد" : "Code Synapse",
+        shortLabel: locale === "fa" ? "شبکه کد" : "Code Synapse",
         icon: <Network className="h-4 w-4 shrink-0" />,
-        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "گراف" : "GRAPH"}</StatusBadge>,
+        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "کد" : "CODE"}</StatusBadge>,
+      },
+      {
+        id: "MEMORY",
+        section: "INTELLIGENCE",
+        label: locale === "fa" ? "حافظه و زمینه" : "Memory & Context",
+        shortLabel: locale === "fa" ? "حافظه" : "Memory",
+        icon: <Brain className="h-4 w-4 shrink-0" />,
+        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "زمینه" : "MEMORY"}</StatusBadge>,
+      },
+      {
+        id: "VAULT",
+        section: "INTELLIGENCE",
+        label: locale === "fa" ? "خزانه دانش" : "Knowledge Vault",
+        shortLabel: locale === "fa" ? "خزانه" : "Vault",
+        icon: <BookOpen className="h-4 w-4 shrink-0" />,
+        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "یادداشت" : "NOTES"}</StatusBadge>,
+      },
+      {
+        id: "ATLAS",
+        section: "INTELLIGENCE",
+        label: locale === "fa" ? "اطلس داده" : "Atlas Data",
+        shortLabel: locale === "fa" ? "اطلس" : "Atlas",
+        icon: <Table2 className="h-4 w-4 shrink-0" />,
+        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "داده" : "DATA"}</StatusBadge>,
+      },
+      {
+        id: "OFFLINE_SOURCES",
+        section: "INTELLIGENCE",
+        label: locale === "fa" ? "منابع آفلاین" : "Offline Sources",
+        shortLabel: locale === "fa" ? "منابع" : "Sources",
+        icon: <HardDrive className="h-4 w-4 shrink-0" />,
+        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "آفلاین" : "OFFLINE"}</StatusBadge>,
       },
       {
         id: "SECURITY",
@@ -437,29 +505,43 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
             <div className="@container/workspace flex h-full min-w-0 flex-col overflow-hidden bg-canvas">
               <KeepAliveTabPane active={activeWorkspace === "CHAT"} activeTab={activeWorkspace}>
                 <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                  <ChatConsole />
+                  <ChatConsole
+                    inspectorOpenInCompactLayout={
+                      isBelowInspectorComfortWidth &&
+                      (isDesktopInspectorOpen || isMobileInspectorOpen)
+                    }
+                    onCloseOperationalInspector={() => {
+                      setIsDesktopInspectorOpen(false);
+                      setIsMobileInspectorOpen(false);
+                    }}
+                  />
                   {/* Quick toggle pill for the AZARK Code drawer (Ctrl+`) on larger screens; mobile uses BottomDock */}
                   <button
                     type="button"
                     onClick={() => setIsShellDrawerOpen((prev) => !prev)}
+                    aria-label="Toggle AZARK Code terminal (Ctrl+backtick)"
                     title={locale === "fa" ? "AZARK Code — باز کردن ترمینال (Ctrl+`)" : "Toggle AZARK Code terminal (Ctrl+`)"}
                     className={cn(
-                      "hidden sm:inline-flex absolute bottom-3 start-3 z-30 h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[11px] backdrop-blur-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+                      "hidden sm:inline-flex absolute bottom-3 start-3 z-30 h-8 min-w-8 items-center justify-center gap-1.5 rounded-full border px-0 font-mono text-[11px] backdrop-blur-md transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary xl:w-auto xl:justify-start xl:px-3",
                       isShellDrawerOpen
                         ? "border-primary/60 bg-primary/15 text-primary"
                         : "border-border-subtle bg-surface/90 text-muted-foreground hover:border-primary/50 hover:text-foreground"
                     )}
                   >
                     <Terminal className="h-3.5 w-3.5 text-primary" />
-                    <span>AZARK Code</span>
-                    <kbd className="rounded border border-border-subtle bg-surface-elevated px-1 py-0.5 text-[9px] text-muted-foreground">
+                    <span className="sr-only xl:not-sr-only">AZARK Code</span>
+                    <kbd className="hidden rounded border border-border-subtle bg-surface-elevated px-1 py-0.5 text-[9px] text-muted-foreground xl:inline">
                       Ctrl+`
                     </kbd>
                   </button>
                 </div>
               </KeepAliveTabPane>
 
-              {activeWorkspace !== "CHAT" && (
+              {activeWorkspace === "CODE_SYNAPSE" ? (
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <CodeSynapseWorkspace />
+                </div>
+              ) : activeWorkspace !== "CHAT" && (
                 <DirectionalTabPane activeTab={activeWorkspace}>
                   {activeWorkspace === "OVERVIEW" && (
                     <AutonomousLabConsole
@@ -529,16 +611,15 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                     />
                   )}
 
-                  {activeWorkspace === "GRAPH" && (
-                    <ExplorerHub
-                      initialView={
-                        activeTab === "MEMORY" ? "memory" : activeTab === "ATLAS" ? "atlas" : "graph"
-                      }
-                      graphSlot={<CodebaseGraphView />}
-                      memorySlot={<MemoryConsole />}
-                      atlasSlot={<AtlasConsole onOpenApprovalModal={openRequestModal} />}
-                    />
+                  {activeWorkspace === "MEMORY" && <MemoryConsole />}
+
+                  {activeWorkspace === "VAULT" && <VaultConsole />}
+
+                  {activeWorkspace === "ATLAS" && (
+                    <AtlasConsole onOpenApprovalModal={openRequestModal} />
                   )}
+
+                  {activeWorkspace === "OFFLINE_SOURCES" && <KnowledgeSourcesConsole />}
 
                   {activeWorkspace === "SECURITY" && (
                     <SystemPolicyHub

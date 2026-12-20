@@ -2,9 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  CheckCircle2,
   Database,
-  Download,
   FlaskConical,
   Gauge,
   GraduationCap,
@@ -13,10 +11,15 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  XCircle,
 } from "lucide-react";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { ActionButton, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
+import { DataTable } from "@/components/data-table";
+import type { DataTableColumn } from "@/components/data-table";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
+import { ProcessTimeline } from "@/components/process-timeline";
+import type { ProcessTimelineStage, ProcessTimelineStatus } from "@/components/process-timeline";
+import { SplitButton } from "@/components/split-button";
 import { cn } from "@/lib/ui/cn";
 import {
   exportDistillationDataset,
@@ -118,6 +121,16 @@ const EMPLOYEE_ROLE_PRESETS: EmployeeRolePreset[] = [
 type LabTab = "harvest" | "train" | "eval";
 type BusyAction = "harvest" | "export" | "train" | "eval" | "promote" | "rollback" | null;
 
+interface TraceTableRow {
+  id: string;
+  trace: DistillationTrace;
+}
+
+interface EvalHistoryTableRow {
+  id: string;
+  evaluation: DistillationEvaluationResult;
+}
+
 const EVAL_SUITES: DistillationEvalSuite[] = ["persian_chat", "tool_json", "security_guard"];
 
 const SUITE_LABELS: Record<DistillationEvalSuite, { en: string; fa: string }> = {
@@ -194,29 +207,19 @@ function scoreLabel(value: number): string {
   return value.toFixed(3);
 }
 
-function runStatusTone(status: string | undefined): "emerald" | "amber" | "rose" | "cyan" | "neutral" {
-  const normalized = (status || "").toLowerCase();
-  if (
-    normalized.includes("fail") ||
-    normalized.includes("error") ||
-    normalized.includes("abort") ||
-    normalized.includes("thermal")
-  ) {
-    return "rose";
+function trainingStatus(status?: string): ProcessTimelineStatus {
+  const normalized = (status ?? "").toLowerCase();
+  if (normalized.includes("fail") || normalized.includes("error") || normalized.includes("abort")) {
+    return "failed";
   }
-  if (normalized.includes("dry")) return "cyan";
+  if (normalized.includes("run") || normalized.includes("train") || normalized.includes("active")) {
+    return "active";
+  }
   if (normalized.includes("complete") || normalized.includes("success") || normalized.includes("done")) {
-    return "emerald";
+    return "complete";
   }
-  if (
-    normalized.includes("run") ||
-    normalized.includes("train") ||
-    normalized.includes("start") ||
-    normalized.includes("queue")
-  ) {
-    return "amber";
-  }
-  return "neutral";
+  if (normalized.includes("queue") || normalized.includes("pending")) return "pending";
+  return "event";
 }
 
 function normalizeDomainStats(status: DistillationStatus | null): Array<{
@@ -369,6 +372,186 @@ export default function DistillationLabPanel() {
   const rejected = status?.rejected_traces ?? 0;
   const passedGate = evalResult?.passed_gate ?? evalResult?.gate_passed ?? false;
   const evalId = evalResult?.eval_id ?? evalResult?.id ?? "";
+  const traceRows = useMemo<TraceTableRow[]>(
+    () =>
+      traces.map((trace, index) => ({
+        id: String(
+          trace.trace_id ??
+            trace.id ??
+            `${trace.domain ?? "trace"}-${trace.created_at ?? trace.timestamp ?? index}`
+        ),
+        trace,
+      })),
+    [traces]
+  );
+  const evalHistoryRows = useMemo<EvalHistoryTableRow[]>(
+    () =>
+      evalHistory.map((evaluation, index) => ({
+        id: String(
+          evaluation.eval_id ?? evaluation.id ?? `${evaluation.created_at ?? "evaluation"}-${index}`
+        ),
+        evaluation,
+      })),
+    [evalHistory]
+  );
+  const traceColumns = useMemo<DataTableColumn<TraceTableRow>[]>(
+    () => [
+      {
+        key: "domain",
+        header: isFa ? "دامنه" : "Domain",
+        sortValue: (row) => row.trace.domain ?? "",
+        render: (row) => {
+          const value = row.trace.domain ?? "—";
+          const label =
+            value === "persian_chat" || value === "tool_json" || value === "code_debug"
+              ? isFa
+                ? DOMAIN_LABELS[value].fa
+                : DOMAIN_LABELS[value].en
+              : value;
+          return <StatusBadge tone="neutral">{label}</StatusBadge>;
+        },
+        width: "9rem",
+      },
+      {
+        key: "trace_id",
+        header: isFa ? "شناسه" : "Trace",
+        sortValue: (row) => row.id,
+        render: (row) => (
+          <span dir="ltr" className="font-mono text-[10px]">{row.trace.trace_id || row.trace.id || "—"}</span>
+        ),
+        width: "9rem",
+      },
+      {
+        key: "content",
+        header: isFa ? "محتوا" : "Content",
+        render: (row) => (
+          <details className="max-w-full">
+            <summary className="max-w-full cursor-pointer truncate text-xs text-ink-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+              {traceText(row.trace.prompt || row.trace.response)}
+            </summary>
+            <div className="mt-2 space-y-2 whitespace-normal text-xs">
+              {row.trace.prompt && (
+                <p className="whitespace-pre-wrap break-words">
+                  <strong>{isFa ? "درخواست:" : "Prompt:"}</strong> {row.trace.prompt}
+                </p>
+              )}
+              {row.trace.response && (
+                <p className="whitespace-pre-wrap break-words">
+                  <strong>{isFa ? "پاسخ:" : "Response:"}</strong> {row.trace.response}
+                </p>
+              )}
+              {row.trace.rejection_reason && (
+                <p className="whitespace-pre-wrap break-words text-accent-warning">
+                  <strong>{isFa ? "دلیل:" : "Reason:"}</strong> {row.trace.rejection_reason}
+                </p>
+              )}
+            </div>
+          </details>
+        ),
+      },
+      {
+        key: "models",
+        header: isFa ? "مدل‌ها" : "Models",
+        render: (row) => (
+          <span dir="ltr" className="text-[10px]">
+            {row.trace.teacher_model || "—"} → {row.trace.student_model || "—"}
+          </span>
+        ),
+        narrowHide: true,
+      },
+      {
+        key: "score",
+        header: isFa ? "امتیاز" : "Score",
+        sortValue: (row) => row.trace.score ?? -1,
+        numeric: true,
+        render: (row) => (
+          <span className="font-mono text-[10px] tabular-nums">
+            {row.trace.score == null ? "—" : row.trace.score.toFixed(3)}
+          </span>
+        ),
+        width: "5rem",
+      },
+    ],
+    [isFa]
+  );
+  const evalHistoryColumns = useMemo<DataTableColumn<EvalHistoryTableRow>[]>(
+    () => [
+      {
+        key: "eval_id",
+        header: isFa ? "شناسه ارزیابی" : "Evaluation",
+        sortValue: (row) => row.id,
+        render: (row) => <span dir="ltr" className="font-mono text-[10px]">{row.id}</span>,
+        width: "9rem",
+      },
+      {
+        key: "candidate_model",
+        header: isFa ? "کاندید" : "Candidate",
+        sortValue: (row) => row.evaluation.candidate_model ?? "",
+        render: (row) => <span dir="ltr" className="text-[10px]">{row.evaluation.candidate_model || "—"}</span>,
+      },
+      {
+        key: "baseline_model",
+        header: isFa ? "پایه" : "Baseline",
+        sortValue: (row) => row.evaluation.baseline_model ?? "",
+        render: (row) => <span dir="ltr" className="text-[10px]">{row.evaluation.baseline_model || "—"}</span>,
+        narrowHide: true,
+      },
+      {
+        key: "gate",
+        header: isFa ? "دروازه" : "Gate",
+        sortValue: (row) => {
+          const gate = row.evaluation.passed_gate ?? row.evaluation.gate_passed;
+          return gate == null ? -1 : gate ? 1 : 0;
+        },
+        numeric: true,
+        render: (row) => {
+          const passed = row.evaluation.passed_gate ?? row.evaluation.gate_passed;
+          if (passed == null) {
+            return <StatusBadge tone="neutral">{isFa ? "نامشخص" : "Unreported"}</StatusBadge>;
+          }
+          return (
+            <StatusBadge tone={passed ? "emerald" : "rose"}>
+              {passed ? (isFa ? "پذیرفته" : "Passed") : (isFa ? "ردشده" : "Failed")}
+            </StatusBadge>
+          );
+        },
+        width: "7rem",
+      },
+      {
+        key: "created_at",
+        header: isFa ? "ثبت‌شده" : "Recorded",
+        sortValue: (row) => row.evaluation.created_at ?? "",
+        render: (row) => <span dir="ltr" className="font-mono text-[10px]">{row.evaluation.created_at || "—"}</span>,
+        narrowHide: true,
+      },
+    ],
+    [isFa]
+  );
+  const trainingStages = useMemo<ProcessTimelineStage[]>(
+    () =>
+      trainingRuns.map((run, index) => {
+        const loss = run.metrics?.train_loss ?? run.loss ?? run.final_loss ?? run.train_loss;
+        const peakVram = run.metrics?.peak_vram_mb ?? run.peak_vram_mb ?? run.peak_vram;
+        const outputTag = run.student_tag ?? run.output_tag ?? run.output_model ?? run.output_dir;
+        const status = trainingStatus(run.status ?? (run.dry_run ? "dry-run" : undefined));
+        const description = [
+          run.run_id || run.id,
+          run.domain,
+          typeof loss === "number" ? `${isFa ? "زیان" : "Loss"} ${loss.toFixed(4)}` : null,
+          typeof peakVram === "number" ? `${isFa ? "اوج VRAM" : "Peak VRAM"} ${peakVram.toFixed(0)} MB` : null,
+          run.error || run.message,
+        ].filter(Boolean).join(" · ");
+        return {
+          id: String(run.run_id || run.id || `${outputTag ?? "training"}-${index}`),
+          label: String(outputTag || run.domain || run.run_id || run.id || (isFa ? "اجرای آموزش" : "Training run")),
+          status,
+          statusLabel: run.status || (run.dry_run ? (isFa ? "اعتبارسنجی خشک" : "Dry run") : (isFa ? "ثبت‌نشده" : "Unreported")),
+          description: description || undefined,
+          timestamp: run.completed_at || run.finished_at || run.started_at || run.created_at || null,
+        };
+      }),
+    [isFa, trainingRuns]
+  );
 
   const handleHarvest = async () => {
     setBusyAction("harvest");
@@ -515,12 +698,13 @@ export default function DistillationLabPanel() {
     return (
       <button
         type="button"
+        aria-pressed={active}
         onClick={() => setTab(value)}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+          "inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           active
-            ? "bg-amber-500/15 text-accent-warning border border-amber-400/30"
-            : "text-ink-secondary hover:text-ink-primary hover:bg-white/[0.04] border border-transparent"
+            ? "bg-accent-warning/10 text-accent-warning border border-accent-warning/40"
+            : "text-ink-secondary hover:text-ink-primary hover:bg-surface-elevated border border-transparent"
         )}
       >
         {icon}
@@ -653,16 +837,28 @@ export default function DistillationLabPanel() {
                 </select>
               </label>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <ActionButton type="button" size="sm" onClick={() => void handleHarvest()} disabled={busyAction !== null}>
-                <Play className={cn("h-3.5 w-3.5", busyAction === "harvest" && "animate-pulse")} />
-                <span>{isFa ? "برداشت نمونه" : "Harvest Sample Batch"}</span>
-              </ActionButton>
-              <ActionButton type="button" size="sm" onClick={() => void handleExport()} disabled={busyAction !== null}>
-                <Download className={cn("h-3.5 w-3.5", busyAction === "export" && "animate-pulse")} />
-                <span>{isFa ? "خروجی ChatML JSONL" : "Export ChatML JSONL"}</span>
-              </ActionButton>
-            </div>
+            <SplitButton
+              label={
+                busyAction === "harvest"
+                  ? (isFa ? "در حال برداشت…" : "Harvesting…")
+                  : (isFa ? "برداشت نمونه" : "Harvest sample batch")
+              }
+              icon={<Play className={cn("h-3.5 w-3.5", busyAction === "harvest" && "animate-pulse")} />}
+              onPrimary={() => void handleHarvest()}
+              disabled={busyAction !== null}
+              items={[
+                {
+                  id: "export",
+                  label: isFa ? "خروجی ChatML JSONL" : "Export ChatML JSONL",
+                  description: isFa ? "فقط ردپاهای پذیرفته‌شده" : "Accepted traces only",
+                },
+              ]}
+              onSelect={(item) => {
+                if (item.id === "export") void handleExport();
+              }}
+              menuLabel={isFa ? "اقدامات برداشت" : "Harvest actions"}
+              groupLabel={isFa ? "برداشت و خروجی ردپا" : "Trace harvest and export"}
+            />
           </div>
 
           <div className="space-y-2">
@@ -675,35 +871,18 @@ export default function DistillationLabPanel() {
                 {isFa ? "فقط نمونه‌های پذیرفته‌شده" : "Accepted only"}
               </span>
             </div>
-            {traces.length === 0 ? (
-              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
-                {isFa ? "هنوز ردپای پذیرفته‌شده‌ای ثبت نشده است." : "No accepted traces recorded yet."}
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {traces.map((trace, idx) => (
-                  <div
-                    key={String(trace.trace_id || trace.id || `${trace.domain || "trace"}-${idx}`)}
-                    className="rounded-lg border border-border-subtle bg-canvas p-2.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge tone="emerald">{String(trace.domain || "trace")}</StatusBadge>
-                        <span className="font-mono text-[10px] text-ink-muted">
-                          {String(trace.trace_id || trace.id || "—")}
-                        </span>
-                      </div>
-                      <span className="font-sans text-[10px] text-ink-muted tabular-nums">
-                        {trace.score != null ? (isFa ? `امتیاز ${trace.score}` : `score ${trace.score}`) : ""}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-ink-secondary">
-                      {traceText(trace.prompt || trace.response)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
+            <DataTable
+              data={traceRows}
+              columns={traceColumns}
+              getRowId={(row) => row.id}
+              pageSize={8}
+              selectable={false}
+              maxHeight={340}
+              locale={isFa ? "fa" : "en"}
+              noun={isFa ? ["ردپا", "ردپاها"] : ["trace", "traces"]}
+              caption={isFa ? "ردپاهای پذیرفته‌شده" : "Accepted distillation traces"}
+              empty={isFa ? "هنوز ردپای پذیرفته‌شده‌ای ثبت نشده است." : "No accepted traces recorded yet."}
+            />
           </div>
         </>
       )}
@@ -752,8 +931,8 @@ export default function DistillationLabPanel() {
                         {isFa ? preset.summary.fa : preset.summary.en}
                       </p>
                       <div dir="ltr" className="mt-1.5 flex flex-wrap gap-1 font-mono text-[9px] text-ink-secondary">
-                        <span className="rounded bg-white/[0.04] px-1.5 py-0.5">{preset.tag}</span>
-                        <span className="rounded bg-white/[0.04] px-1.5 py-0.5">{preset.domain}</span>
+                        <span className="rounded bg-surface-elevated px-1.5 py-0.5">{preset.tag}</span>
+                        <span className="rounded bg-surface-elevated px-1.5 py-0.5">{preset.domain}</span>
                       </div>
                     </button>
                   );
@@ -883,65 +1062,11 @@ export default function DistillationLabPanel() {
               <Gauge className="h-3.5 w-3.5 text-primary" />
               <span>{isFa ? "اجراهای اخیر آموزش" : "Recent Training Runs"}</span>
             </div>
-            {trainingRuns.length === 0 ? (
-              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
-                {isFa ? "هیچ اجرای آموزشی ثبت نشده است." : "No training runs recorded yet."}
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {trainingRuns.map((run, idx) => {
-                  const loss =
-                    run.metrics?.train_loss ?? run.loss ?? run.final_loss ?? run.train_loss;
-                  const peakVram =
-                    run.metrics?.peak_vram_mb ?? run.peak_vram_mb ?? run.peak_vram;
-                  const outputTag =
-                    run.student_tag ?? run.output_tag ?? run.output_model ?? run.output_dir;
-                  return (
-                    <div
-                      key={String(run.run_id || run.id || `${run.student_tag || "run"}-${idx}`)}
-                      className="rounded-lg border border-border-subtle bg-canvas p-2.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <StatusBadge tone={runStatusTone(run.status)}>
-                            {run.status || (run.dry_run ? "dry-run" : "unknown")}
-                          </StatusBadge>
-                          <span dir="ltr" className="font-mono text-[10px] text-ink-muted">
-                            {String(run.run_id || run.id || "—")}
-                          </span>
-                          {run.dry_run && (
-                            <span className="text-[10px] text-amber-300">
-                              {isFa ? "اعتبارسنجی خشک" : "dry-run"}
-                            </span>
-                          )}
-                        </div>
-                        <span dir="ltr" className="font-mono text-[10px] text-ink-muted">
-                          {outputTag ? String(outputTag) : "—"}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-3 font-sans text-[10px] tabular-nums text-ink-secondary">
-                        <span>
-                          {isFa ? "زیان" : "Loss"}:{" "}
-                          <span className="text-foreground">
-                            {typeof loss === "number" ? loss.toFixed(4) : "—"}
-                          </span>
-                        </span>
-                        <span>
-                          {isFa ? "اوج VRAM" : "Peak VRAM"}:{" "}
-                          <span className="text-foreground">
-                            {typeof peakVram === "number" ? `${peakVram.toFixed(0)} MB` : "—"}
-                          </span>
-                        </span>
-                        <span>
-                          {isFa ? "خروجی" : "Output"}:{" "}
-                          <span className="text-foreground">{outputTag ? String(outputTag) : "—"}</span>
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <ProcessTimeline
+              stages={trainingStages}
+              ariaLabel={isFa ? "خط زمانی اجراهای آموزش" : "Training run timeline"}
+              emptyMessage={isFa ? "هیچ اجرای آموزشی ثبت نشده است." : "No training runs recorded yet."}
+            />
           </div>
         </div>
       )}
@@ -1012,15 +1137,23 @@ export default function DistillationLabPanel() {
               </label>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <ActionButton
-                type="button"
-                size="sm"
-                onClick={() => void handleRunEvaluation()}
-                disabled={busyAction !== null || !candidateModel.trim() || !baselineModel.trim()}
-              >
-                <Gauge className={cn("h-3.5 w-3.5", busyAction === "eval" && "animate-pulse")} />
-                <span>{isFa ? "اجرای بنچمارک" : "Run Benchmark"}</span>
-              </ActionButton>
+              <SplitButton
+                label={busyAction === "eval" ? (isFa ? "در حال ارزیابی…" : "Evaluating…") : isFa ? "اجرای بنچمارک" : "Run benchmark"}
+                icon={<Gauge className={cn("h-3.5 w-3.5", busyAction === "eval" && "animate-pulse")} />}
+                onPrimary={() => void handleRunEvaluation()}
+                primaryDisabled={busyAction !== null || !candidateModel.trim() || !baselineModel.trim()}
+                disabled={busyAction !== null}
+                items={[
+                  {
+                    id: "refresh-history",
+                    label: isFa ? "بازخوانی تاریخچه" : "Refresh evaluation history",
+                    icon: <RefreshCw className="h-3.5 w-3.5" />,
+                  },
+                ]}
+                onSelect={() => void refreshEvalHistory()}
+                menuLabel={isFa ? "اقدامات ارزیابی" : "Evaluation actions"}
+                groupLabel={isFa ? "کنترل ارزیابی" : "Evaluation controls"}
+              />
             </div>
           </div>
 
@@ -1114,26 +1247,28 @@ export default function DistillationLabPanel() {
                   </span>
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
-                  <ActionButton
-                    type="button"
-                    size="sm"
-                    variant="primary"
-                    onClick={() => void handlePromote()}
+                  <HoldToConfirm
+                    label={isFa ? "ارتقای دانش‌آموز" : "Promote Student"}
+                    holdingLabel={isFa ? "برای ارتقا نگه دارید" : "Keep holding to promote"}
+                    doneLabel={isFa ? "ارتقا تأیید شد" : "Promotion confirmed"}
+                    icon={<ShieldCheck className="h-3.5 w-3.5" />}
+                    tone="accent"
+                    duration={1500}
+                    resetAfter={1200}
+                    onConfirm={() => void handlePromote()}
                     disabled={busyAction !== null || !passedGate || !ownerConfirmed || !evalId}
-                  >
-                    <ShieldCheck className={cn("h-3.5 w-3.5", busyAction === "promote" && "animate-pulse")} />
-                    <span>{isFa ? "ارتقای دانش‌آموز" : "Promote Student"}</span>
-                  </ActionButton>
-                  <ActionButton
-                    type="button"
-                    size="sm"
-                    variant="danger"
-                    onClick={() => void handleRollback()}
+                  />
+                  <HoldToConfirm
+                    label={isFa ? "بازگشت به مدل پایه" : "Rollback to baseline"}
+                    holdingLabel={isFa ? "برای بازگشت نگه دارید" : "Keep holding to roll back"}
+                    doneLabel={isFa ? "بازگشت تأیید شد" : "Rollback confirmed"}
+                    icon={<RotateCcw className={cn("h-3.5 w-3.5", busyAction === "rollback" && "animate-pulse")} />}
+                    tone="danger"
+                    duration={1500}
+                    resetAfter={1200}
+                    onConfirm={() => void handleRollback()}
                     disabled={busyAction !== null}
-                  >
-                    <RotateCcw className={cn("h-3.5 w-3.5", busyAction === "rollback" && "animate-pulse")} />
-                    <span>{isFa ? "بازگشت به مدل پایه" : "Rollback to Baseline"}</span>
-                  </ActionButton>
+                  />
                 </div>
               </div>
             </div>
@@ -1144,47 +1279,18 @@ export default function DistillationLabPanel() {
               <Database className="h-3.5 w-3.5 text-primary" />
               <span>{isFa ? "تاریخچه ارزیابی" : "Evaluation History"}</span>
             </div>
-            {evalHistory.length === 0 ? (
-              <div className="rounded-lg border border-border-subtle bg-canvas p-3 text-xs text-ink-muted">
-                {isFa ? "تاریخچه ارزیابی موجود نیست." : "No evaluation history recorded yet."}
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {evalHistory.map((entry, idx) => {
-                  const historyPassed = entry.passed_gate ?? entry.gate_passed ?? false;
-                  return (
-                    <div
-                      key={String(entry.eval_id || entry.id || `eval-${idx}`)}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-canvas p-2.5"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        {historyPassed ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5 text-rose-400" />
-                        )}
-                        <span dir="ltr" className="font-mono text-[10px] text-ink-muted">
-                          {String(entry.eval_id || entry.id || "—")}
-                        </span>
-                        <span dir="ltr" className="font-mono text-[10px] text-ink-secondary">
-                          {String(entry.candidate_model || "—")}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <StatusBadge tone={historyPassed ? "emerald" : "rose"}>
-                          {historyPassed ? (isFa ? "قبول" : "PASS") : isFa ? "رد" : "FAIL"}
-                        </StatusBadge>
-                        {entry.created_at && (
-                          <span dir="ltr" className="font-mono text-[10px] text-ink-muted">
-                            {entry.created_at}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <DataTable
+              data={evalHistoryRows}
+              columns={evalHistoryColumns}
+              getRowId={(row) => row.id}
+              pageSize={8}
+              selectable={false}
+              maxHeight={340}
+              locale={isFa ? "fa" : "en"}
+              noun={isFa ? ["ارزیابی", "ارزیابی‌ها"] : ["evaluation", "evaluations"]}
+              caption={isFa ? "تاریخچه ارزیابی" : "Distillation evaluation history"}
+              empty={isFa ? "تاریخچه ارزیابی موجود نیست." : "No evaluation history recorded yet."}
+            />
           </div>
         </div>
       )}

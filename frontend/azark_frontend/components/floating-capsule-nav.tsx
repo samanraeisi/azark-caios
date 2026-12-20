@@ -74,7 +74,7 @@ export function FloatingCapsuleNav({
     <header ref={rootRef} className="az-fcn">
       <style>{styles}</style>
       <div className="az-fcn-inner">
-        <a className="az-fcn-brand" href="#top" aria-label={`${brand} home`}>
+        <a className="az-fcn-brand" href="#top">
           <span className="az-fcn-mark" aria-hidden="true">A</span>
           <span>{brand}</span>
         </a>
@@ -87,7 +87,7 @@ export function FloatingCapsuleNav({
           <button type="button" onClick={onToggleTheme} aria-label={themeLabel} className="az-fcn-control">
             {themeValue}
           </button>
-          <button type="button" onClick={onToggleLocale} aria-label={localeLabel} className="az-fcn-control">
+          <button type="button" onClick={onToggleLocale} aria-label={`${localeTarget} ${localeLabel}`} className="az-fcn-control">
             {localeTarget}
           </button>
           <a className="az-fcn-cta" href={cta.href}>{cta.label}</a>
@@ -114,7 +114,7 @@ export function FloatingCapsuleNav({
         </nav>
         <div className="az-fcn-menu-actions">
           <button type="button" onClick={onToggleTheme} className="az-fcn-control">{themeValue}</button>
-          <button type="button" onClick={onToggleLocale} aria-label={localeLabel} className="az-fcn-control">{localeTarget}</button>
+          <button type="button" onClick={onToggleLocale} aria-label={`${localeTarget} ${localeLabel}`} className="az-fcn-control">{localeTarget}</button>
           <a className="az-fcn-cta" href={cta.href}>{cta.label}</a>
         </div>
       </div>

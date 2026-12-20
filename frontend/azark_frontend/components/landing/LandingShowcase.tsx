@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -224,12 +224,20 @@ const COPY = {
 } as const;
 
 const SECURITY_ICONS = [LockKeyhole, ShieldCheck, ScrollText];
+const subscribeToHydration = () => () => {};
+const getHydratedSnapshot = () => true;
+const getServerHydrationSnapshot = () => false;
 
 export default function LandingShowcase() {
   const [locale, setLocale] = useState<Locale>("fa");
   const [securityView, setSecurityView] = useState<SecurityView>("security");
   const { resolvedTheme, setTheme } = useTheme();
-  const isDark = resolvedTheme === "dark";
+  const isHydrated = useSyncExternalStore(
+    subscribeToHydration,
+    getHydratedSnapshot,
+    getServerHydrationSnapshot
+  );
+  const isDark = isHydrated && resolvedTheme === "dark";
   const isFa = locale === "fa";
   const copy = COPY[locale];
   const securityPoints =

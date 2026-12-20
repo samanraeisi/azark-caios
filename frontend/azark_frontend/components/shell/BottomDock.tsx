@@ -3,10 +3,8 @@
 import React from "react";
 import {
   Activity,
-  GitBranch,
-  HardDrive,
+  Code2,
   MessageSquare,
-  Network,
   ShieldCheck,
   Terminal,
 } from "lucide-react";
@@ -41,19 +39,9 @@ const DOCK_DESTINATIONS: DockDestination[] = [
     icon: <Activity className="h-4 w-4 shrink-0" />,
   },
   {
-    id: "GRAPH",
-    label: { en: "Explorer", fa: "کاوشگر" },
-    icon: <Network className="h-4 w-4 shrink-0" />,
-  },
-  {
-    id: "MEMORY",
-    label: { en: "Memory", fa: "حافظه" },
-    icon: <HardDrive className="h-4 w-4 shrink-0" />,
-  },
-  {
-    id: "DAG",
-    label: { en: "Topology", fa: "توپولوژی" },
-    icon: <GitBranch className="h-4 w-4 shrink-0" />,
+    id: "CODE_SYNAPSE",
+    label: { en: "Code Synapse", fa: "شبکه عصبی کد" },
+    icon: <Code2 className="h-4 w-4 shrink-0" />,
   },
   {
     id: "TERMINAL",
@@ -83,12 +71,8 @@ function isDestinationActive({
       return activeTab === "CHAT";
     case "OVERVIEW":
       return activeTab === "OVERVIEW";
-    case "GRAPH":
-      return activeTab === "GRAPH" || activeTab === "ATLAS";
-    case "MEMORY":
-      return activeTab === "MEMORY";
-    case "DAG":
-      return activeTab === "DAG";
+    case "CODE_SYNAPSE":
+      return activeTab === "CODE_SYNAPSE" || activeTab === "GRAPH";
     case "SECURITY":
       return activeTab === "SECURITY" || activeTab === "MODELS";
     default:

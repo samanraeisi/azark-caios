@@ -1,44 +1,24 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { toast } from "sonner";
 import {
   AudioLines,
-  Brain,
-  Code2,
-  CornerDownLeft,
-  FileCode2,
   Languages,
-  Loader2,
   MessageSquare,
   MessageSquarePlus,
   PanelRightOpen,
   RefreshCw,
-  Route,
   Search,
   Sparkles,
   Terminal,
   X,
 } from "lucide-react";
-import { bffFetch } from "@/lib/bff/clientFetch";
 import type { PrimarySidebarItem, PrimarySidebarTab } from "@/components/shell/PrimarySidebar";
 import { cn } from "@/lib/ui/cn";
+import { CommandNav, type CmdGroup, type CmdItem } from "@/components/command-nav";
 
-type SpotlightScope = "ALL" | "CODEBASE" | "THREADS" | "ACTIONS" | "VIEWS";
-
-export const SPOTLIGHT_PENDING_NODE_KEY = "azark.spotlight.pendingGraphNode";
-
-interface CodebaseNodeEntry {
-  id: string;
-  numericId: number | null;
-  label: string;
-  kind: string;
-  path: string;
-  qualifiedName: string;
-  startLine: number;
-  degree: number;
-}
+type SpotlightScope = "ALL" | "THREADS" | "ACTIONS" | "VIEWS";
 
 interface StoredThreadEntry {
   id: string;
@@ -49,7 +29,7 @@ interface StoredThreadEntry {
 
 interface SpotlightResultItem {
   id: string;
-  group: "CODEBASE" | "THREADS" | "ACTIONS" | "VIEWS";
+  group: "THREADS" | "ACTIONS" | "VIEWS";
   title: string;
   subtitle?: string;
   badge?: string;
@@ -70,121 +50,8 @@ export interface GlobalSpotlightProps {
   onToggleAzarkCode?: () => void;
 }
 
-// Module-level cache keeps subsequent Ctrl+K openings instant (0ms network wait)
-let cachedCodebaseNodes: CodebaseNodeEntry[] | null = null;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function normalizeGraphNodes(raw: unknown): CodebaseNodeEntry[] {
-  let list: unknown[] = [];
-  if (Array.isArray(raw)) {
-    list = raw;
-  } else if (isRecord(raw)) {
-    if (Array.isArray(raw.nodes)) {
-      list = raw.nodes;
-    } else if (isRecord(raw.graph) && Array.isArray(raw.graph.nodes)) {
-      list = raw.graph.nodes;
-    } else if (isRecord(raw.data) && Array.isArray(raw.data.nodes)) {
-      list = raw.data.nodes;
-    }
-  }
-
-  const out: CodebaseNodeEntry[] = [];
-  for (let i = 0; i < list.length; i++) {
-    const item = list[i];
-    if (!isRecord(item)) continue;
-
-    const numericId =
-      typeof item.id === "number"
-        ? item.id
-        : typeof item.id === "string" && /^\d+$/.test(item.id)
-          ? Number(item.id)
-          : null;
-    const id =
-      numericId !== null
-        ? String(numericId)
-        : typeof item.id === "string" && item.id
-          ? item.id
-          : `node-${i}`;
-
-    // Backend schema: `label` holds the node kind (File, Class, Function, Route); `name` holds the symbol
-    const kind =
-      typeof item.label === "string" && item.label.trim()
-        ? item.label.trim().toUpperCase()
-        : typeof item.kind === "string" && item.kind.trim()
-          ? item.kind.trim().toUpperCase()
-          : typeof item.type === "string" && item.type.trim()
-            ? item.type.trim().toUpperCase()
-            : "NODE";
-
-    const rawName = typeof item.name === "string" ? item.name.trim() : "";
-    const qualifiedName = typeof item.qualified_name === "string" ? item.qualified_name.trim() : "";
-
-    let displayLabel = rawName || qualifiedName || `#${id}`;
-    if (kind === "ROUTE" && qualifiedName.startsWith("__route__")) {
-      const parts = qualifiedName.split("__").filter(Boolean);
-      if (parts.length >= 3) {
-        displayLabel = `${parts[1]} ${parts.slice(2).join("__")}`;
-      }
-    }
-
-    const path =
-      typeof item.file_path === "string"
-        ? item.file_path.trim()
-        : typeof item.path === "string"
-          ? item.path.trim()
-          : "";
-    const startLine = typeof item.start_line === "number" ? item.start_line : 0;
-    const degree = typeof item.degree === "number" ? item.degree : 0;
-
-    out.push({
-      id,
-      numericId,
-      label: displayLabel,
-      kind,
-      path,
-      qualifiedName,
-      startLine,
-      degree,
-    });
-  }
-
-  // Prioritize real source-backed nodes with higher graph degree for empty-query browsing
-  out.sort((a, b) => {
-    const aHasPath = a.path ? 1 : 0;
-    const bHasPath = b.path ? 1 : 0;
-    if (aHasPath !== bHasPath) return bHasPath - aHasPath;
-    return b.degree - a.degree;
-  });
-
-  return out;
-}
-
-function scoreCodeNode(node: CodebaseNodeEntry, q: string): number {
-  const lbl = node.label.toLowerCase();
-  const path = node.path.toLowerCase();
-  const qn = node.qualifiedName.toLowerCase();
-  const kind = node.kind.toLowerCase();
-
-  if (lbl === q) return 100;
-  if (lbl.startsWith(q)) return 85;
-  if (lbl.includes(q)) return 70;
-  if (path.includes(q)) return 55;
-  if (qn.includes(q)) return 40;
-  if (kind.includes(q)) return 25;
-  return 0;
-}
-
-function renderNodeIcon(kind: string): React.ReactNode {
-  if (kind === "FILE" || kind === "MODULE") {
-    return <FileCode2 className="h-3.5 w-3.5 text-primary" />;
-  }
-  if (kind === "ROUTE" || kind === "ENDPOINT") {
-    return <Route className="h-3.5 w-3.5 text-accent-warning" />;
-  }
-  return <Code2 className="h-3.5 w-3.5 text-accent-info" />;
 }
 
 function readLocalChatThreads(): StoredThreadEntry[] {
@@ -220,12 +87,10 @@ export default function GlobalSpotlight({
   onToggleAzarkCode,
 }: GlobalSpotlightProps) {
   const isFa = locale === "fa";
+  const commandListId = useId();
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SpotlightScope>("ALL");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [codeNodes, setCodeNodes] = useState<CodebaseNodeEntry[]>(() => cachedCodebaseNodes ?? []);
-  const [isLoadingCode, setIsLoadingCode] = useState(false);
-  const [codeError, setCodeError] = useState<string | null>(null);
   const [threads, setThreads] = useState<StoredThreadEntry[]>([]);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -243,41 +108,11 @@ export default function GlobalSpotlight({
       inputRef.current?.focus();
     }, 15);
 
-    if (cachedCodebaseNodes === null) {
-      let cancelled = false;
-      const loadTimer = setTimeout(() => {
-        if (cancelled) return;
-        setIsLoadingCode(true);
-        setCodeError(null);
-        void bffFetch<unknown>("/api/codebase/graph")
-          .then((res) => {
-            if (cancelled) return;
-            const parsed = normalizeGraphNodes(res);
-            cachedCodebaseNodes = parsed;
-            setCodeNodes(parsed);
-          })
-          .catch(() => {
-            if (!cancelled) {
-              setCodeError(isFa ? "ایندکس کدبیس در دسترس نیست" : "Codebase graph index unavailable");
-            }
-          })
-          .finally(() => {
-            if (!cancelled) setIsLoadingCode(false);
-          });
-      }, 0);
-      return () => {
-        cancelled = true;
-        clearTimeout(initTimer);
-        clearTimeout(focusTimer);
-        clearTimeout(loadTimer);
-      };
-    }
-
     return () => {
       clearTimeout(initTimer);
       clearTimeout(focusTimer);
     };
-  }, [open, isFa]);
+  }, [open]);
 
   const closeSpotlight = useCallback(() => onOpenChange(false), [onOpenChange]);
 
@@ -285,67 +120,7 @@ export default function GlobalSpotlight({
     const q = query.trim().toLowerCase();
     const items: SpotlightResultItem[] = [];
 
-    // 1) Codebase Graph Nodes (scored when searching; top source nodes when empty)
-    if (scope === "ALL" || scope === "CODEBASE") {
-      const limit = scope === "CODEBASE" ? 30 : q ? 14 : 6;
-      let pickedNodes: CodebaseNodeEntry[];
-
-      if (!q) {
-        pickedNodes = codeNodes.slice(0, limit);
-      } else {
-        const scored: Array<{ node: CodebaseNodeEntry; score: number }> = [];
-        for (let i = 0; i < codeNodes.length; i++) {
-          const s = scoreCodeNode(codeNodes[i], q);
-          if (s > 0) scored.push({ node: codeNodes[i], score: s });
-        }
-        scored.sort((a, b) => b.score - a.score || b.node.degree - a.node.degree);
-        pickedNodes = scored.slice(0, limit).map((e) => e.node);
-      }
-
-      for (const node of pickedNodes) {
-        const subtitle = node.path
-          ? node.startLine > 0
-            ? `${node.path}:${node.startLine}`
-            : node.path
-          : node.qualifiedName || `#${node.id}`;
-
-        items.push({
-          id: `code-${node.id}`,
-          group: "CODEBASE",
-          title: node.label,
-          subtitle,
-          badge: node.kind,
-          icon: renderNodeIcon(node.kind),
-          onSelect: () => {
-            const payload = {
-              id: node.numericId ?? node.id,
-              label: node.label,
-              path: node.path,
-            };
-            try {
-              window.sessionStorage.setItem(SPOTLIGHT_PENDING_NODE_KEY, JSON.stringify(payload));
-            } catch {
-              // Ignore sessionStorage restrictions
-            }
-            onSelectTab("GRAPH");
-            window.dispatchEvent(
-              new CustomEvent("azark:spotlight:select-node", { detail: payload })
-            );
-            if (node.path && typeof navigator !== "undefined" && navigator.clipboard) {
-              void navigator.clipboard.writeText(node.path).catch(() => {});
-            }
-            toast.info(
-              node.path
-                ? `${node.label} · ${node.path}`
-                : `Focused ${node.label} in Codebase Graph`
-            );
-            closeSpotlight();
-          },
-        });
-      }
-    }
-
-    // 2) Saved Command Center Threads
+    // 1) Saved Command Center Threads
     if (scope === "ALL" || scope === "THREADS") {
       for (const th of threads) {
         if (q && !th.title.toLowerCase().includes(q)) continue;
@@ -369,7 +144,7 @@ export default function GlobalSpotlight({
       }
     }
 
-    // 3) Quick OS Actions
+    // 2) Quick OS Actions
     if (scope === "ALL" || scope === "ACTIONS") {
       const quickActions: SpotlightResultItem[] = [
         {
@@ -465,7 +240,7 @@ export default function GlobalSpotlight({
       }
     }
 
-    // 4) Workspace Modules
+    // 3) Workspace Modules
     if (scope === "VIEWS" || (scope === "ALL" && q.length > 0)) {
       for (const nav of navItems) {
         if (
@@ -495,7 +270,6 @@ export default function GlobalSpotlight({
   }, [
     activeTab,
     closeSpotlight,
-    codeNodes,
     isFa,
     navItems,
     onReconnectWs,
@@ -507,6 +281,35 @@ export default function GlobalSpotlight({
     scope,
     threads,
   ]);
+
+  const commandGroups = useMemo<CmdGroup[]>(() => {
+    const labels: Record<SpotlightResultItem["group"], string> = {
+      THREADS: isFa ? "مکالمات" : "Threads",
+      ACTIONS: isFa ? "اکشن‌ها" : "Actions",
+      VIEWS: isFa ? "نماها" : "Views",
+    };
+    const kinds: Record<SpotlightResultItem["group"], CmdItem["kind"]> = {
+      THREADS: "thread",
+      ACTIONS: "action",
+      VIEWS: "view",
+    };
+
+    return (["THREADS", "ACTIONS", "VIEWS"] as const)
+      .map((group) => ({
+        heading: labels[group],
+        items: results
+          .filter((item) => item.group === group)
+          .map((item) => ({
+            id: item.id,
+            label: item.title,
+            hint: item.subtitle,
+            badge: item.badge,
+            icon: item.icon,
+            kind: kinds[group],
+          })),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [isFa, results]);
 
   const [prevQueryScope, setPrevQueryScope] = useState(`${scope}::${query}`);
   const queryScopeKey = `${scope}::${query}`;
@@ -543,7 +346,6 @@ export default function GlobalSpotlight({
 
   const scopes: Array<{ id: SpotlightScope; label: string; count?: number }> = [
     { id: "ALL", label: isFa ? "همه" : "All" },
-    { id: "CODEBASE", label: isFa ? "کدبیس" : "Codebase", count: codeNodes.length || undefined },
     { id: "THREADS", label: isFa ? "مکالمات" : "Threads", count: threads.length || undefined },
     { id: "ACTIONS", label: isFa ? "اکشن‌ها" : "Actions" },
     { id: "VIEWS", label: isFa ? "نماها" : "Views" },
@@ -573,21 +375,26 @@ export default function GlobalSpotlight({
           >
             {/* Search Input Header */}
             <div className="flex items-center gap-3 border-b border-border-subtle px-4 py-3">
-              {isLoadingCode ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
-              ) : (
-                <Search className="h-4 w-4 shrink-0 text-primary" />
-              )}
+              <Search className="h-4 w-4 shrink-0 text-primary" />
               <input
                 ref={inputRef}
                 type="text"
+                role="combobox"
+                aria-expanded="true"
+                aria-controls={commandListId}
+                aria-activedescendant={
+                  results.length
+                    ? `${commandListId}-option-${Math.min(activeIndex, results.length - 1)}`
+                    : undefined
+                }
+                aria-autocomplete="list"
                 dir="auto"
                 value={query}
                 onChange={(ev) => setQuery(ev.target.value)}
                 placeholder={
                   isFa
-                    ? "جستجو در کدبیس (فایل، کلاس، تابع)، مکالمات یا اکشن‌های AZARK..."
-                    : "Search codebase symbols, files, threads, or run OS actions..."
+                    ? "جستجوی فضاهای کاری، مکالمات یا اکشن‌های AZARK..."
+                    : "Search workspaces, threads, or run OS actions..."
                 }
                 className="min-w-0 flex-1 bg-transparent font-sans text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
@@ -606,7 +413,7 @@ export default function GlobalSpotlight({
               </kbd>
             </div>
 
-            {/* Scope Filter Pills + Memory Hook Indicator */}
+            {/* Workspace and command filters */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-elevated px-4 py-2">
               <div className="flex flex-wrap items-center gap-1">
                 {scopes.map((s) => (
@@ -628,77 +435,28 @@ export default function GlobalSpotlight({
                   </button>
                 ))}
               </div>
-
-              <span
-                title="Memory index hook will connect once the Memory backend milestone completes"
-                className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[9px] text-muted-foreground"
-              >
-                <Brain className="h-2.5 w-2.5 text-muted-foreground" />
-                <span>{isFa ? "حافظه · به‌زودی" : "Memory · Hook ready"}</span>
-              </span>
             </div>
 
             {/* Results List */}
             <div className="flex-1 overflow-y-auto p-2">
-              {codeError && scope === "CODEBASE" && (
-                <div className="mb-2 rounded-lg border border-accent-warning/35 bg-accent-warning/10 px-3 py-2 font-mono text-[11px] text-accent-warning">
-                  {codeError}
-                </div>
-              )}
-
-              {results.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 text-center">
-                  <Sparkles className="h-5 w-5 text-muted-foreground" />
-                  <p className="mt-2 font-mono text-xs text-muted-foreground">
-                    {isFa ? "نتیجه‌ای یافت نشد." : "No matching codebase nodes, threads, or actions."}
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-0.5">
-                  {results.map((item, idx) => {
-                    const isFocused = idx === activeIndex;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onClick={item.onSelect}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-start transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-                          isFocused
-                            ? "border-primary/40 bg-surface-elevated text-foreground"
-                            : "border-transparent text-muted-foreground hover:bg-surface-elevated/60"
-                        )}
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-canvas">
-                            {item.icon}
-                          </span>
-                          <div className="min-w-0">
-                            <div dir="auto" className="truncate font-sans text-xs font-medium text-foreground">
-                              {item.title}
-                            </div>
-                            {item.subtitle && (
-                              <div dir="ltr" className="truncate font-mono text-[10px] text-muted-foreground">
-                                {item.subtitle}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          {item.badge && (
-                            <span className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] uppercase text-muted-foreground">
-                              {item.badge}
-                            </span>
-                          )}
-                          {isFocused && <CornerDownLeft className="h-3 w-3 text-primary" />}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <CommandNav
+                groups={commandGroups}
+                listId={commandListId}
+                activeIndex={activeIndex}
+                onActiveIndexChange={setActiveIndex}
+                onRun={(item) => results.find((result) => result.id === item.id)?.onSelect()}
+                ariaLabel={isFa ? "نتایج جستجو" : "Search results"}
+                emptyState={
+                  <div className="flex flex-col items-center justify-center gap-2">
+                    <Sparkles className="h-5 w-5 text-muted-foreground" />
+                    <span>
+                      {isFa
+                        ? "نتیجه‌ای برای فضاهای کاری، مکالمات یا اکشن‌ها یافت نشد."
+                        : "No matching workspaces, threads, or actions."}
+                    </span>
+                  </div>
+                }
+              />
             </div>
 
             {/* Footer Hints */}
@@ -707,9 +465,7 @@ export default function GlobalSpotlight({
               className="flex items-center justify-between border-t border-border-subtle bg-surface-elevated px-4 py-2 font-mono text-[10px] text-muted-foreground tabular-nums"
             >
               <span>
-                {codeNodes.length > 0
-                  ? `${codeNodes.length.toLocaleString()} codebase nodes indexed`
-                  : "AZARK Spotlight"}
+                {isFa ? "AZARK Spotlight" : "AZARK Spotlight"}
               </span>
               <span className="hidden sm:inline">↑↓ navigate · Enter open · Esc close</span>
             </div>

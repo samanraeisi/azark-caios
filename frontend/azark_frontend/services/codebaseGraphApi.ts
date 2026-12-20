@@ -54,6 +54,7 @@ export async function fetchCodebaseGraph(params: {
   hops?: 1 | 2;
   maxNodes?: number;
   maxEdges?: number;
+  signal?: AbortSignal;
 }): Promise<CodebaseGraphResponse> {
   const qs = new URLSearchParams();
   if (params.mode) qs.set("mode", params.mode);
@@ -69,6 +70,7 @@ export async function fetchCodebaseGraph(params: {
   const res = await fetch(`/api/codebase/graph?${qs.toString()}`, {
     method: "GET",
     cache: "no-store",
+    signal: params.signal,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -82,6 +84,7 @@ export async function fetchCodebaseSnippet(params: {
   startLine?: number;
   endLine?: number;
   fullFile?: boolean;
+  signal?: AbortSignal;
 }): Promise<CodebaseSnippetResponse> {
   const qs = new URLSearchParams({ file_path: params.filePath });
   if (params.startLine) qs.set("start_line", String(params.startLine));
@@ -91,6 +94,7 @@ export async function fetchCodebaseSnippet(params: {
   const res = await fetch(`/api/codebase/snippet?${qs.toString()}`, {
     method: "GET",
     cache: "no-store",
+    signal: params.signal,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

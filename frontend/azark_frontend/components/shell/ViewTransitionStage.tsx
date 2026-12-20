@@ -15,6 +15,9 @@ const TAB_ORDER: readonly PrimarySidebarTab[] = [
   "ATLAS",
   "MEMORY",
   "SECURITY",
+  "CODE_SYNAPSE",
+  "VAULT",
+  "OFFLINE_SOURCES",
 ];
 
 function computeDirection(prev: PrimarySidebarTab, next: PrimarySidebarTab): number {

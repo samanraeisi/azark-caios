@@ -20,7 +20,6 @@ from core.llm.gpu_arbiter import Priority, UnifiedGPUGovernor
 from core.memory.bitemporal_graph import (
     BiTemporalFact,
     BiTemporalGraphStore,
-    CypherQueryBuilder,
     Neo4jFactBackend,
     SQLiteFactBackend,
 )
@@ -250,39 +249,6 @@ def _assert_fact_round_trip(
     ) == []
 
 
-def _assert_neo4j_fact_round_trip(driver, fact: BiTemporalFact) -> None:
-    # Keep this storage probe independent of Neo4j's DateTime-to-Pydantic decoder.
-    def query(as_of: datetime, system_as_of: datetime):
-        records, _summary, _keys = driver.execute_query(
-            CypherQueryBuilder.QUERY,
-            parameters_={
-                "project_scope": fact.project_scope,
-                "as_of": as_of,
-                "system_as_of": system_as_of,
-                "subject": fact.subject,
-            },
-        )
-        return [record["fact"] for record in records]
-
-    matches = query(
-        datetime(2024, 2, 1, tzinfo=UTC),
-        datetime(2025, 7, 1, tzinfo=UTC),
-    )
-    assert len(matches) == 1
-    values = dict(matches[0])
-    valid_from = values["valid_from"]
-    created_at = values["created_at"]
-    if callable(getattr(valid_from, "to_native", None)):
-        valid_from = valid_from.to_native()
-    if callable(getattr(created_at, "to_native", None)):
-        created_at = created_at.to_native()
-    assert values["fact_id"] == fact.fact_id
-    assert valid_from == fact.valid_from
-    assert created_at == fact.created_at
-    assert query(datetime(2024, 1, 1, tzinfo=UTC), datetime(2025, 7, 1, tzinfo=UTC)) == []
-    assert query(datetime(2024, 2, 1, tzinfo=UTC), datetime(2025, 6, 1, tzinfo=UTC)) == []
-
-
 def test_live_sqlite_bitemporal_fact_survives_fresh_store_instance(tmp_path: Path):
     scope = f"p3_live_test_{uuid4().hex}"
     fact = _fact(scope, f"{scope}:fact")
@@ -351,7 +317,7 @@ def test_live_neo4j_bitemporal_fact_survives_fresh_store_instance():
             first_store.close()
             restarted_store = BiTemporalGraphStore(Neo4jFactBackend(driver))
             assert restarted_store.backend_mode == "neo4j"
-            _assert_neo4j_fact_round_trip(driver, fact)
+            _assert_fact_round_trip(restarted_store, fact)
         finally:
             if restarted_store is not None:
                 restarted_store.close()

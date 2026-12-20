@@ -297,7 +297,7 @@ export default function ModelsConsole() {
               / {gpu?.available ? formatVramMb(gpu.vram_total_mb, isFa) : isFa ? "۴.۰ گیگابایت" : "4.0 GiB"}
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
             <div
               className={cn(
                 "h-full rounded-full transition-all duration-300",
@@ -332,7 +332,7 @@ export default function ModelsConsole() {
               </span>
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
             <div
               className={cn("h-full rounded-full transition-all duration-300", isPowerCapped ? "bg-amber-400" : "bg-primary")}
               style={{ width: `${powerPct}%` }}
@@ -374,7 +374,7 @@ export default function ModelsConsole() {
           </div>
           <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-canvas px-2.5 py-1.5 font-sans text-[10px]">
             <span className="text-ink-muted">{isFa ? "حافظه فشرده" : "ZRAM"}</span>
-            <span className="text-[#A78BFA] tabular-nums">
+            <span className="text-accent-secondary tabular-nums">
               {hw?.zram_used_mb != null
                 ? `${formatVramMb(hw.zram_used_mb, isFa)} / ${formatVramMb(hw.zram_total_mb ?? 0, isFa)}`
                 : "—"}
@@ -606,7 +606,7 @@ export default function ModelsConsole() {
               <div className="text-[10px] text-ink-muted">
                 {isFa ? "اوج حافظه فشرده (۴۰ دقیقه)" : "PEAK ZRAM / 40M"}
               </div>
-              <div className="mt-1 text-sm font-bold text-[#A78BFA] tabular-nums">
+              <div className="mt-1 text-sm font-bold text-accent-secondary tabular-nums">
                 {cal?.d3_airllm_27b ? formatVramMb(cal.d3_airllm_27b.peak_zram_mib, isFa) : "—"}
               </div>
             </div>

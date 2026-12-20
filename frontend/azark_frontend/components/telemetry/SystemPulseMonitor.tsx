@@ -94,9 +94,9 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
     };
   }, [open]);
 
-  const cpu = latest?.cpu_percent ?? 0;
-  const ramPct = latest?.ram_percent ?? 0;
-  const vramPct = latest?.gpu.vram_percent ?? 0;
+  const cpu = latest?.cpu_percent;
+  const ramPct = latest?.ram_percent;
+  const vramPct = latest?.gpu.available ? latest.gpu.vram_percent : undefined;
   const vramUsedMb = latest?.gpu.available ? latest.gpu.vram_used_mb : 0;
   const vramUsedLabel = latest?.gpu.available
     ? vramUsedMb < 100
@@ -108,7 +108,7 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
         : `${(vramUsedMb / 1024).toFixed(1)}G`
     : "—";
   const vramTotalGb = latest?.gpu.available ? (latest.gpu.vram_total_mb / 1024).toFixed(1) : "—";
-  const servicesUp = latest ? Object.values(latest.services).filter(Boolean).length : 0;
+  const servicesUp = latest ? Object.values(latest.services).filter(Boolean).length : null;
   const servicesTotal = SERVICE_LABELS.length;
 
   return (
@@ -128,12 +128,14 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
         <span className="hidden items-center gap-2 md:inline-flex">
           <span>
             {isFa ? "پردازنده" : "CPU"}{" "}
-            <strong className={thresholdColor(cpu)}>{latest ? `${Math.round(cpu)}%` : "—"}</strong>
+            <strong className={cpu === undefined ? "text-muted-foreground" : thresholdColor(cpu)}>
+              {cpu === undefined ? "—" : `${Math.round(cpu)}%`}
+            </strong>
           </span>
           <span className="text-border-strong">|</span>
           <span>
             {isFa ? "گرافیک" : "VRAM"}{" "}
-            <strong className={thresholdColor(vramPct)}>
+            <strong className={vramPct === undefined ? "text-muted-foreground" : thresholdColor(vramPct)}>
               {latest?.gpu.available
                 ? isFa
                   ? `${vramUsedLabel} از ${vramTotalGb} گیگ`
@@ -144,7 +146,7 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
           <span className="text-border-strong">|</span>
           <span>
             {isFa ? "رم" : "RAM"}{" "}
-            <strong className={thresholdColor(ramPct)}>
+            <strong className={ramPct === undefined ? "text-muted-foreground" : thresholdColor(ramPct)}>
               {latest
                 ? isFa
                   ? `${latest.ram_used_gb.toFixed(1)} از ${latest.ram_total_gb.toFixed(1)} گیگ`
@@ -198,8 +200,8 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                     <span className="inline-flex items-center gap-1">
                       <Cpu className="h-3 w-3 text-primary" /> {isFa ? "پردازنده" : "CPU"}
                     </span>
-                    <span className={cn("font-semibold tabular-nums", thresholdColor(cpu))}>
-                      {cpu.toFixed(0)}%
+                    <span className={cn("font-semibold tabular-nums", cpu === undefined ? "text-muted-foreground" : thresholdColor(cpu))}>
+                      {cpu === undefined ? (isFa ? "ناموجود" : "N/A") : `${cpu.toFixed(0)}%`}
                     </span>
                   </div>
                   <MiniSparkline
@@ -215,7 +217,7 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                     <span className="inline-flex items-center gap-1">
                       <HardDrive className="h-3 w-3 text-accent-primary" /> {isFa ? "حافظه گرافیکی" : "VRAM"}
                     </span>
-                    <span className={cn("font-semibold tabular-nums", thresholdColor(vramPct))}>
+                    <span className={cn("font-semibold tabular-nums", vramPct === undefined ? "text-muted-foreground" : thresholdColor(vramPct))}>
                       {latest?.gpu.available
                         ? isFa
                           ? `${vramUsedLabel}/${vramTotalGb} گیگ`
@@ -236,8 +238,8 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                 <div className="rounded-xl border border-border-subtle bg-canvas p-2.5">
                   <div className="flex items-center justify-between font-sans text-[10px] text-muted-foreground">
                     <span>{isFa ? "حافظه رم سیستم" : "HOST RAM"}</span>
-                    <span className={cn("font-semibold tabular-nums", thresholdColor(ramPct))}>
-                      {ramPct.toFixed(0)}%
+                    <span className={cn("font-semibold tabular-nums", ramPct === undefined ? "text-muted-foreground" : thresholdColor(ramPct))}>
+                      {ramPct === undefined ? (isFa ? "ناموجود" : "N/A") : `${ramPct.toFixed(0)}%`}
                     </span>
                   </div>
                   <MiniSparkline
@@ -274,12 +276,14 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                     {isFa ? "سرویس‌های محلی" : "LOCAL SERVICES"}
                   </span>
                   <span className="tabular-nums text-primary">
-                    {isFa ? `${servicesUp} از ${servicesTotal} فعال` : `${servicesUp}/${servicesTotal} UP`}
+                    {servicesUp === null
+                      ? isFa ? "ناموجود" : "N/A"
+                      : isFa ? `${servicesUp} از ${servicesTotal} فعال` : `${servicesUp}/${servicesTotal} UP`}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 font-sans text-[10px]">
                   {SERVICE_LABELS.map((svc) => {
-                    const up = Boolean(latest?.services[svc.key]);
+                    const up = latest ? Boolean(latest.services[svc.key]) : null;
                     return (
                       <div
                         key={svc.key}
@@ -289,13 +293,14 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                           <span
                             className={cn(
                               "h-1.5 w-1.5 shrink-0 rounded-full",
-                              up ? "bg-primary" : "bg-accent-danger"
+                              up === null ? "bg-border-strong" : up ? "bg-primary" : "bg-accent-danger"
                             )}
                           />
                           {isFa ? svc.fa : svc.en}
                         </span>
-                        <span dir="ltr" className="font-mono text-[9px] text-muted-foreground tabular-nums">
-                          :{svc.port}
+                        <span className="flex items-center gap-1 font-mono text-[9px] text-muted-foreground tabular-nums">
+                          <span dir="ltr">:{svc.port}</span>
+                          <span>{up === null ? (isFa ? "ناموجود" : "N/A") : up ? (isFa ? "فعال" : "UP") : (isFa ? "خاموش" : "OFF")}</span>
                         </span>
                       </div>
                     );

@@ -23,15 +23,15 @@ import { NetworkStatusResponse, NetworkAuditEvent, NetworkProfileType } from "@/
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InlineAlert, StatusBadge } from "@/components/ui/primitives";
+import { ExpandableTable } from "@/components/expandable-table";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
+import { translateGatewayError, translateUiMessage } from "@/lib/ui/localeDictionary";
+import DesktopPerceptionCard from "@/components/security/DesktopPerceptionCard";
 
 function localizeProfile(profile: string | null | undefined, isFa: boolean): string {
   const key = (profile || "").trim().toLowerCase();
-  if (!key) return isFa ? "ناموجود" : "UNAVAILABLE";
-  if (!isFa) return key.replace(/_/g, " ").toUpperCase();
-  if (key === "open_bridge") return "پل باز";
-  if (key === "sentinel_egress") return "پروکسی سنتینل";
-  if (key === "isolated") return "ایزوله کامل";
-  return profile || "ناموجود";
+  const label = key ? key.replace(/_/g, " ").toUpperCase() : "UNAVAILABLE";
+  return translateUiMessage(label, isFa ? "fa" : "en");
 }
 
 function localizeRiskLevel(risk: string, isFa: boolean): string {
@@ -78,7 +78,6 @@ export default function SentinelConsole() {
 
   const [pendingProfile, setPendingProfile] = useState<NetworkProfileType | null>(null);
   const [isConfirmingClear, setIsConfirmingClear] = useState<boolean>(false);
-  const [selectedEvent, setSelectedEvent] = useState<NetworkAuditEvent | null>(null);
 
   const [profileFilter, setProfileFilter] = useState<string>("");
   const [taskIdFilter, setTaskIdFilter] = useState<string>("");
@@ -109,7 +108,7 @@ export default function SentinelConsole() {
             : isFa
               ? "بارگذاری وضعیت امنیت شبکه ناموفق بود."
               : "Failed to load network security state";
-        setError(msg);
+        setError(translateGatewayError(msg, isFa ? "fa" : "en"));
       } finally {
         if (!silent) setIsLoading(false);
       }
@@ -226,8 +225,9 @@ export default function SentinelConsole() {
           : isFa
             ? "ثبت تصمیم تأییدیه ناموفق بود."
             : "Failed to submit approval decision.";
-      toast.error(msg);
-      setError(msg);
+      const localizedMsg = translateGatewayError(msg, isFa ? "fa" : "en");
+      toast.error(localizedMsg);
+      setError(localizedMsg);
     } finally {
       setBusyApprovalId(null);
     }
@@ -261,8 +261,9 @@ export default function SentinelConsole() {
           : isFa
             ? "اعمال سیاست دستی ناموفق بود."
             : "Override update failed";
-      toast.error(msg);
-      setError(msg);
+      const localizedMsg = translateGatewayError(msg, isFa ? "fa" : "en");
+      toast.error(localizedMsg);
+      setError(localizedMsg);
     } finally {
       setIsMutating(false);
     }
@@ -288,8 +289,9 @@ export default function SentinelConsole() {
           : isFa
             ? "حذف سیاست دستی ناموفق بود."
             : "Clearing override failed";
-      toast.error(msg);
-      setError(msg);
+      const localizedMsg = translateGatewayError(msg, isFa ? "fa" : "en");
+      toast.error(localizedMsg);
+      setError(localizedMsg);
     } finally {
       setIsMutating(false);
     }
@@ -310,7 +312,7 @@ export default function SentinelConsole() {
       <div className="azark-security-header flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle p-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-5 w-5 text-cyan-400" />
+            <ShieldCheck className="h-5 w-5 text-primary" />
             <h2 className="font-sans text-sm font-bold tracking-wide text-white">
               {isFa
                 ? "کنسول سنتینل :: حاکمیت شبکه و کنترل خروجی ایمن"
@@ -357,18 +359,24 @@ export default function SentinelConsole() {
       </div>
 
       {/* Notifications */}
-      {error && <InlineAlert message={error} onRetry={loadStatus} className="azark-security-error" />}
+      {error && (
+        <InlineAlert
+          message={translateGatewayError(error, isFa ? "fa" : "en")}
+          onRetry={loadStatus}
+          className="azark-security-error"
+        />
+      )}
 
       {feedback && (
-        <div className="flex items-center justify-between rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3.5 text-xs text-emerald-300">
+        <div className="flex items-center justify-between rounded-xl border border-primary/40 bg-primary/10 p-3.5 text-xs text-primary">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
             <span>{feedback}</span>
           </div>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="cursor-pointer text-emerald-400 hover:text-foreground"
+            className="cursor-pointer text-primary hover:text-foreground"
             aria-label={isFa ? "بستن اعلان" : "Dismiss notification"}
           >
             <X className="h-4 w-4" />
@@ -376,19 +384,21 @@ export default function SentinelConsole() {
         </div>
       )}
 
+      <DesktopPerceptionCard />
+
       {/* 2. Three Network Profile Architecture Cards */}
       <div className="grid grid-cols-1 gap-4 @2xl/workspace:grid-cols-3">
         {/* Profile 1: OPEN_BRIDGE */}
         <div
           className={`hud-panel flex flex-col justify-between p-4 transition-all ${
             effectiveProfile === "open_bridge"
-              ? "border-amber-500/60 bg-surface shadow-[0_0_15px_rgba(245,158,11,0.1)]"
+              ? "border-accent-warning/60 bg-surface shadow-sm"
               : "border-border-subtle/90 bg-canvas"
           }`}
         >
           <div className="space-y-2.5 text-start">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-amber-400">
+              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-accent-warning">
                 <Globe className="h-4 w-4" />
                 {isFa ? "پل باز (دسترسی مستقیم)" : "OPEN_BRIDGE"}
               </span>
@@ -410,7 +420,7 @@ export default function SentinelConsole() {
               </div>
               <div>
                 {isFa ? "فیلترینگ: " : "Filtering: "}
-                <span className="text-amber-400">
+                <span className="text-accent-warning">
                   {isFa ? "ندارد (چابکی توسعه)" : "None (Developer Agility)"}
                 </span>
               </div>
@@ -419,7 +429,7 @@ export default function SentinelConsole() {
 
           <div className="mt-4 border-t border-border-subtle/80 pt-3">
             {effectiveProfile === "open_bridge" ? (
-              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-amber-400">
+              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-accent-warning">
                 <CheckCircle2 className="h-4 w-4" />
                 {isFa ? "وضعیت فعال کنونی" : "Active Effective Posture"}
               </span>
@@ -428,7 +438,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => setPendingProfile("open_bridge")}
                 disabled={!data || isMutating}
-                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-accent-warning/50 hover:bg-accent-warning/10 hover:text-accent-warning disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isFa ? "فعال‌سازی پل باز" : "Engage Open Bridge"}
               </button>
@@ -440,13 +450,13 @@ export default function SentinelConsole() {
         <div
           className={`hud-panel flex flex-col justify-between p-4 transition-all ${
             effectiveProfile === "sentinel_egress"
-              ? "border-cyan-500/60 bg-surface shadow-[0_0_15px_rgba(67,217,232,0.1)]"
+              ? "border-primary/60 bg-surface shadow-sm"
               : "border-border-subtle/90 bg-canvas"
           }`}
         >
           <div className="space-y-2.5 text-start">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-cyan-400">
+              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-primary">
                 <Shield className="h-4 w-4" />
                 {isFa ? "پروکسی خروجی سنتینل" : "SENTINEL_EGRESS"}
               </span>
@@ -468,7 +478,7 @@ export default function SentinelConsole() {
               </div>
               <div>
                 {isFa ? "فهرست مجاز: " : "Catalog: "}
-                <span dir="ltr" className="font-mono text-cyan-300">
+                <span dir="ltr" className="font-mono text-primary">
                   {data
                     ? data.presets_catalog.join(", ") || (isFa ? "پروفایلی گزارش نشده" : "No presets reported")
                     : isFa
@@ -481,7 +491,7 @@ export default function SentinelConsole() {
 
           <div className="mt-4 border-t border-border-subtle/80 pt-3">
             {effectiveProfile === "sentinel_egress" ? (
-              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-cyan-400">
+              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-primary">
                 <CheckCircle2 className="h-4 w-4" />
                 {isFa ? "وضعیت فعال کنونی" : "Active Effective Posture"}
               </span>
@@ -490,7 +500,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => setPendingProfile("sentinel_egress")}
                 disabled={!data || isMutating}
-                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-primary/50 hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isFa ? "اعمال پروکسی سنتینل" : "Enforce Sentinel Proxy"}
               </button>
@@ -502,13 +512,13 @@ export default function SentinelConsole() {
         <div
           className={`hud-panel flex flex-col justify-between p-4 transition-all ${
             effectiveProfile === "isolated"
-              ? "border-rose-500/60 bg-surface shadow-[0_0_15px_rgba(244,63,94,0.1)]"
+              ? "border-accent-danger/60 bg-surface shadow-sm"
               : "border-border-subtle/90 bg-canvas"
           }`}
         >
           <div className="space-y-2.5 text-start">
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-rose-400">
+              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-accent-danger">
                 <Lock className="h-4 w-4" />
                 {isFa ? "ایزوله کامل (قطع شبکه)" : "ISOLATED"}
               </span>
@@ -532,7 +542,7 @@ export default function SentinelConsole() {
               </div>
               <div>
                 {isFa ? "مسیر جایگزین: " : "Fallback: "}
-                <span className="text-rose-400">
+                <span className="text-accent-danger">
                   {isFa ? "اکیداً ممنوع" : "Strictly Prohibited"}
                 </span>
               </div>
@@ -541,7 +551,7 @@ export default function SentinelConsole() {
 
           <div className="mt-4 border-t border-border-subtle/80 pt-3">
             {effectiveProfile === "isolated" ? (
-              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-rose-400">
+              <span className="flex items-center gap-1.5 font-sans text-xs font-bold text-accent-danger">
                 <CheckCircle2 className="h-4 w-4" />
                 {isFa ? "وضعیت فعال کنونی" : "Active Effective Posture"}
               </span>
@@ -550,7 +560,7 @@ export default function SentinelConsole() {
                 type="button"
                 onClick={() => setPendingProfile("isolated")}
                 disabled={!data || isMutating}
-                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                className="w-full cursor-pointer border border-border-strong bg-surface py-1.5 font-sans text-xs text-foreground transition-all hover:border-accent-danger/50 hover:bg-accent-danger/10 hover:text-accent-danger disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isFa ? "اعمال ایزوله کامل" : "Enforce Air-Gap Isolation"}
               </button>
@@ -572,7 +582,7 @@ export default function SentinelConsole() {
             <div className="mt-0.5 font-sans text-[11px] text-muted-foreground">
               {isFa ? "سیاست دستی فعلی: " : "Current Override: "}
               {data?.owner_override ? (
-                <strong className="font-bold text-cyan-300">
+                <strong className="font-bold text-primary">
                   {localizeProfile(data.owner_override, isFa)}
                 </strong>
               ) : data ? (
@@ -580,7 +590,7 @@ export default function SentinelConsole() {
                   {isFa ? "ندارد (اجرا تحت پیش‌فرض سیستم)" : "None (Operating under System Default)"}
                 </span>
               ) : (
-                <span className="text-amber-400">{isFa ? "ناموجود" : "Unavailable"}</span>
+                <span className="text-accent-warning">{isFa ? "ناموجود" : "Unavailable"}</span>
               )}
             </div>
           </div>
@@ -591,7 +601,7 @@ export default function SentinelConsole() {
             type="button"
             onClick={() => setIsConfirmingClear(true)}
             disabled={isMutating}
-            className="cursor-pointer rounded-lg border border-amber-500/40 px-3 py-1.5 font-sans text-xs text-amber-300 transition-all hover:bg-amber-500/10"
+            className="cursor-pointer rounded-lg border border-accent-warning/40 px-3 py-1.5 font-sans text-xs text-accent-warning transition-all hover:bg-accent-warning/10"
           >
             {isFa ? "حذف سیاست دستی و بازگشت به پیش‌فرض" : "Clear Override & Return to Default"}
           </button>
@@ -602,7 +612,7 @@ export default function SentinelConsole() {
       <div className="border border-border-subtle bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-amber-400" />
+            <ShieldCheck className="h-4 w-4 text-accent-warning" />
             <h4 className="font-sans text-xs font-bold text-foreground">
               {isFa ? "صندوق تأییدیه‌های انسانی (گیت سیاست)" : "PolicyGate Approval Inbox"}
             </h4>
@@ -633,55 +643,114 @@ export default function SentinelConsole() {
               : "No elevated tool execution requests are currently waiting for owner approval."}
           </p>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-3 @2xl/workspace:grid-cols-2">
-            {pendingApprovals.map((req) => (
-              <div
-                key={req.request_id}
-                className="flex flex-col justify-between gap-3 rounded-lg border border-amber-500/35 bg-canvas p-3 font-sans text-xs"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span dir="ltr" className="font-mono font-semibold text-amber-300">
-                      {req.tool_name}
+          <div className="mt-3">
+            <ExpandableTable<PendingApprovalRequest>
+              data={pendingApprovals}
+              caption={isFa ? "درخواست‌های در انتظار تأیید PolicyGate" : "Pending PolicyGate approval requests"}
+              getRowId={(request) => request.request_id}
+              rowLabel={(request) =>
+                isFa ? `جزئیات درخواست ${request.tool_name}` : `Details for ${request.tool_name} approval`
+              }
+              columns={[
+                {
+                  key: "tool_name",
+                  header: isFa ? "ابزار" : "Tool",
+                  render: (request) => (
+                    <span dir="ltr" className="font-mono font-semibold text-foreground">
+                      {request.tool_title || request.tool_name}
                     </span>
-                    <StatusBadge
-                      tone={req.risk_level === "CRITICAL" || req.risk_level === "HIGH" ? "rose" : "amber"}
-                    >
-                      {localizeRiskLevel(req.risk_level, isFa)}
+                  ),
+                },
+                {
+                  key: "risk_level",
+                  header: isFa ? "ریسک" : "Risk",
+                  render: (request) => (
+                    <StatusBadge tone={request.risk_level === "CRITICAL" || request.risk_level === "HIGH" ? "rose" : "amber"}>
+                      {localizeRiskLevel(request.risk_level, isFa)}
                     </StatusBadge>
+                  ),
+                },
+                {
+                  key: "requested_at",
+                  header: isFa ? "درخواست‌شده" : "Requested",
+                  render: (request) => (
+                    <span dir="ltr" className="font-mono text-[10px] text-muted-foreground">
+                      {request.requested_at}
+                    </span>
+                  ),
+                  narrowHide: true,
+                },
+              ]}
+              renderDetail={(request) => {
+                const isHighRisk = request.risk_level === "HIGH" || request.risk_level === "CRITICAL";
+                const isBusy = busyApprovalId === request.request_id;
+                return (
+                  <div className="space-y-3">
+                    <dl className="grid gap-2 text-xs sm:grid-cols-2">
+                      <div>
+                        <dt className="text-muted-foreground">{isFa ? "شناسه مأموریت" : "Task ID"}</dt>
+                        <dd dir="ltr" className="break-all font-mono text-foreground">{request.task_id}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">{isFa ? "شناسه نشست" : "Session ID"}</dt>
+                        <dd dir="ltr" className="break-all font-mono text-foreground">{request.session_id}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">{isFa ? "مهلت" : "Expires"}</dt>
+                        <dd dir="ltr" className="font-mono text-foreground">{request.expires_at}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">{isFa ? "اثرانگشت عملیات" : "Action fingerprint"}</dt>
+                        <dd dir="ltr" className="break-all font-mono text-foreground">{request.action_fingerprint}</dd>
+                      </div>
+                    </dl>
+                    <div>
+                      <h5 className="mb-1 text-xs font-medium text-foreground">
+                        {isFa ? "پارامترهای دقیق" : "Exact arguments"}
+                      </h5>
+                      <pre dir="ltr" className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border-subtle bg-surface p-3 text-start font-mono text-[11px] text-foreground">
+                        {JSON.stringify(request.tool_arguments, null, 2)}
+                      </pre>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => void handleInlineApproval(request.request_id, "reject")}
+                        className="border-accent-danger/50 text-accent-danger hover:bg-accent-danger/10"
+                      >
+                        {isFa ? "رد درخواست" : "Reject"}
+                      </Button>
+                      {isHighRisk ? (
+                        <HoldToConfirm
+                          onConfirm={() => void handleInlineApproval(request.request_id, "approve")}
+                          tone="accent"
+                          duration={1500}
+                          resetAfter={1200}
+                          label={isFa ? "برای تأیید نگه دارید" : "Hold to authorize"}
+                          holdingLabel={isFa ? "برای تأیید نگه دارید…" : "Keep holding to authorize…"}
+                          doneLabel={isFa ? "تأیید ارسال شد" : "Authorization submitted"}
+                          disabled={isBusy}
+                        />
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={isBusy}
+                          onClick={() => void handleInlineApproval(request.request_id, "approve")}
+                          className="border-primary/50 text-primary hover:bg-primary/10"
+                        >
+                          {isFa ? "تأیید و صدور مجوز" : "Authorize"}
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <p dir="auto" className="text-[11px] text-ink-secondary">
-                    {req.session_id || `${req.tool_name} (${localizeRiskLevel(req.risk_level, isFa)})`}
-                  </p>
-                  <div className="flex items-center gap-1.5 truncate text-[10px] text-ink-muted tabular-nums" title={req.action_fingerprint}>
-                    <span>{isFa ? "اثرانگشت:" : "SHA-256:"}</span>
-                    <span dir="ltr" className="font-mono">{req.action_fingerprint.slice(0, 24)}...</span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busyApprovalId === req.request_id}
-                    onClick={() => void handleInlineApproval(req.request_id, "reject")}
-                    className="border-rose-500/40 text-rose-300 hover:bg-rose-500/15"
-                  >
-                    {isFa ? "رد درخواست" : "Reject"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busyApprovalId === req.request_id}
-                    onClick={() => void handleInlineApproval(req.request_id, "approve")}
-                    className="border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/15"
-                  >
-                    {isFa ? "تأیید و صدور مجوز" : "Authorize"}
-                  </Button>
-                </div>
-              </div>
-            ))}
+                );
+              }}
+            />
           </div>
         )}
       </div>
@@ -726,122 +795,125 @@ export default function SentinelConsole() {
         </div>
 
         {/* Audit Table */}
-        <div className="flex-1 overflow-x-auto">
-          <table
-            className={`azark-security-table w-full border-collapse text-start font-sans text-xs ${
-              data?.recent_audit_events.length ? "min-w-[760px]" : "table-fixed"
-            }`}
-          >
-            <thead>
-              <tr className="border-b border-border-subtle/80 bg-surface text-[11px] text-muted-foreground">
-                <th className="px-4 py-2.5 text-start font-semibold">
-                  {isFa ? "زمان ثبت" : "TIMESTAMP (UTC)"}
-                </th>
-                <th className="px-4 py-2.5 text-start font-semibold">
-                  {isFa ? "مأموریت / نشست" : "TASK / SESSION"}
-                </th>
-                <th className="px-4 py-2.5 text-start font-semibold">
-                  {isFa ? "پروفایل مجاز" : "AUTHORIZED PROFILE"}
-                </th>
-                <th className="px-4 py-2.5 text-start font-semibold">
-                  {isFa ? "منبع تصمیم" : "DECISION SOURCE"}
-                </th>
-                <th className="px-4 py-2.5 text-start font-semibold">
-                  {isFa ? "حالت شبکه" : "MODE"}
-                </th>
-                <th className="px-4 py-2.5 text-end font-semibold">
-                  {isFa ? "عملیات" : "ACTION"}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/40">
-              {data && data.recent_audit_events.length > 0 ? (
-                data.recent_audit_events.map((evt) => (
-                  <tr key={evt.event_id} className="transition-colors hover:bg-surface">
-                    <td className="px-4 py-2.5 text-foreground">
-                      <span dir="ltr" className="inline-block font-mono tabular-nums">
-                        {new Date(evt.timestamp).toISOString().replace("T", " ").slice(0, 19)}
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {data?.recent_audit_events.length ? (
+            <ExpandableTable<NetworkAuditEvent>
+              data={data.recent_audit_events}
+              caption={isFa ? "دفتر ممیزی سیاست شبکه" : "Network policy audit ledger"}
+              getRowId={(event) => event.event_id}
+              rowLabel={(event) => isFa ? `جزئیات رویداد ${event.event_id}` : `Details for audit event ${event.event_id}`}
+              columns={[
+                {
+                  key: "timestamp",
+                  header: isFa ? "زمان ثبت" : "Timestamp (UTC)",
+                  render: (event) => {
+                    const timestamp = new Date(event.timestamp);
+                    return (
+                      <span dir="ltr" className="font-mono text-[10px] tabular-nums">
+                        {Number.isNaN(timestamp.getTime())
+                          ? event.timestamp
+                          : timestamp.toISOString().replace("T", " ").slice(0, 19)}
                       </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-foreground">
-                      <span dir="ltr" className="block font-mono font-bold text-foreground">
-                        {evt.task_id}
-                      </span>
-                      <span dir="ltr" className="block max-w-[140px] truncate font-mono text-[10px] text-muted-foreground">
-                        {evt.session_id}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-bold ${
-                          evt.authorized_profile === "isolated"
-                            ? "bg-rose-950 text-rose-300"
-                            : evt.authorized_profile === "sentinel_egress"
-                              ? "bg-cyan-950 text-cyan-300"
-                              : "bg-amber-950 text-amber-300"
-                        }`}
-                      >
-                        {localizeProfile(evt.authorized_profile, isFa)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-muted-foreground">
-                      <span className="rounded bg-surface-elevated px-1.5 py-0.5 text-[11px] text-foreground">
-                        {localizeDecisionSource(evt.decision_source, isFa)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-muted-foreground">
-                      {localizeNetworkMode(evt.effective_network_mode, isFa)}
-                    </td>
-                    <td className="px-4 py-2.5 text-end">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="xs"
-                        onClick={() => setSelectedEvent(evt)}
-                        className="azark-security-inspect"
-                      >
-                        {isFa ? "بررسی" : "Inspect"}
-                      </Button>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="p-0">
-                    <div className="azark-security-empty" role="status" aria-live="polite">
-                      <Activity className={`h-5 w-5 ${isLoading ? "animate-pulse" : ""}`} aria-hidden="true" />
-                      <p className="azark-security-empty-title">
-                        {isLoading
-                          ? isFa
-                            ? "در حال به‌روزرسانی دفتر ممیزی"
-                            : "Refreshing audit ledger"
-                          : data
-                            ? isFa
-                              ? "رکورد ممیزی منطبق یافت نشد"
-                              : "No matching audit records"
-                            : isFa
-                              ? "دفتر ممیزی در دسترس نیست"
-                              : "Audit ledger unavailable"}
-                      </p>
-                      <p className="azark-security-empty-description">
-                        {isLoading
-                          ? isFa
-                            ? "در حال بررسی جدیدترین رویدادهای سیاست شبکه."
-                            : "Checking the latest network policy events."
-                          : data
-                            ? isFa
-                              ? "پروفایل یا شناسه مأموریت دیگری را امتحان کنید."
-                              : "Try a different profile or task filter."
-                            : isFa
-                              ? "با فعال شدن مرجع امنیتی، رویدادهای سیاست شبکه در اینجا نمایش داده می‌شوند."
-                              : "Policy events will appear here when the security authority is available."}
+                    );
+                  },
+                },
+                {
+                  key: "task_id",
+                  header: isFa ? "مأموریت" : "Task",
+                  render: (event) => <span dir="ltr" className="font-mono font-semibold">{event.task_id}</span>,
+                },
+                {
+                  key: "authorized_profile",
+                  header: isFa ? "پروفایل مجاز" : "Authorized profile",
+                  render: (event) => (
+                    <StatusBadge tone={event.authorized_profile === "isolated" ? "rose" : "neutral"}>
+                      {localizeProfile(event.authorized_profile, isFa)}
+                    </StatusBadge>
+                  ),
+                },
+                {
+                  key: "decision_source",
+                  header: isFa ? "منبع تصمیم" : "Decision source",
+                  render: (event) => localizeDecisionSource(event.decision_source, isFa),
+                  narrowHide: true,
+                },
+              ]}
+              renderDetail={(event) => (
+                <div className="space-y-3 text-xs">
+                  <dl className="grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <dt className="text-muted-foreground">{isFa ? "شناسه رویداد" : "Event ID"}</dt>
+                      <dd dir="ltr" className="break-all font-mono text-foreground">{event.event_id}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{isFa ? "شناسه نشست" : "Session ID"}</dt>
+                      <dd dir="ltr" className="break-all font-mono text-foreground">{event.session_id}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{isFa ? "پروفایل درخواستی" : "Requested profile"}</dt>
+                      <dd className="text-foreground">{localizeProfile(event.requested_profile, isFa)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{isFa ? "حالت مؤثر شبکه" : "Effective network mode"}</dt>
+                      <dd className="text-foreground">{localizeNetworkMode(event.effective_network_mode, isFa)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{isFa ? "دسترسی نامحدود" : "Unrestricted access"}</dt>
+                      <dd className="text-foreground">{event.is_unrestricted ? (isFa ? "بله" : "Yes") : (isFa ? "خیر" : "No")}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">{isFa ? "مقصدهای تزریق‌شده" : "Injected destinations"}</dt>
+                      <dd className="font-mono tabular-nums text-foreground">{event.injected_destinations_count}</dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-muted-foreground">{isFa ? "کلیدهای محیط پوشانده‌شده" : "Masked environment keys"}</dt>
+                      <dd dir="ltr" className="break-words font-mono text-foreground">
+                        {event.masked_env_keys.length ? event.masked_env_keys.join(", ") : (isFa ? "گزارش نشده" : "None reported")}
+                      </dd>
+                    </div>
+                  </dl>
+                  {event.reason && (
+                    <div>
+                      <h5 className="mb-1 font-medium text-foreground">{isFa ? "دلیل / جزئیات عملیات" : "Reason / action detail"}</h5>
+                      <p dir="auto" className="whitespace-pre-wrap break-words rounded-md border border-border-subtle bg-surface p-3 text-start text-foreground">
+                        {event.reason}
                       </p>
                     </div>
-                  </td>
-                </tr>
+                  )}
+                </div>
               )}
-            </tbody>
-          </table>
+            />
+          ) : (
+            <div className="azark-security-empty" role="status" aria-live="polite">
+              <Activity className={`h-5 w-5 ${isLoading ? "animate-pulse" : ""}`} aria-hidden="true" />
+              <p className="azark-security-empty-title">
+                {isLoading
+                  ? isFa
+                    ? "در حال به‌روزرسانی دفتر ممیزی"
+                    : "Refreshing audit ledger"
+                  : data
+                    ? isFa
+                      ? "رکورد ممیزی منطبق یافت نشد"
+                      : "No matching audit records"
+                    : isFa
+                      ? "دفتر ممیزی در دسترس نیست"
+                      : "Audit ledger unavailable"}
+              </p>
+              <p className="azark-security-empty-description">
+                {isLoading
+                  ? isFa
+                    ? "در حال بررسی جدیدترین رویدادهای سیاست شبکه."
+                    : "Checking the latest network policy events."
+                  : data
+                    ? isFa
+                      ? "پروفایل یا شناسه مأموریت دیگری را امتحان کنید."
+                      : "Try a different profile or task filter."
+                    : isFa
+                      ? "با فعال شدن مرجع امنیتی، رویدادهای سیاست شبکه در اینجا نمایش داده می‌شوند."
+                      : "Policy events will appear here when the security authority is available."}
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -854,7 +926,7 @@ export default function SentinelConsole() {
           <div className="w-full max-w-md space-y-4 border border-border-strong bg-surface p-5 font-sans shadow-2xl">
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
-                <AlertTriangle className="h-4 w-4 text-amber-400" />
+                <AlertTriangle className="h-4 w-4 text-accent-warning" />
                 {isFa ? "تأیید تغییر سیاست شبکه" : "CONFIRM POLICY OVERRIDE"}
               </h3>
               <button
@@ -871,14 +943,14 @@ export default function SentinelConsole() {
               {isFa ? (
                 <>
                   در آستانه اعمال سیاست دستی شبکه روی حالت{" "}
-                  <strong className="text-cyan-300">{localizeProfile(pendingProfile, true)}</strong>{" "}
+                  <strong className="text-primary">{localizeProfile(pendingProfile, true)}</strong>{" "}
                   هستید. تمام مأموریت‌های سندباکس بعدی تا زمان لغو، صرف‌نظر از درخواست عامل‌ها، از این
                   سیاست تبعیت خواهند کرد.
                 </>
               ) : (
                 <>
                   You are about to enforce a system-wide network override to{" "}
-                  <strong className="uppercase text-cyan-300">{pendingProfile}</strong>. All
+                  <strong className="uppercase text-primary">{pendingProfile}</strong>. All
                   subsequent sandbox tasks will adhere to this policy regardless of agent task
                   requests until cleared.
                 </>
@@ -898,14 +970,14 @@ export default function SentinelConsole() {
                 <span className="text-muted-foreground">
                   {isFa ? "وضعیت مجاز جدید:" : "New Authorized Posture:"}
                 </span>
-                <span className="font-bold text-amber-400">
+                <span className="font-bold text-accent-warning">
                   {localizeProfile(pendingProfile, isFa)}
                 </span>
               </div>
             </div>
 
             {error && (
-              <div className="rounded-lg border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs text-rose-300">
+              <div className="rounded-lg border border-accent-danger/40 bg-accent-danger/10 px-3 py-2 text-xs text-accent-danger">
                 {error}
               </div>
             )}
@@ -921,20 +993,18 @@ export default function SentinelConsole() {
               >
                 {isFa ? "انصراف" : "Cancel"}
               </button>
-              <button
-                type="button"
-                onClick={() => handleApplyOverride(pendingProfile)}
+              <HoldToConfirm
+                onConfirm={() => void handleApplyOverride(pendingProfile)}
+                duration={1500}
+                resetAfter={1200}
+                tone="danger"
+                label={isMutating
+                  ? isFa ? "در حال اعمال سیاست..." : "Applying Policy..."
+                  : isFa ? "برای ثبت نگه دارید" : "Hold to commit"}
+                holdingLabel={isFa ? "برای ثبت سیاست نگه دارید…" : "Keep holding to commit…"}
+                doneLabel={isFa ? "درخواست ثبت شد" : "Commit submitted"}
                 disabled={isMutating}
-                className="cursor-pointer rounded-lg bg-primary px-4 py-1.5 text-xs font-bold text-primary-foreground shadow-lg hover:opacity-90"
-              >
-                {isMutating
-                  ? isFa
-                    ? "در حال اعمال سیاست..."
-                    : "Applying Policy..."
-                  : isFa
-                    ? "تأیید و ثبت نهایی"
-                    : "Confirm & Commit"}
-              </button>
+              />
             </div>
           </div>
         </div>
@@ -948,7 +1018,7 @@ export default function SentinelConsole() {
         >
           <div className="w-full max-w-md space-y-4 border border-border-strong bg-surface p-5 font-sans shadow-2xl">
             <h3 className="flex items-center gap-2 border-b border-border-subtle pb-3 text-sm font-bold text-foreground">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              <ShieldCheck className="h-4 w-4 text-primary" />
               {isFa ? "بازگشت به پیش‌فرض سیستم" : "RETURN TO SYSTEM DEFAULT"}
             </h3>
             <p className="text-xs leading-relaxed text-foreground">
@@ -972,127 +1042,23 @@ export default function SentinelConsole() {
               >
                 {isFa ? "انصراف" : "Cancel"}
               </button>
-              <button
-                type="button"
-                onClick={handleClearOverride}
+              <HoldToConfirm
+                onConfirm={() => void handleClearOverride()}
+                duration={1500}
+                resetAfter={1200}
+                tone="danger"
+                label={isMutating
+                  ? isFa ? "در حال حذف..." : "Clearing..."
+                  : isFa ? "برای حذف نگه دارید" : "Hold to clear override"}
+                holdingLabel={isFa ? "برای حذف سیاست نگه دارید…" : "Keep holding to clear override…"}
+                doneLabel={isFa ? "درخواست حذف شد" : "Clear request submitted"}
                 disabled={isMutating}
-                className="cursor-pointer rounded-lg bg-accent-warning px-4 py-1.5 text-xs font-bold text-primary-foreground shadow-lg hover:opacity-90"
-              >
-                {isMutating
-                  ? isFa
-                    ? "در حال حذف..."
-                    : "Clearing..."
-                  : isFa
-                    ? "حذف سیاست دستی"
-                    : "Clear Override"}
-              </button>
+              />
             </div>
           </div>
         </div>
       )}
 
-      {/* Event Inspection Modal */}
-      {selectedEvent && (
-        <div
-          dir={isFa ? "rtl" : "ltr"}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--az-overlay-bg)] p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-border-subtle bg-surface p-5 font-sans text-xs shadow-2xl">
-            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-              <span className="flex items-center gap-2 font-bold text-foreground">
-                <Terminal className="h-4 w-4 text-cyan-400" />
-                {isFa ? "جزئیات رکورد ممیزی" : "AUDIT EVENT RECORD"}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedEvent(null)}
-                className="cursor-pointer text-muted-foreground hover:text-foreground"
-                aria-label={isFa ? "بستن" : "Close"}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 text-foreground">
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">{isFa ? "شناسه رویداد:" : "Event UUID:"}</span>
-                <span dir="ltr" className="truncate font-mono text-foreground">
-                  {selectedEvent.event_id}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">{isFa ? "زمان ثبت:" : "Timestamp:"}</span>
-                <span dir="ltr" className="font-mono text-cyan-300">
-                  {selectedEvent.timestamp}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">{isFa ? "شناسه مأموریت:" : "Task ID:"}</span>
-                <span dir="ltr" className="font-mono font-bold text-foreground">
-                  {selectedEvent.task_id}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">{isFa ? "شناسه نشست:" : "Session ID:"}</span>
-                <span dir="ltr" className="truncate font-mono text-muted-foreground">
-                  {selectedEvent.session_id}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">
-                  {isFa ? "پروفایل درخواستی:" : "Requested Profile:"}
-                </span>
-                <span className="text-muted-foreground">
-                  {localizeProfile(selectedEvent.requested_profile, isFa)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">
-                  {isFa ? "پروفایل مجاز:" : "Authorized Profile:"}
-                </span>
-                <span className="font-bold text-emerald-400">
-                  {localizeProfile(selectedEvent.authorized_profile, isFa)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">{isFa ? "منبع تصمیم:" : "Decision Source:"}</span>
-                <span className="text-amber-400">
-                  {localizeDecisionSource(selectedEvent.decision_source, isFa)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-3 border-b border-border-subtle pb-1">
-                <span className="text-muted-foreground">{isFa ? "حالت شبکه:" : "Mode:"}</span>
-                <span className="text-foreground">
-                  {localizeNetworkMode(selectedEvent.effective_network_mode, isFa)}
-                </span>
-              </div>
-              {selectedEvent.reason && (
-                <div className="pt-1">
-                  <span className="mb-1 block text-muted-foreground">
-                    {isFa ? "دلیل / جزئیات عملیات:" : "Reason / Action Detail:"}
-                  </span>
-                  <div
-                    dir="auto"
-                    className="rounded-lg border border-border-subtle bg-canvas p-2.5 text-start font-sans text-foreground"
-                  >
-                    {selectedEvent.reason}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setSelectedEvent(null)}
-                className="cursor-pointer rounded-lg bg-surface-elevated px-4 py-1.5 text-xs text-foreground hover:bg-surface-elevated"
-              >
-                {isFa ? "بستن" : "Close"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

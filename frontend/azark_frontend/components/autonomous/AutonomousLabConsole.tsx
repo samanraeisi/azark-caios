@@ -21,6 +21,12 @@ import {
   Workflow,
   XCircle,
 } from "lucide-react";
+import { ExpandableTable } from "@/components/expandable-table";
+import type { ExpandableColumn } from "@/components/expandable-table";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
+import { ProcessTimeline } from "@/components/process-timeline";
+import type { ProcessTimelineStage, ProcessTimelineStatus } from "@/components/process-timeline";
+import { SplitButton } from "@/components/split-button";
 import {
   approveAutonomousGate,
   fetchAutonomousRunCommits,
@@ -104,28 +110,6 @@ function getStatusBadgeClasses(status: AutonomousRunStatus): string {
   }
 }
 
-function getEventAccent(eventType: string): { label: string; colorClass: string } {
-  if (eventType.includes("rollback")) {
-    return { label: "ROLLBACK", colorClass: "text-accent-danger border-accent-danger/35 bg-accent-danger/10" };
-  }
-  if (eventType.includes("policy")) {
-    return { label: "POLICYGATE", colorClass: "text-accent-warning border-accent-warning/35 bg-accent-warning/10" };
-  }
-  if (eventType.includes("commit")) {
-    return { label: "COMMIT", colorClass: "text-primary border-primary/35 bg-primary/10" };
-  }
-  if (eventType.includes("thermal")) {
-    return { label: "GPU", colorClass: "text-primary border-primary/35 bg-primary/10" };
-  }
-  if (eventType.includes("cycle.started")) {
-    return { label: "CYCLE", colorClass: "text-primary border-primary/30 bg-primary/10" };
-  }
-  if (eventType.includes("finished")) {
-    return { label: "FINISHED", colorClass: "text-foreground border-border-strong bg-surface-elevated" };
-  }
-  return { label: "STEP", colorClass: "text-ink-secondary border-border-subtle bg-surface-elevated" };
-}
-
 function summarizeEventPayload(ev: AutonomousEventEnvelope): string {
   const p = ev.payload || {};
   if (ev.event_type === "sandbox.run.started") {
@@ -154,7 +138,10 @@ function summarizeEventPayload(ev: AutonomousEventEnvelope): string {
   if (ev.event_type === "sandbox.run.status_changed" || ev.event_type === "sandbox.run.finished") {
     return `${String(p.status || "")} — ${String(p.reason || "state updated")}`;
   }
-  return JSON.stringify(p);
+  const detail = p.detail ?? p.message ?? p.reason;
+  return typeof detail === "string" && detail.trim()
+    ? detail
+    : ev.event_type.replace(/^sandbox\./, "").replace(/[._]/g, " ");
 }
 
 export default function AutonomousLabConsole({
@@ -185,16 +172,52 @@ export default function AutonomousLabConsole({
   const [events, setEvents] = useState<AutonomousEventEnvelope[]>([]);
   const [commitsData, setCommitsData] = useState<AutonomousCommitsResponse | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(null);
+  const [diffCommitSha, setDiffCommitSha] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
   const lastSeqRef = useRef<number>(0);
+  const launchFormRef = useRef<HTMLFormElement>(null);
 
   const activeRun = useMemo(
     () => runs.find((r) => r.run_id === selectedRunId) ?? runs[0] ?? null,
     [runs, selectedRunId]
   );
+  const activeRunStatus = activeRun?.status;
+  const isTerminalRun = Boolean(
+    activeRun && ["COMPLETED", "FAILED", "STOPPED"].includes(activeRun.status)
+  );
+  const processStages = useMemo<ProcessTimelineStage[]>(() => {
+    const orderedEvents = [...events].sort((a, b) => a.seq - b.seq);
+    const statusLabels: Record<ProcessTimelineStatus, { en: string; fa: string }> = {
+      complete: { en: "Completed", fa: "تکمیل‌شده" },
+      active: { en: "In progress", fa: "در حال اجرا" },
+      pending: { en: "Paused or queued", fa: "مکث یا در صف" },
+      failed: { en: "Failed", fa: "ناموفق" },
+      event: { en: "Recorded event", fa: "رویداد ثبت‌شده" },
+    };
+    return orderedEvents.map((event, index) => {
+      const payload = event.payload ?? {};
+      const rawLabel = typeof payload.stage === "string" ? payload.stage : "";
+      let status: ProcessTimelineStatus = "complete";
+      if (index === orderedEvents.length - 1) {
+        if (activeRunStatus === "FAILED") status = "failed";
+        else if (activeRunStatus === "RUNNING") status = "active";
+        else if (activeRunStatus && ["QUEUED", "PAUSED_OWNER", "PAUSED_THERMAL", "PAUSED_POLICY"].includes(activeRunStatus)) {
+          status = "pending";
+        } else if (activeRunStatus !== "COMPLETED") status = "event";
+      }
+      return {
+        id: `${event.run_id}-${event.seq}`,
+        label: rawLabel || event.event_type.replace(/^sandbox\./, "").replace(/[._]/g, " "),
+        status,
+        statusLabel: isFa ? statusLabels[status].fa : statusLabels[status].en,
+        description: summarizeEventPayload(event),
+        timestamp: formatShortTime(event.ts),
+      };
+    });
+  }, [activeRunStatus, events, isFa]);
 
   // Hydrate runs list on mount
   const loadRuns = useCallback(async () => {
@@ -248,6 +271,7 @@ export default function AutonomousLabConsole({
         }
 
         setCommitsData(commits);
+        setDiffCommitSha(commitSha ?? null);
         setErrorMsg(null);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "Failed to sync autonomous run.");
@@ -268,12 +292,14 @@ export default function AutonomousLabConsole({
       const t = setTimeout(() => {
         setEvents([]);
         setCommitsData(null);
+        setDiffCommitSha(null);
       }, 0);
       return () => clearTimeout(t);
     }
     lastSeqRef.current = 0;
     const t = setTimeout(() => {
       setSelectedCommitSha(null);
+      setDiffCommitSha(null);
       void syncActiveRun(activeRun.run_id, true, null);
     }, 0);
     return () => clearTimeout(t);
@@ -411,6 +437,7 @@ export default function AutonomousLabConsole({
 
   const handleSelectCommit = (commit: AutonomousCommitInfo) => {
     setSelectedCommitSha(commit.commit_hash);
+    setDiffCommitSha(null);
     if (activeRun) {
       void syncActiveRun(activeRun.run_id, false, commit.commit_hash);
     }
@@ -448,6 +475,34 @@ export default function AutonomousLabConsole({
     vramUsed != null && vramTotal && vramTotal > 0
       ? Math.min(100, Math.round((vramUsed / vramTotal) * 100))
       : 0;
+  const commitColumns: ExpandableColumn<AutonomousCommitInfo>[] = [
+    {
+      key: "commit_hash",
+      header: isFa ? "تعهد" : "Commit",
+      render: (commit) => (
+        <span className="font-mono text-[10px]">{commit.commit_hash.slice(0, 8)}</span>
+      ),
+      width: "7rem",
+    },
+    {
+      key: "message",
+      header: isFa ? "پیام" : "Message",
+      render: (commit) => <span className="text-xs">{commit.message}</span>,
+    },
+    {
+      key: "changes",
+      header: isFa ? "تغییرات" : "Changes",
+      render: (commit) => (
+        <span className="font-mono text-[10px]">
+          <span className="text-primary">+{commit.insertions}</span>
+          <span aria-hidden="true"> / </span>
+          <span className="text-accent-danger">-{commit.deletions}</span>
+        </span>
+      ),
+      width: "6rem",
+      narrowHide: true,
+    },
+  ];
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-canvas text-foreground">
@@ -516,6 +571,7 @@ export default function AutonomousLabConsole({
         {/* Inline Mission Launch Bar (visible in Sandbox view) */}
         {subView === "sandbox" && (
           <form
+            ref={launchFormRef}
             onSubmit={handleLaunchRun}
             className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2"
           >
@@ -563,25 +619,26 @@ export default function AutonomousLabConsole({
               title="Isolated branch name (must start with azark/nightly- or azark/bench-)"
               className="hidden h-8 w-44 rounded-lg border border-border-subtle bg-canvas px-2.5 font-mono text-[11px] text-ink-secondary focus:border-primary/60 focus:text-foreground focus:outline-none xl:block"
             />
-            <button
-              type="submit"
-              disabled={isLaunching || !promptInput.trim()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3.5 font-mono text-[11px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>{isLaunching ? "..." : isFa ? "شروع مأموریت" : "Launch"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
+            <SplitButton
+              label={isLaunching ? (isFa ? "در حال شروع…" : "Launching…") : isFa ? "شروع مأموریت" : "Launch"}
+              icon={<Play className="h-3.5 w-3.5 fill-current" />}
+              onPrimary={() => launchFormRef.current?.requestSubmit()}
+              primaryDisabled={isLaunching || !promptInput.trim()}
+              items={[
+                {
+                  id: "refresh",
+                  label: isFa ? "بازخوانی اجراها" : "Refresh runs",
+                  icon: <RefreshCw className="h-3.5 w-3.5" />,
+                },
+              ]}
+              onSelect={() => {
                 void loadRuns();
                 if (activeRun) void syncActiveRun(activeRun.run_id, false, selectedCommitSha);
               }}
-              aria-label="Refresh autonomous runs"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-canvas text-ink-secondary hover:border-primary/40 hover:text-primary cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
+              menuLabel={isFa ? "اقدامات بیشتر" : "More actions"}
+              groupLabel={isFa ? "کنترل‌های مأموریت" : "Mission controls"}
+              size="md"
+            />
           </form>
         )}
       </div>
@@ -668,54 +725,49 @@ export default function AutonomousLabConsole({
                     </div>
 
                     {/* Lifecycle Action Buttons */}
-                    <div className="mt-3 grid grid-cols-3 gap-1.5 font-mono text-[10px]">
-                      {activeRun.status === "RUNNING" ? (
-                        <button
-                          type="button"
-                          disabled={busyAction !== null}
-                          onClick={() => void handleControlAction("pause")}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-primary/35 bg-primary/10 text-primary hover:bg-primary/20 disabled:opacity-40 cursor-pointer"
-                        >
-                          <Pause className="h-3 w-3" />
-                          <span>Pause</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={
-                            busyAction !== null ||
-                            ["COMPLETED", "FAILED", "STOPPED"].includes(activeRun.status)
-                          }
-                          onClick={() => void handleControlAction("resume")}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-primary/35 bg-primary/12 text-primary hover:bg-primary/20 disabled:opacity-40 cursor-pointer"
-                        >
-                          <Play className="h-3 w-3" />
-                          <span>Resume</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={
-                          busyAction !== null ||
-                          ["COMPLETED", "FAILED", "STOPPED"].includes(activeRun.status)
-                        }
-                        onClick={() => void handleControlAction("stop")}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-accent-danger/35 bg-accent-danger/12 text-accent-danger hover:bg-accent-danger/20 disabled:opacity-40 cursor-pointer"
-                      >
-                        <Square className="h-3 w-3" />
-                        <span>Stop</span>
-                      </button>
-
-                      <button
-                        type="button"
+                    <div className="mt-3 flex flex-col gap-2">
+                      <SplitButton
+                        label={activeRun.status === "RUNNING" ? (isFa ? "مکث" : "Pause") : (isFa ? "ادامه" : "Resume")}
+                        icon={activeRun.status === "RUNNING" ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                        onPrimary={() => void handleControlAction(activeRun.status === "RUNNING" ? "pause" : "resume")}
+                        primaryDisabled={isTerminalRun}
                         disabled={busyAction !== null}
-                        onClick={() => void handleControlAction("rollback", "base")}
-                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-accent-warning/35 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        <span>Base</span>
-                      </button>
+                        items={[
+                          {
+                            id: "refresh",
+                            label: isFa ? "بازخوانی رویدادها" : "Refresh run events",
+                            icon: <RefreshCw className="h-3.5 w-3.5" />,
+                          },
+                        ]}
+                        onSelect={() => void syncActiveRun(activeRun.run_id, false, selectedCommitSha)}
+                        menuLabel={isFa ? "اقدامات اجرا" : "Run actions"}
+                        groupLabel={isFa ? "کنترل اجرا" : "Run control"}
+                        variant="secondary"
+                      />
+                      <HoldToConfirm
+                        label={isFa ? "توقف اجرا" : "Stop run"}
+                        holdingLabel={isFa ? "برای توقف نگه دارید" : "Keep holding to stop"}
+                        doneLabel={isFa ? "اجرا متوقف شد" : "Run stopped"}
+                        icon={<Square className="h-3.5 w-3.5" />}
+                        tone="danger"
+                        duration={1200}
+                        resetAfter={1200}
+                        disabled={busyAction !== null || isTerminalRun}
+                        onConfirm={() => void handleControlAction("stop")}
+                        className="w-full"
+                      />
+                      <HoldToConfirm
+                        label={isFa ? "بازگشت به پایه" : "Rollback to base"}
+                        holdingLabel={isFa ? "برای بازگشت نگه دارید" : "Keep holding to roll back"}
+                        doneLabel={isFa ? "بازگشت انجام شد" : "Rollback complete"}
+                        icon={<RotateCcw className="h-3.5 w-3.5" />}
+                        tone="danger"
+                        duration={1200}
+                        resetAfter={1200}
+                        disabled={busyAction !== null}
+                        onConfirm={() => void handleControlAction("rollback", "base")}
+                        className="w-full"
+                      />
                     </div>
                   </>
                 ) : (
@@ -814,23 +866,31 @@ export default function AutonomousLabConsole({
                     <div className="truncate text-foreground">
                       {activeRun.pending_approval.command_or_path}
                     </div>
-                    <div className="flex gap-1.5 pt-1">
-                      <button
-                        type="button"
+                    <div className="flex flex-col gap-2 pt-1">
+                      <HoldToConfirm
+                        label={isFa ? "تأیید PolicyGate" : "Approve PolicyGate"}
+                        holdingLabel={isFa ? "برای تأیید نگه دارید" : "Keep holding to approve"}
+                        doneLabel={isFa ? "PolicyGate تأیید شد" : "PolicyGate approved"}
+                        icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                        tone="accent"
+                        duration={1200}
+                        resetAfter={1200}
                         disabled={busyAction !== null}
-                        onClick={() => void handleGateDecision("approve")}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-primary py-1 font-semibold text-primary-foreground cursor-pointer"
-                      >
-                        <CheckCircle2 className="h-3 w-3" /> Approve
-                      </button>
-                      <button
-                        type="button"
+                        onConfirm={() => void handleGateDecision("approve")}
+                        className="w-full"
+                      />
+                      <HoldToConfirm
+                        label={isFa ? "رد PolicyGate" : "Deny PolicyGate"}
+                        holdingLabel={isFa ? "برای رد نگه دارید" : "Keep holding to deny"}
+                        doneLabel={isFa ? "PolicyGate رد شد" : "PolicyGate denied"}
+                        icon={<XCircle className="h-3.5 w-3.5" />}
+                        tone="danger"
+                        duration={1200}
+                        resetAfter={1200}
                         disabled={busyAction !== null}
-                        onClick={() => void handleGateDecision("deny")}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-accent-danger/40 bg-accent-danger/15 py-1 text-accent-danger cursor-pointer"
-                      >
-                        <XCircle className="h-3 w-3" /> Deny
-                      </button>
+                        onConfirm={() => void handleGateDecision("deny")}
+                        className="w-full"
+                      />
                     </div>
                   </div>
                 ) : (
@@ -871,7 +931,7 @@ export default function AutonomousLabConsole({
             </section>
 
             {/* CENTER COLUMN (5/12): Live Sequenced Cycle Event Spine */}
-            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface lg:col-span-5">
+            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface lg:col-span-6">
               <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5 font-mono text-[11px]">
                 <div className="flex items-center gap-2">
                   <Activity
@@ -883,7 +943,7 @@ export default function AutonomousLabConsole({
                     )}
                   />
                   <span className="font-semibold text-foreground">
-                    {isFa ? "خط زمانی زنده چرخه‌ها" : "Live Cycle Event Spine"}
+                    {isFa ? "خط زمانی اجرای مأموریت" : "Mission Execution Timeline"}
                   </span>
                 </div>
                 <span className="text-[10px] text-ink-muted tabular-nums">
@@ -892,55 +952,23 @@ export default function AutonomousLabConsole({
               </div>
 
               <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
-                {events.length === 0 ? (
-                  <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-2 text-center font-mono text-xs text-ink-muted">
-                    <Activity className="h-5 w-5 opacity-40" />
-                    <span>
+                <ProcessTimeline
+                  stages={processStages}
+                  ariaLabel={isFa ? "خط زمانی رویدادهای اجرای مأموریت" : "Mission run event timeline"}
+                  emptyMessage={
+                    <span className="inline-flex max-w-lg flex-col items-center gap-2 text-center">
+                      <Activity className="h-5 w-5 opacity-40" aria-hidden="true" />
                       {isFa
-                        ? "با شروع مأموریت، چرخه‌ها، تست‌ها و رویدادهای حرارتی GPU زنده اینجا ثبت می‌شوند."
-                        : "Launch a run to stream sequenced cycle steps, thermal guards, commits, and rollbacks."}
+                        ? "پس از شروع مأموریت، رویدادهای واقعی اجرا در اینجا نمایش داده می‌شوند."
+                        : "Real run events appear here after a mission starts."}
                     </span>
-                  </div>
-                ) : (
-                  <ol dir="ltr" className="space-y-2 font-mono text-[11px]">
-                    {[...events].reverse().map((ev) => {
-                      const badge = getEventAccent(ev.event_type);
-                      return (
-                        <li
-                          key={`${ev.run_id}-${ev.seq}`}
-                          className="rounded-lg border border-border-subtle bg-canvas px-3 py-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] text-ink-muted tabular-nums">
-                                #{ev.seq}
-                              </span>
-                              <span
-                                className={cn(
-                                  "rounded border px-1.5 py-0.5 text-[9px] font-semibold",
-                                  badge.colorClass
-                                )}
-                              >
-                                {badge.label}
-                              </span>
-                            </div>
-                            <span className="text-[10px] text-ink-muted tabular-nums">
-                              {formatShortTime(ev.ts)}
-                            </span>
-                          </div>
-                          <p className="mt-1.5 break-words text-[11px] leading-relaxed text-foreground">
-                            {summarizeEventPayload(ev)}
-                          </p>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                )}
+                  }
+                />
               </div>
             </section>
 
-            {/* RIGHT COLUMN (4/12): Isolated Git Branch Commits & Diff Inspector */}
-            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface lg:col-span-4">
+            {/* RIGHT COLUMN (3/12): Isolated Git Branch Commits & Diff Inspector */}
+            <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface lg:col-span-3">
               <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5 font-mono text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
                   <GitBranch className="h-3.5 w-3.5 text-primary" />
@@ -966,47 +994,86 @@ export default function AutonomousLabConsole({
                   </div>
                 )}
 
-                {/* Commits List */}
-                <div className="mb-3 max-h-44 shrink-0 space-y-1.5 overflow-y-auto">
+                <div className="min-h-0 flex-1 overflow-y-auto">
                   {commitsData && commitsData.commits.length > 0 ? (
-                    commitsData.commits.map((c) => {
-                      const isSel = (selectedCommitSha || commitsData.commits[0]?.commit_hash) === c.commit_hash;
-                      return (
-                        <div
-                          key={c.commit_hash}
-                          onClick={() => handleSelectCommit(c)}
-                          className={cn(
-                            "rounded-lg border p-2 font-mono text-[10px] transition-colors cursor-pointer",
-                            isSel
-                              ? "border-primary/50 bg-primary/10"
-                              : "border-border-subtle bg-canvas hover:border-border-strong"
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1 font-semibold text-foreground tabular-nums">
-                              <GitCommitHorizontal className="h-3 w-3 text-primary" />
-                              {c.commit_hash}
-                            </span>
-                            <div className="flex items-center gap-1.5 tabular-nums">
-                              <span className="text-primary">+{c.insertions}</span>
-                              <span className="text-accent-danger">-{c.deletions}</span>
+                    <ExpandableTable
+                      data={commitsData.commits}
+                      columns={commitColumns}
+                      getRowId={(commit) => commit.commit_hash}
+                      caption={isFa ? "تعهدهای شاخه ایزوله، جزئیات با بازکردن هر ردیف" : "Isolated branch commits; expand for details"}
+                      rowLabel={(commit) => isFa ? `تغییر جزئیات تعهد ${commit.commit_hash}` : `Toggle commit ${commit.commit_hash} details`}
+                      renderDetail={(commit) => {
+                        const diffLoaded = diffCommitSha === commit.commit_hash;
+                        const currentDiff = diffLoaded ? commitsData.diff : null;
+                        return (
+                          <div className="space-y-3">
+                            <dl className="grid gap-3 sm:grid-cols-2">
+                              <div>
+                                <dt className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                                  {isFa ? "نویسنده و زمان" : "Author date"}
+                                </dt>
+                                <dd className="mt-1 break-words text-xs text-ink-secondary">{commit.author_date}</dd>
+                              </div>
+                              <div>
+                                <dt className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                                  {isFa ? "فایل‌های تغییرکرده" : "Files changed"}
+                                </dt>
+                                <dd className="mt-1 font-mono text-xs text-ink-secondary">{commit.files_changed}</dd>
+                              </div>
+                            </dl>
+                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleControlAction("rollback", c.commit_hash);
-                                }}
-                                title={`Rollback branch to ${c.commit_hash}`}
-                                className="rounded border border-accent-warning/35 bg-accent-warning/10 px-1.5 py-0.5 text-[9px] text-accent-warning hover:bg-accent-warning/20 cursor-pointer"
+                                onClick={() => handleSelectCommit(commit)}
+                                className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border-strong bg-surface px-3 text-xs font-medium text-ink-primary hover:bg-surface-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                               >
-                                Rollback
+                                <GitCommitHorizontal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                                {isFa ? "بارگذاری تفاوت" : "Load diff"}
                               </button>
+                              <HoldToConfirm
+                                label={isFa ? "بازگشت به این تعهد" : "Rollback to this commit"}
+                                holdingLabel={isFa ? "برای بازگشت نگه دارید" : "Keep holding to roll back"}
+                                doneLabel={isFa ? "بازگشت انجام شد" : "Rollback complete"}
+                                icon={<RotateCcw className="h-3.5 w-3.5" />}
+                                tone="danger"
+                                duration={1200}
+                                resetAfter={1200}
+                                disabled={busyAction !== null}
+                                onConfirm={() => void handleControlAction("rollback", commit.commit_hash)}
+                              />
                             </div>
+                            {diffLoaded ? (
+                              <pre dir="ltr" className="max-h-80 overflow-auto rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-[10px] leading-5 text-ink-secondary">
+                                {currentDiff
+                                  ? currentDiff.split("\n").map((line, index) => (
+                                      <span
+                                        key={index}
+                                        className={cn(
+                                          "block min-w-max",
+                                          line.startsWith("+") && !line.startsWith("+++")
+                                            ? "text-primary"
+                                            : line.startsWith("-") && !line.startsWith("---")
+                                              ? "text-accent-danger"
+                                              : line.startsWith("@@")
+                                                ? "text-primary"
+                                                : "text-ink-secondary"
+                                        )}
+                                      >
+                                        {line || " "}
+                                      </span>
+                                    ))
+                                  : isFa ? "تفاوتی برگردانده نشد." : "No diff was returned."}
+                              </pre>
+                            ) : (
+                              <p className="text-xs text-ink-muted">
+                                {isFa ? "برای مشاهده تفاوت، آن را بارگذاری کنید." : "Load the diff to inspect this commit."}
+                              </p>
+                            )}
                           </div>
-                          <div className="mt-1 truncate text-ink-secondary">{c.message}</div>
-                        </div>
-                      );
-                    })
+                        );
+                      }}
+                      single
+                    />
                   ) : (
                     <div className="rounded-lg border border-dashed border-border-subtle p-3 text-center font-mono text-[10px] text-ink-muted">
                       {isFa
@@ -1014,36 +1081,6 @@ export default function AutonomousLabConsole({
                         : "No commits recorded on isolated branch yet."}
                     </div>
                   )}
-                </div>
-
-                {/* Live Patch / Diff Preview */}
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border-subtle bg-canvas">
-                  <div className="shrink-0 border-b border-border-subtle px-3 py-1.5 font-mono text-[10px] text-ink-muted">
-                    Patch Preview {selectedCommitSha ? `(${selectedCommitSha})` : ""}
-                  </div>
-                  <pre
-                    dir="ltr"
-                    className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[10.5px] leading-5 text-ink-secondary"
-                  >
-                    {commitsData?.diff
-                      ? commitsData.diff.split("\n").map((line, idx) => (
-                          <div
-                            key={idx}
-                            className={cn(
-                              line.startsWith("+") && !line.startsWith("+++")
-                                ? "text-primary"
-                                : line.startsWith("-") && !line.startsWith("---")
-                                  ? "text-accent-danger"
-                                  : line.startsWith("@@")
-                                    ? "text-primary"
-                                    : "text-ink-secondary"
-                            )}
-                          >
-                            {line}
-                          </div>
-                        ))
-                      : "Select a commit or wait for a verified cycle commit to inspect the diff."}
-                  </pre>
                 </div>
               </div>
             </section>

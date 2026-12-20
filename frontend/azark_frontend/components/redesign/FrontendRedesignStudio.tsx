@@ -5,7 +5,6 @@ import Image from "next/image";
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock,
   ExternalLink,
   GitBranch,
   Palette,
@@ -13,10 +12,13 @@ import {
   Rocket,
   ShieldCheck,
   Sparkles,
-  Square,
 } from "lucide-react";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
 import { cn } from "@/lib/ui/cn";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
+import { ProcessTimeline } from "@/components/process-timeline";
+import type { ProcessTimelineStage, ProcessTimelineStatus } from "@/components/process-timeline";
+import { SplitButton } from "@/components/split-button";
 import {
   applyRedesignRun,
   approveRedesignRun,
@@ -170,8 +172,12 @@ export default function FrontendRedesignStudio({
         rawParams: "پارامترهای خام ابزار",
         approve: "تأیید بسته",
         approving: "در حال تأیید…",
+        holdToApprove: "برای تأیید نگه دارید",
+        approvedHold: "تأیید شد",
         rollback: "بازگشت اتمیک (Rollback)",
         rollingBack: "در حال بازگشت…",
+        holdToRollback: "برای بازگشت نگه دارید",
+        rolledBackHold: "بازگشت انجام شد",
         actionsTitle: "کنترل‌های پیش‌نمایش و اعمال",
         profileLabel: "پروفایل مدل",
         profileAuto: "خودکار (Gateway)",
@@ -187,8 +193,8 @@ export default function FrontendRedesignStudio({
         previewFailed: "شروع/توقف پیش‌نمایش ناموفق بود.",
         apply: "اعمال روی داشبورد اصلی (:3000)",
         applyStarted: "در حال اعمال روی داشبورد اصلی (:3000)…",
-        applyArmed: "کلیک دوباره برای تأیید نهایی…",
-        applyConfirm: "تأیید نهایی: ادغام در main و بازسازی/ریاستارت انجام می‌شود. ادامه می‌دهید؟",
+        applyHolding: "برای ادغام و بازسازی نگه دارید",
+        appliedHold: "اعمال تأیید شد",
         applyFailed: "اعمال ناموفق بود.",
         applied: "اعمال روی داشبورد اصلی (:3000) با موفقیت انجام شد.",
         appliedBanner: "اعمال شد روی داشبورد اصلی (:3000)",
@@ -260,8 +266,12 @@ export default function FrontendRedesignStudio({
         rawParams: "Raw tool parameters",
         approve: "Approve Package",
         approving: "Approving…",
+        holdToApprove: "Keep holding to approve",
+        approvedHold: "Approval confirmed",
         rollback: "Atomic Rollback",
         rollingBack: "Rolling back…",
+        holdToRollback: "Keep holding to roll back",
+        rolledBackHold: "Rollback confirmed",
         actionsTitle: "Preview & apply controls",
         profileLabel: "Model profile",
         profileAuto: "Auto (Gateway)",
@@ -277,8 +287,8 @@ export default function FrontendRedesignStudio({
         previewFailed: "Start/stop preview failed.",
         apply: "Apply to Main Dashboard (:3000)",
         applyStarted: "Applying to main dashboard (:3000)…",
-        applyArmed: "Click again to confirm apply…",
-        applyConfirm: "Final confirm: this merges into main and rebuilds/restarts. Continue?",
+        applyHolding: "Keep holding to merge and rebuild",
+        appliedHold: "Apply confirmed",
         applyFailed: "Apply failed.",
         applied: "Applied to main dashboard (:3000).",
         appliedBanner: "Applied to main dashboard (:3000)",
@@ -301,7 +311,6 @@ export default function FrontendRedesignStudio({
     | "apply"
     | null
   >(null);
-  const [applyArmed, setApplyArmed] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const runIdRef = useRef<string>("");
 
@@ -362,14 +371,6 @@ export default function FrontendRedesignStudio({
     const timer = setInterval(() => void loadLatestRun(), Math.max(1000, pollIntervalMs));
     return () => clearInterval(timer);
   }, [loadLatestRun, pollIntervalMs, runIsPolling]);
-
-  // Reset the two-step apply confirmation whenever the active run or its status changes.
-  const runArmKey = `${run?.runId ?? ""}:${run?.status ?? ""}`;
-  const [prevRunArmKey, setPrevRunArmKey] = useState(runArmKey);
-  if (runArmKey !== prevRunArmKey) {
-    setPrevRunArmKey(runArmKey);
-    setApplyArmed(false);
-  }
 
   const handleLaunch = async () => {
     const target = targetSlice.trim();
@@ -474,11 +475,6 @@ export default function FrontendRedesignStudio({
 
   const handleApply = async () => {
     if (!run?.runId || busy) return;
-    if (!applyArmed) {
-      setApplyArmed(true);
-      return;
-    }
-    setApplyArmed(false);
     setBusy("apply");
     setNotice(null);
     try {
@@ -498,6 +494,39 @@ export default function FrontendRedesignStudio({
 
   const timeline = run ? buildRedesignTimeline(run.events) : [];
   const reachedStage = timeline.filter((stage) => stage.status === "complete").length;
+  const timelineStages = (() => {
+    const unknownEvents = run?.events.filter((event) => event.stageIndex < 0) ?? [];
+    const canonicalCount = timeline.length - unknownEvents.length;
+    const statusLabels: Record<ProcessTimelineStatus, string> = isFa
+      ? {
+          complete: "تکمیل‌شده",
+          active: "در حال اجرا",
+          pending: "در انتظار",
+          failed: "ناموفق",
+          event: "رویداد",
+        }
+      : {
+          complete: "Complete",
+          active: "Active",
+          pending: "Pending",
+          failed: "Failed",
+          event: "Event",
+        };
+    return timeline.map<ProcessTimelineStage>((stage, index) => {
+      const event =
+        stage.status === "event"
+          ? unknownEvents[index - canonicalCount]
+          : run?.events.filter((entry) => entry.type === stage.type).slice(-1)[0];
+      return {
+        id: `${stage.type}-${index}`,
+        label: isFa ? PERSIAN_STAGE_LABELS[stage.type] ?? "رویداد" : stage.label,
+        status: stage.status,
+        statusLabel: statusLabels[stage.status],
+        description: event?.message || undefined,
+        timestamp: event?.timestamp,
+      };
+    });
+  })();
   const pendingApproval = isPendingOwnerApproval(run);
   const isBlocked = Boolean(run && (run.status === "BLOCKED" || run.failureReason));
   const isApplied = Boolean(run && (run.status === "APPLIED" || run.applyResult?.applied));
@@ -747,41 +776,11 @@ export default function FrontendRedesignStudio({
               {copy.stage(Math.min(reachedStage + (runIsLive ? 1 : 0), 8))}
             </span>
           </div>
-          <ol className="grid gap-1 sm:grid-cols-2 xl:grid-cols-4" aria-label={copy.stages}>
-            {timeline.map((stage) => (
-              <li
-                key={stage.type}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px]",
-                  stage.status === "complete"
-                    ? "border-emerald-400/25 bg-emerald-400/10 text-primary"
-                    : stage.status === "active"
-                      ? "border-cyan-400/30 bg-cyan-400/10 text-primary"
-                      : "border-border-subtle text-ink-muted"
-                )}
-              >
-                {stage.status === "complete" ? (
-                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                ) : (
-                  <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                )}
-                <span className="truncate">
-                  {isFa ? PERSIAN_STAGE_LABELS[stage.type] ?? "رویداد" : stage.label}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {run.events.length > 0 && (
-            <ul className="mt-2 space-y-0.5 font-mono text-[10px] text-ink-muted" aria-label={copy.recentEvents}>
-              {run.events.slice(-6).map((event, index) => (
-                <li key={`${event.type}-${index}`} className="truncate">
-                  <bdi dir="ltr" className="text-ink-primary">{event.type}</bdi>
-                  {event.message ? <span dir="auto"> — {event.message}</span> : ""}
-                  {event.timestamp ? <bdi dir="ltr"> · {event.timestamp}</bdi> : ""}
-                </li>
-              ))}
-            </ul>
-          )}
+          <ProcessTimeline
+            stages={timelineStages}
+            ariaLabel={copy.stages}
+            emptyMessage={isFa ? "رویدادی برای این اجرا ثبت نشده است." : "No events have been recorded for this run."}
+          />
           {run.error && <p dir="auto" className="mt-2 text-xs text-accent-danger">{run.error}</p>}
         </div>
       )}
@@ -897,7 +896,7 @@ export default function FrontendRedesignStudio({
                 {run.changedFiles.map((file) => (
                   <li
                     key={file}
-                    className="max-w-full truncate rounded border border-border-subtle bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
+                    className="max-w-full truncate rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-muted"
                   >
                     {file}
                   </li>
@@ -1008,24 +1007,28 @@ export default function FrontendRedesignStudio({
           )}
 
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
+            <HoldToConfirm
+              label={busy === "approve" ? copy.approving : copy.approve}
+              holdingLabel={copy.holdToApprove}
+              doneLabel={copy.approvedHold}
+              icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+              tone="accent"
+              duration={1500}
+              resetAfter={1200}
               disabled={busy !== null}
-              onClick={() => void handleApprove()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 font-mono text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              {busy === "approve" ? copy.approving : copy.approve}
-            </button>
-            <button
-              type="button"
+              onConfirm={() => void handleApprove()}
+            />
+            <HoldToConfirm
+              label={busy === "rollback" ? copy.rollingBack : copy.rollback}
+              holdingLabel={copy.holdToRollback}
+              doneLabel={copy.rolledBackHold}
+              icon={<AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />}
+              tone="danger"
+              duration={1500}
+              resetAfter={1200}
               disabled={busy !== null}
-              onClick={() => void handleRollback()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-red-400/40 bg-red-400/10 px-3.5 font-mono text-xs font-semibold text-accent-danger transition-colors hover:bg-red-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-              {busy === "rollback" ? copy.rollingBack : copy.rollback}
-            </button>
+              onConfirm={() => void handleRollback()}
+            />
           </div>
         </div>
       )}
@@ -1041,15 +1044,17 @@ export default function FrontendRedesignStudio({
               <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
               {copy.blockedDiagnostic}
             </h3>
-            <button
-              type="button"
+            <HoldToConfirm
+              label={busy === "rollback" ? copy.rollingBack : copy.blockedCleanUp}
+              holdingLabel={copy.holdToRollback}
+              doneLabel={copy.rolledBackHold}
+              icon={<AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />}
+              tone="danger"
+              duration={1500}
+              resetAfter={1200}
               disabled={busy !== null}
-              onClick={() => void handleRollback()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-400/10 px-3.5 font-mono text-xs font-semibold text-accent-danger transition-colors hover:bg-rose-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-              {busy === "rollback" ? copy.rollingBack : copy.blockedCleanUp}
-            </button>
+              onConfirm={() => void handleRollback()}
+            />
           </div>
           {run.failureReason && (
             <pre
@@ -1072,15 +1077,38 @@ export default function FrontendRedesignStudio({
             {copy.actionsTitle}
           </h3>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <SplitButton
+              label={
+                busy === "preview-start"
+                  ? copy.starting
+                  : busy === "preview-stop"
+                    ? copy.stoppingPreview
+                    : previewActive
+                      ? copy.stopPreview
+                      : copy.startPreview
+              }
+              icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}
+              onPrimary={() => void (previewActive ? handleStopPreview() : handleStartPreview())}
               disabled={busy !== null}
-              onClick={() => void handleStartPreview()}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 font-mono text-xs font-semibold text-primary-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              {busy === "preview-start" ? copy.starting : copy.startPreview}
-            </button>
+              items={[
+                {
+                  id: "refresh-run",
+                  label: isFa ? "بازخوانی وضعیت اجرا" : "Refresh run status",
+                },
+                ...(previewActive
+                  ? [{
+                      id: "start-preview",
+                      label: copy.startPreview,
+                    }]
+                  : []),
+              ]}
+              onSelect={(item) => {
+                if (item.id === "start-preview") void handleStartPreview();
+                else void loadLatestRun();
+              }}
+              menuLabel={isFa ? "اقدامات پیش‌نمایش" : "Preview actions"}
+              groupLabel={isFa ? "کنترل پیش‌نمایش" : "Preview controls"}
+            />
             {previewActive && (
               <>
                 <a
@@ -1100,37 +1128,22 @@ export default function FrontendRedesignStudio({
                 >
                   {copy.mainDashboard}
                 </a>
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => void handleStopPreview()}
-                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-border-subtle bg-canvas px-3.5 font-mono text-xs font-semibold text-ink-primary transition-colors hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                  {busy === "preview-stop" ? copy.stoppingPreview : copy.stopPreview}
-                </button>
               </>
             )}
           </div>
           {showApplyControls && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <HoldToConfirm
+                label={busy === "apply" ? copy.applyStarted : copy.apply}
+                holdingLabel={copy.applyHolding}
+                doneLabel={copy.appliedHold}
+                icon={<ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+                tone="danger"
+                duration={1800}
+                resetAfter={1200}
                 disabled={busy !== null}
-                onClick={() => void handleApply()}
-                className={cn(
-                  "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 font-mono text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-50",
-                  applyArmed
-                    ? "bg-accent-warning text-primary-foreground hover:opacity-90 focus-visible:ring-amber-300"
-                    : "bg-primary text-primary-foreground hover:opacity-90 focus-visible:ring-emerald-300"
-                )}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                {busy === "apply" ? copy.applyStarted : applyArmed ? copy.applyArmed : copy.apply}
-              </button>
-              {applyArmed && (
-                <span className="text-[11px] text-accent-warning">{copy.applyConfirm}</span>
-              )}
+                onConfirm={() => void handleApply()}
+              />
             </div>
           )}
         </div>

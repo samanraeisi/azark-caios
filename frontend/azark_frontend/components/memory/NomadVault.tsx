@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import {
   BookOpen,
-  Search,
   Cpu,
   ExternalLink,
   Loader2,
@@ -13,10 +12,18 @@ import {
 } from "lucide-react";
 import { NomadVaultStatus, NomadSearchResultItem } from "@/types/nomad";
 import { fetchNomadStatus, searchNomadVault } from "@/services/nomadApi";
-import { Button } from "@/components/ui/button";
 import { EmptyPlaceholder, InlineAlert, SurfaceCard } from "@/components/ui/primitives";
-import { Input } from "@/components/ui/input";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { ExpandableTable } from "@/components/expandable-table";
+
+interface NomadSearchRequest {
+  query: string;
+  requestId: number;
+}
+
+interface NomadVaultProps {
+  searchRequest?: NomadSearchRequest | null;
+}
 
 function localizeSubsystemStatus(raw: string | undefined, isFa: boolean): string {
   const normalized = (raw || "").trim().toLowerCase();
@@ -29,14 +36,13 @@ function localizeSubsystemStatus(raw: string | undefined, isFa: boolean): string
   return "ناموجود";
 }
 
-export default function NomadVault() {
+export default function NomadVault({ searchRequest }: NomadVaultProps) {
   const { locale } = useAzarkLocale();
   const isFa = locale === "fa";
   const [status, setStatus] = useState<NomadVaultStatus | null>(null);
   const [loadingStatus, setLoadingStatus] = useState<boolean>(true);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState<string>("");
   const [searching, setSearching] = useState<boolean>(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [docResults, setDocResults] = useState<NomadSearchResultItem[]>([]);
@@ -70,31 +76,44 @@ export default function NomadVault() {
     return () => clearTimeout(initTimer);
   }, [loadVaultStatus]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) return;
+  const searchQuery = searchRequest?.query ?? "";
+  const requestQuery = searchRequest?.query.trim() ?? "";
+  const requestId = searchRequest?.requestId;
 
-    setSearching(true);
-    setHasSearched(true);
-    setSearchError(null);
-    try {
-      const res = await searchNomadVault(searchQuery.trim(), 5);
-      setDocResults(Array.isArray(res.document_results) ? res.document_results : []);
-      setVectorResults(Array.isArray(res.vector_results) ? res.vector_results : []);
-    } catch (err: unknown) {
-      setDocResults([]);
-      setVectorResults([]);
-      setSearchError(
-        err instanceof Error
-          ? err.message
-          : isFa
-            ? "جستجو در خزانه آفلاین ناموفق بود."
-            : "Offline vault query failed."
-      );
-    } finally {
-      setSearching(false);
-    }
-  };
+  useEffect(() => {
+    if (!requestQuery) return;
+    let active = true;
+    const requestTimer = window.setTimeout(() => {
+      setSearching(true);
+      setHasSearched(true);
+      setSearchError(null);
+      void searchNomadVault(requestQuery, 5)
+        .then((res) => {
+          if (!active) return;
+          setDocResults(Array.isArray(res.document_results) ? res.document_results : []);
+          setVectorResults(Array.isArray(res.vector_results) ? res.vector_results : []);
+        })
+        .catch((err: unknown) => {
+          if (!active) return;
+          setDocResults([]);
+          setVectorResults([]);
+          setSearchError(
+            err instanceof Error
+              ? err.message
+              : isFa
+                ? "جستجو در خزانه آفلاین ناموفق بود."
+                : "Offline vault query failed."
+          );
+        })
+        .finally(() => {
+          if (active) setSearching(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(requestTimer);
+    };
+  }, [isFa, requestId, requestQuery]);
 
   const qdrantOnline = status?.qdrant?.status === "online";
   const kiwixOnline = status?.kiwix?.status === "online";
@@ -113,7 +132,7 @@ export default function NomadVault() {
 
       {!loadingStatus && !statusError && status && !anySubsystemOnline && (
         <div className="flex items-center gap-2 border border-amber-accent/30 bg-amber-accent/10 p-3.5 text-xs font-sans text-amber-accent">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-accent" />
           <span>
             {isFa
               ? "زیرسیستم‌های آفلاین در دسترس نیستند: هر دو سرویس حافظه برداری و آرشیو اسناد هم‌اکنون خاموش‌اند."
@@ -130,12 +149,11 @@ export default function NomadVault() {
         </div>
       )}
 
-      {/* Offline Search */}
       <SurfaceCard padding="lg" className="azark-nomad-search-panel hud-panel rounded-md">
         <div className="azark-nomad-search-heading">
           <div className="flex items-center gap-2.5">
             <span className="azark-memory-search-mark">
-              <Search className="h-4 w-4" />
+              <BookOpen className="h-4 w-4" />
             </span>
             <div>
               <p>{isFa ? "آرشیو آفلاین" : "OFFLINE ARCHIVE"}</p>
@@ -146,45 +164,11 @@ export default function NomadVault() {
             {isFa ? "اسناد آفلاین / برداری" : "KIWIX / VECTOR"}
           </span>
         </div>
-
-        <form onSubmit={handleSearch} className="flex flex-col gap-2.5 sm:flex-row sm:gap-3">
-          <div className="relative flex-1">
-            <Search className="absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-            <Input
-              type="search"
-              aria-label={
-                isFa
-                  ? "جستجو در اسناد آفلاین و خزانه برداری"
-                  : "Search offline documentation and vector vault"
-              }
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                isFa
-                  ? "جستجو در اسناد آفلاین یا حافظه برداری..."
-                  : "Search offline docs or vectors..."
-              }
-              dir="auto"
-              className="azark-nomad-search h-10 ps-10 text-sm"
-            />
-          </div>
-          <Button
-            type="submit"
-            variant="outline"
-            size="lg"
-            disabled={searching || !searchQuery.trim()}
-            className="azark-nomad-search-button azark-action-primary w-full sm:w-auto"
-          >
-            {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-            {searching
-              ? isFa
-                ? "در حال جستجو"
-                : "Searching"
-              : isFa
-                ? "جستجوی آفلاین"
-                : "Search offline"}
-          </Button>
-        </form>
+        <p dir="auto" className="mt-3 break-words text-xs text-muted-foreground">
+          {searchQuery
+            ? isFa ? `آخرین پرسش: ${searchQuery}` : `Last query: ${searchQuery}`
+            : isFa ? "برای جستجو از نوار فرمان دامنه استفاده کنید." : "Use the domain search command to query this vault."}
+        </p>
 
         {searchError && (
           <InlineAlert
@@ -196,7 +180,7 @@ export default function NomadVault() {
         {hasSearched && !searchError && (
           <div className="mt-6 space-y-4" aria-live="polite">
             <div className="azark-nomad-results-heading">
-              <ShieldCheck className="h-4 w-4" />
+              {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
               {searching
                 ? isFa
                   ? "در حال جستجو در آرشیو آفلاین"
@@ -208,7 +192,7 @@ export default function NomadVault() {
 
             {totalMatches === 0 && !searching && (
               <EmptyPlaceholder
-                icon={<Search className="h-5 w-5" />}
+                icon={<BookOpen className="h-5 w-5" />}
                 title={isFa ? "نتیجه‌ای یافت نشد" : "No offline matches"}
                 description={
                   isFa
@@ -218,51 +202,40 @@ export default function NomadVault() {
               />
             )}
 
-            <div className="grid grid-cols-1 gap-3">
-              {[...docResults, ...vectorResults].map((doc, idx) => (
-                <SurfaceCard
-                  key={`${doc.book ?? "archive"}-${doc.title}-${idx}`}
-                  padding="md"
-                  className="hud-panel rounded-md transition-colors hover:border-cyan-accent/30"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          dir="auto"
-                          className="rounded border border-cyan-800/50 bg-cyan-950 px-2 py-0.5 font-mono text-[10px] text-cyan-300"
+            {totalMatches > 0 && (
+              <ExpandableTable<NomadSearchResultItem>
+                data={[...docResults, ...vectorResults]}
+                caption={isFa ? "نتایج جستجوی خزانه آفلاین" : "Offline vault search results"}
+                getRowId={(item) => `${item.type}:${item.id}`}
+                rowLabel={(item) => `${item.title}, ${item.source}`}
+                columns={[
+                  { key: "title", header: isFa ? "عنوان" : "Title", render: (item) => <span className="font-medium text-foreground">{item.title}</span> },
+                  { key: "source", header: isFa ? "منبع" : "Source", render: (item) => item.book || item.source },
+                  { key: "type", header: isFa ? "نوع" : "Type", render: (item) => item.type === "document" ? (isFa ? "سند" : "Document") : (isFa ? "بردار" : "Vector"), narrowHide: true },
+                  { key: "score", header: isFa ? "امتیاز" : "Score", render: (item) => typeof item.score === "number" ? <span className="tabular-nums">{item.score.toFixed(3)}</span> : "—", align: "right", narrowHide: true },
+                ]}
+                renderDetail={(item) => (
+                  <div className="space-y-3">
+                    {item.snippet && <p dir="auto" className="whitespace-pre-wrap text-start text-xs leading-relaxed text-foreground">{item.snippet}</p>}
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+                      <span dir="ltr" className="font-mono">{item.id}</span>
+                      {item.url && (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-11 items-center gap-2 text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                          aria-label={isFa ? `باز کردن ${item.title}` : `Open ${item.title}`}
                         >
-                          {doc.book || (isFa ? "آرشیو آفلاین" : "Kiwix / Vector")}
-                        </span>
-                        <h4 dir="auto" className="text-start text-sm font-semibold text-slate-200">
-                          {doc.title}
-                        </h4>
-                      </div>
-                      {doc.snippet && (
-                        <p
-                          dir="auto"
-                          className="mt-2 text-start text-xs leading-relaxed text-slate-400"
-                        >
-                          {doc.snippet}
-                        </p>
+                          <ExternalLink className="h-4 w-4" />
+                          <span>{isFa ? "باز کردن سند آفلاین" : "Open offline document"}</span>
+                        </a>
                       )}
                     </div>
-                    {doc.url && (
-                      <a
-                        href={doc.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="shrink-0 p-2 text-slate-400 transition-colors hover:text-cyan-300"
-                        title={isFa ? "باز کردن مقاله آفلاین" : "Open Offline Document"}
-                        aria-label={isFa ? `باز کردن ${doc.title}` : `Open ${doc.title}`}
-                      >
-                        <ExternalLink className="h-4 w-4" />
-                      </a>
-                    )}
                   </div>
-                </SurfaceCard>
-              ))}
-            </div>
+                )}
+              />
+            )}
           </div>
         )}
       </SurfaceCard>
@@ -271,16 +244,16 @@ export default function NomadVault() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <SurfaceCard padding="md" className="hud-panel flex items-center justify-between rounded-md">
           <div>
-            <div className="font-sans text-xs text-slate-400">
+            <div className="font-sans text-xs text-ink-muted">
               {isFa ? "پایگاه برداری آفلاین" : "NOMAD QDRANT"}
             </div>
-            <div className="mt-1 text-lg font-bold text-slate-200 tabular-nums">
+            <div className="mt-1 text-lg font-bold text-ink-primary tabular-nums">
               {loadingStatus ? "--" : (status?.qdrant?.points_count ?? "--")}{" "}
-              <span className="text-xs font-normal text-slate-500">
+              <span className="text-xs font-normal text-ink-muted">
                 {isFa ? "نقطه" : "Points"}
               </span>
             </div>
-            <div className="mt-0.5 font-sans text-[10px] text-slate-500">
+            <div className="mt-0.5 font-sans text-[10px] text-ink-muted">
               {loadingStatus
                 ? isFa
                   ? "در حال بررسی..."
@@ -301,16 +274,16 @@ export default function NomadVault() {
 
         <SurfaceCard padding="md" className="hud-panel flex items-center justify-between rounded-md">
           <div>
-            <div className="font-sans text-xs text-slate-400">
+            <div className="font-sans text-xs text-ink-muted">
               {isFa ? "بسته‌های اسناد آفلاین" : "KIWIX OFFLINE DOCS"}
             </div>
-            <div className="mt-1 text-lg font-bold text-slate-200 tabular-nums">
+            <div className="mt-1 text-lg font-bold text-ink-primary tabular-nums">
               {loadingStatus ? "--" : (status?.kiwix?.books_count ?? "--")}{" "}
-              <span className="text-xs font-normal text-slate-500">
+              <span className="text-xs font-normal text-ink-muted">
                 {isFa ? "بسته فعال" : "Active Packs"}
               </span>
             </div>
-            <div className="mt-0.5 font-sans text-[10px] text-slate-500">
+            <div className="mt-0.5 font-sans text-[10px] text-ink-muted">
               {loadingStatus
                 ? isFa
                   ? "در حال بررسی..."
@@ -331,15 +304,15 @@ export default function NomadVault() {
 
         <SurfaceCard padding="md" className="hud-panel flex items-center justify-between rounded-md">
           <div className="min-w-0">
-            <div className="font-sans text-xs text-slate-400">
+            <div className="font-sans text-xs text-ink-muted">
               {isFa ? "موتور بردارسازی" : "EMBEDDING ENGINE"}
             </div>
-            <div dir="ltr" className="mt-1 max-w-[160px] truncate text-start font-mono text-sm font-bold text-slate-200">
+            <div dir="ltr" className="mt-1 max-w-[160px] truncate text-start font-mono text-sm font-bold text-ink-primary">
               {loadingStatus
                 ? "--"
                 : status?.embedding_engine?.model || (isFa ? "ناموجود" : "UNAVAILABLE")}
             </div>
-            <div className="mt-0.5 font-sans text-[10px] text-slate-500">
+            <div className="mt-0.5 font-sans text-[10px] text-ink-muted">
               {loadingStatus
                 ? isFa
                   ? "در حال بررسی..."

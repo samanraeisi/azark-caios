@@ -1,12 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import {
   BookOpen,
   CheckCircle2,
-  Cpu,
   Info,
   Loader2,
   Orbit,
@@ -35,6 +34,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyPlaceholder, InlineAlert, StatusBadge, SurfaceCard } from "@/components/ui/primitives";
+import { DataTable } from "@/components/data-table";
+import { SearchCommand } from "@/components/search-command";
+import { SegmentedControl } from "@/components/segmented-control";
+import { SplitButton } from "@/components/split-button";
 import ProceduralCoreStage from "@/components/operator/ProceduralCoreStage";
 import PlaybookToolboxPanel from "@/components/operator/PlaybookToolboxPanel";
 
@@ -48,8 +51,14 @@ type SkillTierFilter = "all" | "tiny" | "fast" | "deep" | "agent";
 export default function SkillsMcpWorkbench() {
   const { locale } = useAzarkLocale();
   const isFa = locale === "fa";
+  const controlId = useId();
+  const mcpTabId = `${controlId}-mcp-tab`;
+  const skillsTabId = `${controlId}-skills-tab`;
+  const stageTabId = `${controlId}-stage-tab`;
+  const panelId = `${controlId}-panel`;
 
   const [section, setSection] = useState<WorkbenchSection>("MCP");
+  const [isMatchCommandOpen, setIsMatchCommandOpen] = useState(false);
   const [servers, setServers] = useState<RegisteredMcpServer[]>([]);
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -66,7 +75,6 @@ export default function SkillsMcpWorkbench() {
   const [tierFilter, setTierFilter] = useState<SkillTierFilter>("all");
   const [selectedSkill, setSelectedSkill] = useState<SkillSummary | null>(null);
   const [loadingSkillName, setLoadingSkillName] = useState<string | null>(null);
-  const [matchQuery, setMatchQuery] = useState<string>("");
   const [matchTier, setMatchTier] = useState<"tiny" | "fast" | "deep" | "agent">("agent");
   const [isMatching, setIsMatching] = useState<boolean>(false);
   const [matchResult, setMatchResult] = useState<SkillMatchResponse | null>(null);
@@ -214,9 +222,8 @@ export default function SkillsMcpWorkbench() {
   }, [isFa, loadAll]);
 
   const handleMatchSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      const q = matchQuery.trim();
+    async (query: string) => {
+      const q = query.trim();
       if (!q || isMatching) return;
       setIsMatching(true);
       try {
@@ -233,7 +240,7 @@ export default function SkillsMcpWorkbench() {
         setIsMatching(false);
       }
     },
-    [isFa, isMatching, matchQuery, matchTier]
+    [isFa, isMatching, matchTier]
   );
 
   const selectedServer = useMemo(
@@ -260,51 +267,45 @@ export default function SkillsMcpWorkbench() {
   }, [skills, tierFilter]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0A0A0C]">
-      {/* Compact Sub-Header with Clear Two-Tab Switcher & Guided Purpose */}
-      <div className="shrink-0 border-b border-border-subtle bg-surface px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-border-subtle bg-canvas p-0.5">
-            <button
-              type="button"
-              onClick={() => setSection("MCP")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
-                section === "MCP"
-                  ? "bg-cyan-accent/15 text-cyan-accent"
-                  : "text-ink-secondary hover:text-ink-primary"
-              }`}
-            >
-              <Plug className="h-3.5 w-3.5" />
-              <span>{isFa ? `سرورهای MCP (${servers.length})` : `MCP Servers (${servers.length})`}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection("SKILLS")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
-                section === "SKILLS"
-                  ? "bg-[#34D399]/15 text-[#34D399]"
-                  : "text-ink-secondary hover:text-ink-primary"
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>{isFa ? `مهارت‌ها (${skills.length})` : `Skills (${skills.length})`}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection("STAGE")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
-                section === "STAGE"
-                  ? "bg-amber-400/15 text-amber-300"
-                  : "text-ink-secondary hover:text-ink-primary"
-              }`}
-            >
-              <Orbit className="h-3.5 w-3.5" />
-              <span>{isFa ? "صحنه اپراتور" : "Operator Stage"}</span>
-            </button>
-          </div>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas text-foreground">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-surface px-4 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <SegmentedControl
+            value={section}
+            onChange={(value) => {
+              if (value === "MCP" || value === "SKILLS" || value === "STAGE") {
+                setSection(value);
+              }
+            }}
+            selectionRole="tab"
+            aria-label={isFa ? "نماهای کارگاه ابزارها" : "Workbench views"}
+            options={[
+              {
+                value: "MCP",
+                id: mcpTabId,
+                controls: panelId,
+                icon: <Plug className="h-3.5 w-3.5" aria-hidden="true" />,
+                label: isFa ? `سرورهای MCP (${servers.length})` : `MCP Servers (${servers.length})`,
+              },
+              {
+                value: "SKILLS",
+                id: skillsTabId,
+                controls: panelId,
+                icon: <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />,
+                label: isFa ? `مهارت‌ها (${skills.length})` : `Skills (${skills.length})`,
+              },
+              {
+                value: "STAGE",
+                id: stageTabId,
+                controls: panelId,
+                icon: <Orbit className="h-3.5 w-3.5" aria-hidden="true" />,
+                label: isFa ? "صحنه اپراتور" : "Operator Stage",
+              },
+            ]}
+          />
 
-          <span className="hidden @3xl/workspace:inline-flex items-center gap-1.5 text-xs text-ink-muted">
-            <Info className="h-3.5 w-3.5 text-cyan-accent shrink-0" />
+          <span className="hidden @3xl/workspace:inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Info className="h-3.5 w-3.5 text-primary shrink-0" />
             {section === "MCP"
               ? isFa
                 ? "سرورهای MCP ابزارهای واقعی سیستم هستند (فایل، گیت، دیتابیس، کدبیس). روی هر سرور کلیک کن تا ابزارهایش کشف شود."
@@ -321,42 +322,46 @@ export default function SkillsMcpWorkbench() {
 
         <div className="flex items-center gap-2">
           {section === "MCP" ? (
-            <>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={probingAll || loading}
-                onClick={() => void handleProbeAll()}
-                className="h-7 gap-1.5 font-mono text-[11px]"
-              >
-                {probingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-accent" /> : <Wrench className="h-3.5 w-3.5 text-cyan-accent" />}
-                <span>{isFa ? "تست همه سرورها" : "Probe All"}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={reloadingMcp}
-                onClick={() => void handleReloadMcp()}
-                className="h-7 gap-1.5 font-mono text-[11px]"
-              >
-                {reloadingMcp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                <span>{isFa ? "بازخوانی" : "Reload"}</span>
-              </Button>
-            </>
+            <SplitButton
+              label={probingAll ? (isFa ? "در حال بررسی" : "Probing") : (isFa ? "تست همه سرورها" : "Probe All")}
+              icon={probingAll ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
+              groupLabel={isFa ? "عملیات MCP" : "MCP actions"}
+              menuLabel={isFa ? "عملیات بیشتر MCP" : "More MCP actions"}
+              primaryDisabled={probingAll || loading || servers.length === 0}
+              onPrimary={() => void handleProbeAll()}
+              items={[
+                {
+                  id: "reload-mcp",
+                  label: isFa ? "بازخوانی ثبت MCP" : "Reload MCP registry",
+                  description: isFa ? "ثبت سرورها را از مرجع واقعی بازخوانی می‌کند." : "Refresh the live server registry.",
+                  icon: reloadingMcp ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />,
+                  disabled: reloadingMcp,
+                },
+              ]}
+              onSelect={(item) => {
+                if (item.id === "reload-mcp") void handleReloadMcp();
+              }}
+            />
           ) : section === "SKILLS" ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={reloadingSkills}
-              onClick={() => void handleReloadSkills()}
-              className="h-7 gap-1.5 font-mono text-[11px]"
-            >
-              {reloadingSkills ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5 text-[#34D399]" />}
-              <span>{isFa ? "بازخوانی از دیسک" : "Reload Catalog"}</span>
-            </Button>
+            <SplitButton
+              label={reloadingSkills ? (isFa ? "در حال بازخوانی" : "Reloading") : (isFa ? "بازخوانی ثبت" : "Reload Catalog")}
+              icon={reloadingSkills ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              groupLabel={isFa ? "عملیات مهارت‌ها" : "Skills actions"}
+              menuLabel={isFa ? "عملیات بیشتر مهارت‌ها" : "More skills actions"}
+              primaryDisabled={reloadingSkills}
+              onPrimary={() => void handleReloadSkills()}
+              items={[
+                {
+                  id: "match-skills",
+                  label: isFa ? "تطبیق مهارت‌ها با دستور" : "Match skills to prompt",
+                  description: isFa ? "از تطبیق‌گر زنده کاتالوگ استفاده می‌کند." : "Open the live catalog matcher.",
+                  icon: <Sparkles className="h-4 w-4" />,
+                },
+              ]}
+              onSelect={(item) => {
+                if (item.id === "match-skills") setIsMatchCommandOpen(true);
+              }}
+            />
           ) : null}
         </div>
       </div>
@@ -371,62 +376,105 @@ export default function SkillsMcpWorkbench() {
       {/* SECTION 1: MCP SERVERS MASTER-DETAIL                               */}
       {/* ================================================================== */}
       {section === "MCP" && (
-        <div className="grid min-h-0 flex-1 grid-cols-1 @3xl/workspace:grid-cols-12 overflow-hidden">
-          {/* Master List */}
-          <div className="@3xl/workspace:col-span-5 min-h-0 overflow-y-auto border-b @3xl/workspace:border-b-0 @3xl/workspace:border-e border-border-subtle p-3 space-y-1.5">
-            {loading ? (
-              <div className="flex items-center justify-center py-12 gap-2 font-mono text-xs text-ink-muted">
-                <Loader2 className="h-4 w-4 animate-spin text-cyan-accent" />
-                <span>{isFa ? "در حال دریافت سرورهای MCP..." : "Loading MCP servers..."}</span>
-              </div>
-            ) : (
-              servers.map((srv) => {
-                const probe = serverProbes[srv.server_id];
-                const isSelected = selectedServerId === srv.server_id;
-                const isProbing = probingServerId === srv.server_id;
-
-                return (
-                  <button
-                    key={srv.server_id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedServerId(srv.server_id);
-                      setToolFilter("");
-                      if (!probe && !isProbing) {
-                        void handleProbeServer(srv.server_id);
-                      }
-                    }}
-                    className={`w-full rounded-lg border px-3 py-2.5 text-start transition-colors cursor-pointer ${
-                      isSelected
-                        ? "border-cyan-accent/60 bg-cyan-accent/10"
-                        : "border-border-subtle bg-surface hover:border-border-strong"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="truncate font-mono text-xs font-semibold text-ink-primary">
-                        {srv.server_id}
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {isProbing ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-accent" />
-                        ) : probe ? (
-                          <StatusBadge tone={probe.status === "online" ? "emerald" : "rose"}>
-                            {probe.status === "online" ? `${probe.tools_count}` : "ERR"}
-                          </StatusBadge>
-                        ) : null}
-                        <StatusBadge tone={srv.read_only ? "emerald" : "amber"}>
-                          {srv.read_only ? "RO" : "RW"}
-                        </StatusBadge>
-                      </div>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
-                      <span dir="ltr" className="truncate">{srv.source_repo || srv.transport}</span>
-                      <span className="shrink-0">{srv.transport}</span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
+        <div
+          id={panelId}
+          role="tabpanel"
+          aria-labelledby={mcpTabId}
+          tabIndex={0}
+          className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary @3xl/workspace:grid-cols-12"
+        >
+          <div className="@3xl/workspace:col-span-5 min-h-0 overflow-y-auto border-b border-border-subtle p-3 @3xl/workspace:border-b-0 @3xl/workspace:border-e">
+            <DataTable<RegisteredMcpServer>
+              data={servers}
+              loading={loading}
+              selectable={false}
+              pageSize={8}
+              maxHeight={600}
+              caption={isFa ? "ثبت سرورهای MCP" : "MCP server registry"}
+              locale={isFa ? "fa" : "en"}
+              getRowId={(server) => server.server_id}
+              empty={<EmptyPlaceholder icon={<Plug className="h-5 w-5" />} title={isFa ? "سرور MCP ثبت نشده است" : "No MCP servers registered"} />}
+              columns={[
+                {
+                  key: "server_id",
+                  header: isFa ? "سرور" : "Server",
+                  sortValue: (server) => server.server_id,
+                  render: (server) => {
+                    const selected = selectedServerId === server.server_id;
+                    const probe = serverProbes[server.server_id];
+                    return (
+                      <button
+                        type="button"
+                        aria-current={selected ? "true" : undefined}
+                        onClick={() => {
+                          setSelectedServerId(server.server_id);
+                          setToolFilter("");
+                          if (!probe && probingServerId !== server.server_id) {
+                            void handleProbeServer(server.server_id);
+                          }
+                        }}
+                        className={`min-h-10 max-w-full rounded-md px-2 text-start font-mono text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                          selected ? "bg-primary/10 text-primary" : "text-foreground hover:bg-surface-elevated"
+                        }`}
+                      >
+                        <span dir="ltr" className="block truncate">{server.server_id}</span>
+                      </button>
+                    );
+                  },
+                },
+                {
+                  key: "enabled",
+                  header: isFa ? "ثبت" : "Registry",
+                  render: (server) => (
+                    <StatusBadge tone={server.enabled ? "emerald" : "neutral"}>
+                      {server.enabled ? (isFa ? "فعال" : "Enabled") : (isFa ? "غیرفعال" : "Disabled")}
+                    </StatusBadge>
+                  ),
+                },
+                {
+                  key: "transport",
+                  header: isFa ? "انتقال" : "Transport",
+                  render: (server) => <span dir="ltr" className="font-mono text-[11px]">{server.transport}</span>,
+                  narrowHide: true,
+                },
+                {
+                  key: "access",
+                  header: isFa ? "دسترسی" : "Access",
+                  render: (server) => (
+                    <StatusBadge tone={server.read_only ? "emerald" : "amber"}>
+                      {server.read_only ? (isFa ? "فقط‌خواندنی" : "Read-only") : (isFa ? "خواندن/نوشتن" : "Read/write")}
+                    </StatusBadge>
+                  ),
+                  narrowHide: true,
+                },
+                {
+                  key: "tools",
+                  header: isFa ? "ابزارها" : "Tools",
+                  render: (server) => {
+                    const probe = serverProbes[server.server_id];
+                    const probing = probingServerId === server.server_id;
+                    if (probing) {
+                      return (
+                        <span className="inline-flex items-center gap-1 text-muted-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          {isFa ? "در حال بررسی" : "Probing"}
+                        </span>
+                      );
+                    }
+                    return probe?.status === "online" ? (
+                      <StatusBadge tone="emerald">
+                        {isFa ? `${probe.tools_count} ابزار` : `${probe.tools_count} tools`}
+                      </StatusBadge>
+                    ) : (
+                      <StatusBadge tone={probe ? "rose" : "neutral"}>
+                        {probe ? (isFa ? "ناموجود" : "Unavailable") : (isFa ? "بررسی‌نشده" : "Not probed")}
+                      </StatusBadge>
+                    );
+                  },
+                  narrowHide: true,
+                },
+              ]}
+            />
           </div>
 
           {/* Detail Inspector */}
@@ -448,7 +496,7 @@ export default function SkillsMcpWorkbench() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 dir="ltr" className="font-mono text-sm font-bold text-cyan-accent">
+                        <h3 dir="ltr" className="font-mono text-sm font-bold text-primary">
                           {selectedServer.server_id}
                         </h3>
                         <StatusBadge tone={selectedServer.read_only ? "emerald" : "amber"}>
@@ -457,7 +505,7 @@ export default function SkillsMcpWorkbench() {
                             : isFa ? "تغییردهنده · گیت PolicyGate" : "RW · POLICY GATE"}
                         </StatusBadge>
                       </div>
-                      <p dir="ltr" className="mt-1 font-mono text-[11px] text-ink-muted">
+                      <p dir="ltr" className="mt-1 font-mono text-[11px] text-muted-foreground">
                         {selectedServer.source_repo || "local"} · transport: {selectedServer.transport}
                         {selectedServer.bridged_prefix ? ` · prefix: ${selectedServer.bridged_prefix}` : ""}
                       </p>
@@ -482,7 +530,7 @@ export default function SkillsMcpWorkbench() {
 
                   {selectedProbe && (
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 font-mono text-[11px] tabular-nums">
-                      <span className={selectedProbe.status === "online" ? "text-[#34D399]" : "text-rose-accent"}>
+                      <span className={selectedProbe.status === "online" ? "text-primary" : "text-accent-danger"}>
                         {selectedProbe.status === "online"
                           ? isFa
                             ? `متصل · ${selectedProbe.tools_count} ابزار آماده`
@@ -491,13 +539,13 @@ export default function SkillsMcpWorkbench() {
                             ? "عدم دسترسی"
                             : "UNAVAILABLE"}
                       </span>
-                      <span className="text-ink-muted">{selectedProbe.latency_ms} ms</span>
+                      <span className="text-muted-foreground">{selectedProbe.latency_ms} ms</span>
                     </div>
                   )}
                 </SurfaceCard>
 
                 {selectedProbe?.error && (
-                  <div className="flex items-start gap-2 rounded-lg border border-rose-accent/40 bg-rose-accent/10 p-3 font-mono text-xs text-rose-accent">
+                  <div className="flex items-start gap-2 rounded-lg border border-accent-danger/40 bg-accent-danger/10 p-3 font-mono text-xs text-accent-danger">
                     <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
                     <span dir="ltr" className="break-words">{selectedProbe.error}</span>
                   </div>
@@ -506,48 +554,58 @@ export default function SkillsMcpWorkbench() {
                 {selectedProbe && selectedProbe.tools.length > 0 && (
                   <div className="space-y-2.5">
                     <div className="relative">
-                      <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+                      <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
                         dir="auto"
                         value={toolFilter}
                         onChange={(e) => setToolFilter(e.target.value)}
+                        aria-label={isFa ? "فیلتر ابزارهای کشف‌شده" : "Filter discovered tools"}
                         placeholder={isFa ? "فیلتر بین ابزارهای این سرور..." : "Filter discovered tools..."}
                         className="ps-9 h-8 text-xs font-mono"
                       />
                     </div>
 
-                    <div dir="ltr" className="space-y-2">
-                      {filteredTools.map((tool) => {
-                        const props =
-                          tool.inputSchema &&
-                          typeof tool.inputSchema === "object" &&
-                          "properties" in tool.inputSchema &&
-                          tool.inputSchema.properties &&
-                          typeof tool.inputSchema.properties === "object"
-                            ? Object.keys(tool.inputSchema.properties as Record<string, unknown>)
-                            : [];
-                        return (
-                          <SurfaceCard key={tool.name} padding="sm" className="bg-surface border-border-subtle space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-xs font-semibold text-cyan-accent">
-                                {tool.name}
+                    <DataTable<McpServerToolsResponse["tools"][number]>
+                      data={filteredTools}
+                      selectable={false}
+                      pageSize={8}
+                      caption={isFa ? "ابزارهای سرور MCP" : "MCP server tools"}
+                      locale={isFa ? "fa" : "en"}
+                      getRowId={(tool) => tool.name}
+                      empty={isFa ? "ابزاری با این فیلتر پیدا نشد." : "No tools match this filter."}
+                      columns={[
+                        {
+                          key: "name",
+                          header: isFa ? "ابزار" : "Tool",
+                          render: (tool) => <span dir="ltr" className="font-mono font-semibold text-primary">{tool.title || tool.name}</span>,
+                        },
+                        {
+                          key: "description",
+                          header: isFa ? "شرح" : "Description",
+                          render: (tool) => <span dir="auto" className="line-clamp-2 text-xs text-muted-foreground">{tool.description || (isFa ? "شرح گزارش نشده" : "No description reported")}</span>,
+                        },
+                        {
+                          key: "input",
+                          header: isFa ? "پارامترها" : "Input fields",
+                          render: (tool) => {
+                            const properties =
+                              tool.inputSchema &&
+                              typeof tool.inputSchema === "object" &&
+                              "properties" in tool.inputSchema &&
+                              tool.inputSchema.properties &&
+                              typeof tool.inputSchema.properties === "object"
+                                ? Object.keys(tool.inputSchema.properties)
+                                : [];
+                            return (
+                              <span dir="ltr" className="font-mono text-[10px] text-foreground" title={properties.join(", ")}>
+                                {properties.length ? properties.join(", ") : (isFa ? "بدون فیلد" : "No fields")}
                               </span>
-                              {props.length > 0 && (
-                                <span className="font-mono text-[10px] text-ink-muted">
-                                  args: {props.slice(0, 4).join(", ")}
-                                  {props.length > 4 ? ` +${props.length - 4}` : ""}
-                                </span>
-                              )}
-                            </div>
-                            {tool.description && (
-                              <p className="text-xs leading-relaxed text-ink-secondary">
-                                {tool.description}
-                              </p>
-                            )}
-                          </SurfaceCard>
-                        );
-                      })}
-                    </div>
+                            );
+                          },
+                          narrowHide: true,
+                        },
+                      ]}
+                    />
                   </div>
                 )}
 
@@ -572,143 +630,140 @@ export default function SkillsMcpWorkbench() {
       {/* SECTION 2: SKILLS ENGINE MASTER-DETAIL & LIVE MATCHER              */}
       {/* ================================================================== */}
       {section === "SKILLS" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Compact Interactive Skill Matcher Bar */}
-          <div className="shrink-0 border-b border-border-subtle bg-surface-subtle px-4 py-3 space-y-2">
-            <form onSubmit={(e) => void handleMatchSubmit(e)} className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[220px] flex-1">
-                <Sparkles className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#34D399]" />
-                <Input
-                  dir="auto"
-                  value={matchQuery}
-                  onChange={(e) => setMatchQuery(e.target.value)}
-                  placeholder={
-                    isFa
-                      ? "یک دستور واقعی بنویس (مثلاً: باگ گراف کدبیس را دیباگ کن) تا ببینی کدام SKILL.md فعال می‌شود..."
-                      : "Enter any real task to test live SKILL.md trigger & token-budget selection..."
-                  }
-                  className="ps-9 h-8 text-xs"
-                />
-              </div>
-
-              <div dir="ltr" className="flex items-center gap-1 font-mono text-[10px]">
-                {(["tiny", "fast", "deep", "agent"] as const).map((tier) => (
+        <div
+          id={panelId}
+          role="tabpanel"
+          aria-labelledby={skillsTabId}
+          tabIndex={0}
+          className="flex min-h-0 flex-1 flex-col overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
+        >
+          {matchResult && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle bg-surface-subtle px-4 py-3 text-xs">
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {isFa
+                  ? `نتیجه (${matchResult.matched_count} مهارت · ~${matchResult.total_estimated_tokens} توکن):`
+                  : `Result (${matchResult.matched_count} skills · ~${matchResult.total_estimated_tokens} tokens):`}
+              </span>
+              {matchResult.matched_skills.map((skill) => {
+                const isBaseline = skill.match_reason === "baseline_priority";
+                return (
                   <button
-                    key={tier}
+                    key={skill.name}
                     type="button"
-                    onClick={() => setMatchTier(tier)}
-                    className={`rounded border px-2 py-1 cursor-pointer transition-colors ${
-                      matchTier === tier
-                        ? "border-[#34D399]/60 bg-[#34D399]/15 text-[#34D399]"
-                        : "border-border-subtle bg-surface text-ink-muted hover:text-ink-primary"
+                    onClick={() => void handleOpenSkill(skill.name)}
+                    className={`inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2 font-mono text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                      isBaseline
+                        ? "border-border-strong bg-surface text-muted-foreground hover:text-foreground"
+                        : "border-primary/50 bg-primary/10 text-primary"
                     }`}
                   >
-                    {tier}
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    <span>{skill.name}</span>
+                    <span className="text-[9px] opacity-80">
+                      {isBaseline
+                        ? isFa ? "(قانون پایه)" : "(baseline)"
+                        : isFa ? "(تطبیق کلیدواژه)" : "(matched)"}
+                    </span>
                   </button>
-                ))}
-              </div>
-
-              <Button
-                type="submit"
-                variant="outline"
-                size="sm"
-                disabled={isMatching || !matchQuery.trim()}
-                className="h-8 azark-action-primary gap-1.5 font-mono text-xs"
-              >
-                {isMatching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Cpu className="h-3.5 w-3.5" />}
-                <span>{isFa ? "تست تطبیق" : "Test Match"}</span>
-              </Button>
-            </form>
-
-            {matchResult && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                  {isFa
-                    ? `نتیجه (${matchResult.matched_count} مهارت · ~${matchResult.total_estimated_tokens} توکن):`
-                    : `Result (${matchResult.matched_count} skills · ~${matchResult.total_estimated_tokens}t):`}
-                </span>
-                {matchResult.matched_skills.map((sk) => {
-                  const isBaseline = sk.match_reason === "baseline_priority";
-                  return (
-                    <button
-                      key={sk.name}
-                      type="button"
-                      onClick={() => void handleOpenSkill(sk.name)}
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] cursor-pointer ${
-                        isBaseline
-                          ? "border-border-strong bg-surface text-ink-secondary hover:text-ink-primary"
-                          : "border-[#34D399]/50 bg-[#34D399]/15 text-[#34D399]"
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>{sk.name}</span>
-                      <span className="text-[9px] opacity-80">
-                        {isBaseline
-                          ? isFa ? "(قانون پایه)" : "(baseline)"
-                          : isFa ? "(تطبیق کلیدواژه)" : "(matched)"}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Master-Detail Split */}
           <div className="grid min-h-0 flex-1 grid-cols-1 @3xl/workspace:grid-cols-12 overflow-hidden">
             {/* Master Skill List */}
-            <div className="@3xl/workspace:col-span-5 min-h-0 overflow-y-auto border-b @3xl/workspace:border-b-0 @3xl/workspace:border-e border-border-subtle p-3 space-y-2">
-              <div dir="ltr" className="flex flex-wrap items-center gap-1 pb-1 font-mono text-[10px]">
-                {(["all", "tiny", "fast", "deep", "agent"] as const).map((tier) => (
-                  <button
-                    key={tier}
-                    type="button"
-                    onClick={() => setTierFilter(tier)}
-                    className={`rounded border px-2 py-0.5 cursor-pointer transition-colors ${
-                      tierFilter === tier
-                        ? "border-cyan-accent/60 bg-cyan-accent/15 text-cyan-accent"
-                        : "border-border-subtle bg-surface text-ink-muted hover:text-ink-primary"
-                    }`}
-                  >
-                    {tier}
-                  </button>
-                ))}
-              </div>
-
-              {filteredSkills.map((sk) => {
-                const isSelected = selectedSkill?.name === sk.name;
-                return (
-                  <button
-                    key={sk.name}
-                    type="button"
-                    onClick={() => void handleOpenSkill(sk.name)}
-                    className={`w-full rounded-lg border px-3 py-2.5 text-start transition-colors cursor-pointer ${
-                      isSelected
-                        ? "border-[#34D399]/60 bg-[#34D399]/10"
-                        : "border-border-subtle bg-surface hover:border-border-strong"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="truncate font-mono text-xs font-semibold text-ink-primary">
-                        {sk.name}
-                      </span>
-                      <span className="shrink-0 font-mono text-[10px] text-ink-muted tabular-nums">
-                        P{sk.priority} · ~{sk.estimated_tokens}t
-                      </span>
-                    </div>
-                    <p dir="auto" className="mt-1 line-clamp-2 text-[11px] text-ink-secondary">
-                      {sk.description}
-                    </p>
-                  </button>
-                );
-              })}
+            <div className="@3xl/workspace:col-span-5 min-h-0 overflow-y-auto border-b border-border-subtle p-3 @3xl/workspace:border-b-0 @3xl/workspace:border-e">
+              <label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{isFa ? "فیلتر رده" : "Filter tier"}</span>
+                <select
+                  aria-label={isFa ? "فیلتر مهارت‌ها بر اساس رده" : "Filter skills by tier"}
+                  value={tierFilter}
+                  onChange={(event) => {
+                    switch (event.currentTarget.value) {
+                      case "all":
+                      case "tiny":
+                      case "fast":
+                      case "deep":
+                      case "agent":
+                        setTierFilter(event.currentTarget.value);
+                        break;
+                    }
+                  }}
+                  className="min-h-10 min-w-0 flex-1 rounded-md border border-border-strong bg-surface px-2 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  <option value="all">{isFa ? "همه رده‌ها" : "All tiers"}</option>
+                  <option value="tiny">tiny</option>
+                  <option value="fast">fast</option>
+                  <option value="deep">deep</option>
+                  <option value="agent">agent</option>
+                </select>
+              </label>
+              <DataTable<SkillSummary>
+                data={filteredSkills}
+                loading={loading}
+                selectable={false}
+                pageSize={8}
+                maxHeight={600}
+                caption={isFa ? "ثبت مهارت‌ها" : "Skills registry"}
+                locale={isFa ? "fa" : "en"}
+                getRowId={(skill) => skill.name}
+                empty={isFa ? "مهارتی در این رده موجود نیست." : "No skills are available for this tier."}
+                columns={[
+                  {
+                    key: "name",
+                    header: isFa ? "مهارت" : "Skill",
+                    sortValue: (skill) => skill.name,
+                    render: (skill) => (
+                      <button
+                        type="button"
+                        aria-current={selectedSkill?.name === skill.name ? "true" : undefined}
+                        onClick={() => void handleOpenSkill(skill.name)}
+                        className={`min-h-10 max-w-full rounded-md px-2 text-start font-mono text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                          selectedSkill?.name === skill.name
+                            ? "bg-primary/10 text-primary"
+                            : "text-foreground hover:bg-surface-elevated"
+                        }`}
+                      >
+                        <span dir="ltr" className="block truncate">{skill.name}</span>
+                      </button>
+                    ),
+                  },
+                  {
+                    key: "priority",
+                    header: isFa ? "اولویت" : "Priority",
+                    sortValue: (skill) => skill.priority,
+                    numeric: true,
+                    render: (skill) => <span className="font-mono tabular-nums">P{skill.priority}</span>,
+                  },
+                  {
+                    key: "estimated_tokens",
+                    header: isFa ? "توکن" : "Tokens",
+                    sortValue: (skill) => skill.estimated_tokens,
+                    numeric: true,
+                    render: (skill) => <span className="font-mono tabular-nums">~{skill.estimated_tokens}</span>,
+                  },
+                  {
+                    key: "tiers",
+                    header: isFa ? "رده‌ها" : "Tiers",
+                    render: (skill) => <span dir="ltr" className="font-mono text-[10px]">{skill.tiers.join(", ")}</span>,
+                    narrowHide: true,
+                  },
+                  {
+                    key: "description",
+                    header: isFa ? "شرح" : "Description",
+                    render: (skill) => <span dir="auto" title={skill.description} className="text-xs text-muted-foreground">{skill.description}</span>,
+                    narrowHide: true,
+                  },
+                ]}
+              />
             </div>
 
             {/* Skill Detail Reader */}
             <div className="@3xl/workspace:col-span-7 min-h-0 overflow-y-auto p-4">
               {loadingSkillName ? (
-                <div className="flex items-center justify-center py-12 gap-2 font-mono text-xs text-ink-muted">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#34D399]" />
+                <div className="flex items-center justify-center py-12 gap-2 font-mono text-xs text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
                   <span>{isFa ? "در حال خواندن SKILL.md..." : "Loading SKILL.md..."}</span>
                 </div>
               ) : !selectedSkill ? (
@@ -726,7 +781,7 @@ export default function SkillsMcpWorkbench() {
                 >
                   <SurfaceCard padding="md" className="bg-surface border-border-subtle space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 dir="ltr" className="font-mono text-sm font-bold text-[#34D399]">
+                      <h3 dir="ltr" className="font-mono text-sm font-bold text-primary">
                         {selectedSkill.name}
                       </h3>
                       <div dir="ltr" className="flex flex-wrap items-center gap-1.5">
@@ -737,18 +792,18 @@ export default function SkillsMcpWorkbench() {
                         ))}
                       </div>
                     </div>
-                    <p dir="auto" className="text-xs text-ink-secondary leading-relaxed">
+                    <p dir="auto" className="text-xs text-muted-foreground leading-relaxed">
                       {selectedSkill.description}
                     </p>
                     {selectedSkill.triggers.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-border-subtle">
-                        <span className="font-mono text-[10px] text-ink-muted">
+                        <span className="font-mono text-[10px] text-muted-foreground">
                           {isFa ? "کلیدواژه‌ها:" : "Triggers:"}
                         </span>
                         {selectedSkill.triggers.map((tr) => (
                           <span
                             key={tr}
-                            className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
+                            className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
                           >
                             {tr}
                           </span>
@@ -759,14 +814,14 @@ export default function SkillsMcpWorkbench() {
 
                   <SurfaceCard padding="md" className="bg-surface border-border-subtle">
                     <div className="mb-2 flex items-center justify-between border-b border-border-subtle pb-1.5">
-                      <span className="font-mono text-[10px] uppercase text-ink-muted">
+                      <span className="font-mono text-[10px] uppercase text-muted-foreground">
                         SKILL.md · {selectedSkill.source}
                       </span>
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+                      <ShieldCheck className="h-3.5 w-3.5 text-primary" />
                     </div>
                     <pre
                       dir="auto"
-                      className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-[11px] leading-6 text-ink-secondary"
+                      className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-[11px] leading-6 text-muted-foreground"
                     >
                       {selectedSkill.body || "(Empty SKILL.md body)"}
                     </pre>
@@ -782,7 +837,13 @@ export default function SkillsMcpWorkbench() {
       {/* SECTION 3: PARAMETRIC OPERATOR STAGE + PLAYBOOK TOOLBOX             */}
       {/* ================================================================== */}
       {section === "STAGE" && (
-        <div className="grid min-h-0 flex-1 grid-cols-1 @3xl/workspace:grid-cols-12 overflow-hidden">
+        <div
+          id={panelId}
+          role="tabpanel"
+          aria-labelledby={stageTabId}
+          tabIndex={0}
+          className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary @3xl/workspace:grid-cols-12"
+        >
           <div className="@3xl/workspace:col-span-5 min-h-0 overflow-y-auto border-b @3xl/workspace:border-b-0 @3xl/workspace:border-e border-border-subtle p-3">
             <ProceduralCoreStage />
           </div>
@@ -791,6 +852,35 @@ export default function SkillsMcpWorkbench() {
           </div>
         </div>
       )}
+      <SearchCommand
+        open={isMatchCommandOpen}
+        onOpenChange={setIsMatchCommandOpen}
+        sections={[]}
+        onQuerySubmit={handleMatchSubmit}
+        querySubmitLabel={isFa ? "تطبیق با کاتالوگ زنده" : "Match against live Skills catalog"}
+        isQuerySubmitting={isMatching}
+        placeholder={isFa ? "یک دستور برای تطبیق مهارت‌ها وارد کنید…" : "Enter a prompt to match against the live skills catalog…"}
+        hotkey={false}
+        locale={isFa ? "fa" : "en"}
+      >
+        <SegmentedControl
+          value={matchTier}
+          onChange={(value) => {
+            if (value === "tiny" || value === "fast" || value === "deep" || value === "agent") {
+              setMatchTier(value);
+            }
+          }}
+          aria-label={isFa ? "رده مدل برای تطبیق" : "Matching model tier"}
+          options={[
+            { value: "tiny", label: "tiny" },
+            { value: "fast", label: "fast" },
+            { value: "deep", label: "deep" },
+            { value: "agent", label: "agent" },
+          ]}
+          fullWidth
+          size="sm"
+        />
+      </SearchCommand>
     </div>
   );
 }

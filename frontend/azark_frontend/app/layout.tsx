@@ -28,10 +28,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="fa" dir="rtl" suppressHydrationWarning className={cn("h-full antialiased", "font-sans", geist.variable)} style={ROOT_FONT_VARS}>
-      <head>
-        <Script id="azark-theme-bootstrap" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: themeBootstrapScript() }} />
-      </head>
       <body className="min-h-full flex flex-col bg-canvas text-ink-primary font-sans selection:bg-emerald-accent/20 selection:text-emerald-accent">
+        <Script id="azark-theme-bootstrap" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: themeBootstrapScript() }} />
         <ThemeProvider>{children}</ThemeProvider>
         <AzarkToaster />
       </body>

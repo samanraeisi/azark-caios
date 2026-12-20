@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InlineAlert, StatusBadge } from "@/components/ui/primitives";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { HoldToConfirm } from "@/components/hold-to-confirm";
 
 interface Props {
   request: PendingApprovalRequest | null;
@@ -89,6 +90,7 @@ export default function ApprovalInterceptorModal({
     request.tool_name === "write_file" ||
     request.tool_name === "bash" ||
     request.tool_name === "opencode_engine";
+  const requiresHold = isCritical || request.risk_level === "HIGH";
 
   const handleAction = async (decision: ApprovalDecisionAction) => {
     if (decision === "approve" && expiryInfo.isExpired) {
@@ -133,9 +135,9 @@ export default function ApprovalInterceptorModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-4 transition-opacity duration-150"
     >
       <div className="azark-edge-mark azark-approval-dialog relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-accent/35 bg-surface text-foreground shadow-2xl">
-        <div className="flex items-center justify-between border-b border-amber-400/30 bg-amber-400/[0.06] px-6 py-4">
+        <div className="flex items-center justify-between border-b border-accent-warning/30 bg-accent-warning/5 px-6 py-4">
           <div className="flex items-center gap-3">
-            <div className="rounded-sm border border-amber-400/40 bg-amber-400/10 p-2 text-amber-300">
+            <div className="rounded-sm border border-accent-warning/40 bg-accent-warning/10 p-2 text-accent-warning">
               <ShieldAlert className="h-5 w-5" />
             </div>
             <div>
@@ -204,9 +206,9 @@ export default function ApprovalInterceptorModal({
               <div
                 className={`flex items-center gap-1.5 font-mono font-semibold tabular-nums ${
                   expiryInfo.isExpired
-                    ? "text-rose-400"
+                    ? "text-accent-danger"
                     : expiryInfo.remainingMs < 60_000
-                      ? "text-amber-300"
+                      ? "text-accent-warning"
                       : "text-primary"
                 }`}
               >
@@ -299,12 +301,12 @@ export default function ApprovalInterceptorModal({
           </div>
 
           {isCritical && (
-            <label className="flex cursor-pointer items-start gap-2.5 border border-amber-500/30 bg-amber-950/25 p-3">
+            <label className="flex cursor-pointer items-start gap-2.5 border border-accent-warning/30 bg-accent-warning/10 p-3">
               <input
                 type="checkbox"
                 checked={criticalConfirmed}
                 onChange={(e) => setCriticalConfirmed(e.target.checked)}
-                className="mt-0.5 border-amber-500/50 bg-canvas text-amber-500 focus:ring-0"
+                className="mt-0.5 border-accent-warning/50 bg-canvas text-accent-warning focus:ring-0"
               />
               <span className="text-xs leading-relaxed text-accent-warning">
                 {isFa
@@ -346,26 +348,47 @@ export default function ApprovalInterceptorModal({
               {isFa ? "رد و توقف" : "Reject & Abort"}
             </Button>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => handleAction("approve")}
-              disabled={isSubmitting || expiryInfo.isExpired}
-              className="azark-approval-authorize transition-colors duration-150"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {isFa ? "در حال صدور مجوز..." : "Issuing Grant..."}
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {isFa ? "تأیید و صدور مجوز" : "Authorize & Issue Grant"}
-                </>
-              )}
-            </Button>
+            {requiresHold ? (
+              <HoldToConfirm
+                onConfirm={() => void handleAction("approve")}
+                duration={1500}
+                resetAfter={1200}
+                tone="accent"
+                icon={<CheckCircle2 className="h-4 w-4" aria-hidden="true" />}
+                label={isSubmitting
+                  ? isFa ? "در حال صدور مجوز..." : "Issuing Grant..."
+                  : isFa ? "برای صدور مجوز نگه دارید" : "Hold to authorize"}
+                holdingLabel={isFa ? "برای تأیید نگه دارید…" : "Keep holding to authorize…"}
+                doneLabel={isFa ? "تأیید ارسال شد" : "Authorization submitted"}
+                disabled={
+                  isSubmitting ||
+                  expiryInfo.isExpired ||
+                  (isCritical && !criticalConfirmed)
+                }
+                className="azark-approval-authorize"
+              />
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleAction("approve")}
+                disabled={isSubmitting || expiryInfo.isExpired}
+                className="azark-approval-authorize transition-colors duration-150"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {isFa ? "در حال صدور مجوز..." : "Issuing Grant..."}
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {isFa ? "تأیید و صدور مجوز" : "Authorize & Issue Grant"}
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </div>
       </div>
