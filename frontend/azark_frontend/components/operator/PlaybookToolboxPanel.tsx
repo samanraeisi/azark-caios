@@ -348,18 +348,18 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
     <div
       dir={isFa ? "rtl" : "ltr"}
       className={cn(
-        "flex min-h-0 flex-col gap-3 rounded-xl border border-white/[0.08] bg-[#111115] p-3",
+        "flex min-h-0 flex-col gap-3 rounded-xl border border-border-subtle bg-surface p-3 text-foreground",
         className
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <BookOpen className="h-4 w-4 text-emerald-400" />
+          <BookOpen className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
           <div>
-            <h3 className="text-xs font-semibold text-[#EDEDEF]">
+            <h3 className="text-xs font-semibold text-foreground">
               {isFa ? "کتابخانه کتابچه و جعبه‌ابزار" : "Playbook & Toolbox Inspector"}
             </h3>
-            <p className="text-[10px] text-ink-muted">
+            <p className="text-[10px] text-muted-foreground">
               {isFa
                 ? "گردش‌کارهای نسخه‌دار با چک‌لیست بازبینی پیش از تحویل"
                 : "Versioned workflows with pre-delivery self-review"}
@@ -369,19 +369,27 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
         <div className="flex items-center gap-1.5">
           <StatusBadge
             tone={fallback || liveFallback || patchesFallback ? "amber" : loading ? "neutral" : "emerald"}
-            dot
           >
-            {fallback || liveFallback || patchesFallback
-              ? isFa
-                ? "کاتالوگ بازگشتی"
-                : "CATALOG FALLBACK"
-              : loading
+            {fallback || liveFallback || patchesFallback ? (
+              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : loading ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
+            <span>
+              {fallback || liveFallback || patchesFallback
                 ? isFa
-                  ? "در حال بارگذاری"
-                  : "LOADING"
-                : isFa
-                  ? `زنده ${liveCount}/${PLAYBOOKS.length}`
-                  : `LIVE ${liveCount}/${PLAYBOOKS.length}`}
+                  ? "کاتالوگ بازگشتی"
+                  : "CATALOG FALLBACK"
+                : loading
+                  ? isFa
+                    ? "در حال بارگذاری"
+                    : "LOADING"
+                  : isFa
+                    ? `زنده ${liveCount}/${PLAYBOOKS.length}`
+                    : `LIVE ${liveCount}/${PLAYBOOKS.length}`}
+            </span>
           </StatusBadge>
           <ActionButton
             type="button"
@@ -389,14 +397,17 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
             variant="ghost"
             onClick={() => void load()}
             disabled={loading}
+            aria-label={isFa ? "بازخوانی کتابچه‌ها" : "Refresh playbooks"}
+            title={isFa ? "بازخوانی کتابچه‌ها" : "Refresh playbooks"}
+            className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} aria-hidden="true" />
           </ActionButton>
         </div>
       </div>
 
-      <div className="flex items-start gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
-        <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+      <div className="flex items-start gap-2 rounded-lg border border-accent-warning/35 bg-accent-warning/10 p-2.5 text-[11px] text-accent-warning">
+        <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-warning" aria-hidden="true" />
         <span>
           {isFa
             ? "تغییر قواعد کتابچه فقط با تأیید صریح مالک تحت AZK-R15 اعمال می‌شود؛ اصلاح موردی چت مجاز نیست."
@@ -407,8 +418,8 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
       <div className="grid min-h-0 grid-cols-1 gap-3 md:grid-cols-5">
         <div className="min-h-0 space-y-1.5 md:col-span-2">
           {loading && skills.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-6 text-xs text-ink-muted">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+            <div className="flex items-center justify-center gap-2 rounded-lg border border-border-subtle bg-canvas p-6 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
               <span>{isFa ? "در حال بارگذاری کتابچه‌ها..." : "Loading playbooks..."}</span>
             </div>
           ) : (
@@ -419,23 +430,29 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                 <button
                   key={playbook.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedId(playbook.id)}
                   className={cn(
-                    "w-full rounded-lg border px-3 py-2.5 text-start transition-colors cursor-pointer",
+                    "w-full rounded-lg border px-3 py-2.5 text-start transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                     isSelected
-                      ? "border-emerald-400/50 bg-emerald-500/10"
-                      : "border-white/[0.06] bg-[#0B0B0E] hover:border-white/20"
+                      ? "border-primary bg-primary/10"
+                      : "border-border-subtle bg-canvas hover:border-border-strong hover:bg-surface-elevated/60"
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium text-[#EDEDEF]">
+                    <span className="truncate text-xs font-medium text-foreground">
                       {isFa ? playbook.title.fa : playbook.title.en}
                     </span>
                     <StatusBadge tone={live ? "emerald" : "neutral"}>
-                      {live ? (isFa ? "زنده" : "LIVE") : isFa ? "پایه" : "BASE"}
+                      {live ? (
+                        <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Layers className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{live ? (isFa ? "زنده" : "LIVE") : isFa ? "پایه" : "BASE"}</span>
                     </StatusBadge>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
+                  <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
                     <span dir="ltr" className="truncate">{playbook.skillName}</span>
                     <span dir="ltr">{playbook.version}</span>
                   </div>
@@ -444,28 +461,37 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
             })
           )}
 
-          <div className="mt-2 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+          <div className="mt-2 rounded-lg border border-border-subtle bg-canvas p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-                <BookOpen className="h-3.5 w-3.5 text-sky-400" />
+              <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
                 <span>{isFa ? "رجیستری زنده کتابچه‌ها" : "Live Playbook Registry"}</span>
               </div>
               <StatusBadge tone={liveFallback ? "amber" : "emerald"}>
-                {liveFallback
-                  ? isFa
-                    ? "آفلاین"
-                    : "OFFLINE"
-                  : `${livePlaybooks.length}`}
+                {liveFallback ? (
+                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {liveFallback
+                    ? isFa
+                      ? "آفلاین"
+                      : "OFFLINE"
+                    : isFa
+                      ? `${livePlaybooks.length} ثبت‌شده`
+                      : `${livePlaybooks.length} LIVE`}
+                </span>
               </StatusBadge>
             </div>
             {liveFallback ? (
-              <p className="text-[10px] leading-relaxed text-amber-300/80">
+              <p className="text-[10px] leading-relaxed text-accent-warning">
                 {isFa
                   ? "رجیستری زنده در دسترس نیست؛ نمای پایه بالا نمایش داده می‌شود."
                   : "Live registry unavailable; the curated base view above is shown."}
               </p>
             ) : livePlaybooks.length === 0 ? (
-              <p className="text-[10px] text-ink-muted">
+              <p className="text-[10px] text-muted-foreground">
                 {isFa ? "هیچ کتابچه زنده‌ای ثبت نشده است." : "No live playbooks registered yet."}
               </p>
             ) : (
@@ -476,19 +502,19 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                   return (
                     <li
                       key={id}
-                      className="flex items-center justify-between gap-2 rounded border border-white/[0.06] bg-[#111115] px-2 py-1.5"
+                      className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface px-2 py-1.5"
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-[11px] text-[#EDEDEF]">
+                        <div className="truncate text-[11px] text-foreground">
                           {playbook.title || id}
                         </div>
-                        <div dir="ltr" className="truncate font-mono text-[9px] text-ink-muted">
+                        <div dir="ltr" className="truncate font-mono text-[9px] text-muted-foreground">
                           {id}
                         </div>
                       </div>
-                      <div dir="ltr" className="flex shrink-0 items-center gap-1 font-mono text-[9px] text-ink-secondary">
-                        <span className="rounded bg-white/[0.04] px-1.5 py-0.5">v{playbook.version ?? 1}</span>
-                        <span className="rounded bg-white/[0.04] px-1.5 py-0.5">{ruleCount} rules</span>
+                      <div dir="ltr" className="flex shrink-0 items-center gap-1 font-mono text-[9px] text-foreground">
+                        <span className="rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5">v{playbook.version ?? 1}</span>
+                        <span className="rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5">{ruleCount} rules</span>
                       </div>
                     </li>
                   );
@@ -499,24 +525,31 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
         </div>
 
         <div className="min-h-0 space-y-3 md:col-span-3">
-          <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Layers className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="text-xs font-semibold text-[#EDEDEF]">
+                <Layers className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span className="text-xs font-semibold text-foreground">
                   {isFa ? selected.title.fa : selected.title.en}
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
                 <StatusBadge tone="neutral">{selected.version}</StatusBadge>
                 <StatusBadge tone={selectedLiveSkill ? "emerald" : "amber"}>
-                  {selectedLiveSkill
-                    ? isFa
-                      ? "SKILL.md زنده"
-                      : "LIVE SKILL.md"
-                    : isFa
-                      ? "تعریف پایه"
-                      : "BASE DEFINITION"}
+                  {selectedLiveSkill ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {selectedLiveSkill
+                      ? isFa
+                        ? "SKILL.md زنده"
+                        : "LIVE SKILL.md"
+                      : isFa
+                        ? "تعریف پایه"
+                        : "BASE DEFINITION"}
+                  </span>
                 </StatusBadge>
               </div>
             </div>
@@ -524,7 +557,7 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
               {selectedLiveSkill?.description ||
                 (isFa ? selected.summary.fa : selected.summary.en)}
             </p>
-            <div dir="ltr" className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[10px] text-ink-muted">
+            <div dir="ltr" className="mt-2 flex flex-wrap items-center gap-1 font-mono text-[10px] text-muted-foreground">
               <span className="text-ink-secondary">{selected.skillName}</span>
               {selectedLiveSkill && (
                 <>
@@ -535,15 +568,15 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
             </div>
           </div>
 
-          <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
-            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
+            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-foreground">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
               <span>{isFa ? "چک‌لیست بازبینی پیش از تحویل" : "Pre-Delivery Self-Review Checklist"}</span>
             </div>
             <ul className="space-y-1.5">
               {selected.checklist.map((item, index) => (
                 <li key={index} className="flex items-start gap-2 text-[11px] text-ink-secondary">
-                  <span className="mt-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-emerald-400/40 text-[9px] text-emerald-300 tabular-nums">
+                  <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-primary/50 bg-primary/10 text-[9px] font-semibold text-primary tabular-nums">
                     {index + 1}
                   </span>
                   <span className="leading-relaxed">{isFa ? item.fa : item.en}</span>
@@ -552,54 +585,66 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
             </ul>
           </div>
 
-          <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
-            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-              <Wrench className="h-3.5 w-3.5 text-sky-400" />
+          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
+            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-foreground">
+              <Wrench className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
               <span>{isFa ? "دارایی‌های جعبه‌ابزار" : "Linked Toolbox Assets"}</span>
             </div>
             <div dir="ltr" className="flex flex-wrap gap-1.5">
               {selected.assets.map((asset) => (
                 <span
                   key={asset}
-                  className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#111115] px-2 py-1 font-mono text-[10px] text-ink-secondary"
+                  className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface px-2 py-1 font-mono text-[10px] text-foreground"
                 >
-                  <Layers className="h-3 w-3 text-sky-400" />
+                  <Layers className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
                   {asset}
                 </span>
               ))}
             </div>
           </div>
 
-          <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-                <Lock className="h-3.5 w-3.5 text-amber-400" />
+              <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-accent-warning" aria-hidden="true" />
                 <span>{isFa ? "پیشنهادهای وصله AZK-R15" : "AZK-R15 Patch Proposals"}</span>
               </div>
               <StatusBadge tone={patchesFallback ? "amber" : pendingPatches.length > 0 ? "amber" : "emerald"}>
-                {patchesFallback
-                  ? isFa
-                    ? "آفلاین"
-                    : "OFFLINE"
-                  : isFa
-                    ? `${pendingPatches.length} در انتظار`
-                    : `${pendingPatches.length} PENDING`}
+                {patchesFallback ? (
+                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : pendingPatches.length > 0 ? (
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {patchesFallback
+                    ? isFa
+                      ? "آفلاین"
+                      : "OFFLINE"
+                    : isFa
+                      ? `${pendingPatches.length} در انتظار`
+                      : `${pendingPatches.length} PENDING`}
+                </span>
               </StatusBadge>
             </div>
             {patchError && (
-              <div className="mb-2 flex items-start gap-2 rounded border border-rose-400/30 bg-rose-500/10 p-2 text-[10px] text-rose-200">
-                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              <div
+                role="alert"
+                className="mb-2 flex items-start gap-2 rounded border border-accent-danger/40 bg-accent-danger/10 p-2 text-[10px] text-accent-danger"
+              >
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>{patchError}</span>
               </div>
             )}
             {patchesFallback ? (
-              <p className="text-[10px] leading-relaxed text-amber-300/80">
+              <p className="text-[10px] leading-relaxed text-accent-warning">
                 {isFa
                   ? "رجیستری وصله در دسترس نیست؛ نمای پایه نمایش داده می‌شود."
                   : "Patch registry unavailable; the curated base view is shown."}
               </p>
             ) : pendingPatches.length === 0 ? (
-              <p className="text-[10px] text-ink-muted">
+              <p className="text-[10px] text-muted-foreground">
                 {isFa
                   ? "هیچ پیشنهاد وصله‌ای در انتظار تأیید مالک نیست."
                   : "No patch proposals are awaiting owner approval."}
@@ -613,33 +658,36 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                   return (
                     <li
                       key={proposalId}
-                      className="rounded-lg border border-amber-400/25 bg-amber-500/[0.06] p-2.5"
+                      className="rounded-lg border border-accent-warning/35 bg-accent-warning/10 p-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div dir="ltr" className="truncate font-mono text-[10px] text-amber-200">
+                          <div dir="ltr" className="truncate font-mono text-[10px] font-semibold text-accent-warning">
                             {proposalId || "—"}
                           </div>
-                          <div dir="ltr" className="mt-0.5 truncate font-mono text-[9px] text-ink-muted">
+                          <div dir="ltr" className="mt-0.5 truncate font-mono text-[9px] text-muted-foreground">
                             {proposal.playbook_id || "playbook"} · v{proposal.base_version ?? 1}
                           </div>
                         </div>
-                        <StatusBadge tone="amber">{proposal.approval_policy || "AZK-R15"}</StatusBadge>
+                        <StatusBadge tone="amber">
+                          <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{proposal.approval_policy || "AZK-R15"}</span>
+                        </StatusBadge>
                       </div>
                       {proposal.failure_reason && (
-                        <p className="mt-1.5 text-[10px] leading-relaxed text-ink-secondary">
+                        <p className="mt-1.5 text-[10px] leading-relaxed text-foreground">
                           {proposal.failure_reason}
                         </p>
                       )}
                       {proposal.suggested_rule && (
-                        <div dir="ltr" className="mt-1.5 rounded border border-white/[0.06] bg-[#0B0B0E] p-1.5 font-mono text-[9px] text-ink-muted">
-                          <span className="text-sky-300">{proposal.suggested_rule.rule_id || "rule"}</span>
+                        <div dir="ltr" className="mt-1.5 rounded border border-border-subtle bg-surface p-1.5 font-mono text-[9px] text-muted-foreground">
+                          <span className="font-semibold text-primary">{proposal.suggested_rule.rule_id || "rule"}</span>
                           {proposal.suggested_rule.check ? ` · ${proposal.suggested_rule.check}` : ""}
                           {proposal.suggested_rule.description ? ` — ${proposal.suggested_rule.description}` : ""}
                         </div>
                       )}
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex items-center gap-1.5 text-[10px] text-ink-secondary">
+                        <label className="flex items-center gap-1.5 text-[10px] text-foreground">
                           <input
                             type="checkbox"
                             checked={confirmed}
@@ -649,7 +697,7 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                                 [proposalId]: event.target.checked,
                               }))
                             }
-                            className="h-3.5 w-3.5 rounded border-white/20 bg-[#111115] accent-amber-400"
+                            className="h-3.5 w-3.5 rounded border border-border-strong bg-surface accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                           />
                           <span>
                             {isFa
@@ -663,11 +711,12 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                           variant="primary"
                           onClick={() => void handleApprovePatch(proposalId)}
                           disabled={!confirmed || approving || !proposalId}
+                          className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                         >
                           {approving ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                           ) : (
-                            <ShieldCheck className="h-3 w-3" />
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                           )}
                           <span>{isFa ? "تأیید وصله" : "Approve Patch"}</span>
                         </ActionButton>
@@ -679,19 +728,19 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
             )}
           </div>
 
-          <div className="rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-3">
+          <div className="rounded-lg border border-border-subtle bg-canvas p-3">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#EDEDEF]">
-                <BookOpen className="h-3.5 w-3.5 text-sky-400" />
+              <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
                 <span>{isFa ? "جعبه‌ابزار مستندات محلی Kiwix" : "Local Kiwix DevDocs Toolbox"}</span>
               </div>
-              <span dir="ltr" className="font-mono text-[9px] text-ink-muted">
+              <span dir="ltr" className="font-mono text-[9px] text-muted-foreground">
                 Python · FastAPI · PostgreSQL · Next.js · React
               </span>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted ltr:left-2 rtl:right-2" />
+                <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
                 <input
                   type="text"
                   value={kiwixQuery}
@@ -699,8 +748,9 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                   onKeyDown={(event) => {
                     if (event.key === "Enter") void handleKiwixSearch();
                   }}
+                  aria-label={isFa ? "جستجو در مستندات آفلاین" : "Search offline DevDocs"}
                   placeholder={isFa ? "جستجو در مستندات آفلاین..." : "Search offline DevDocs..."}
-                  className="h-8 w-full rounded-md border border-white/10 bg-[#111115] px-7 text-[11px] text-[#EDEDEF] outline-none focus:border-sky-400/50"
+                  className="h-8 w-full rounded-md border border-border-strong bg-surface ps-8 pe-3 text-[11px] text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 />
               </div>
               <input
@@ -708,33 +758,41 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                 dir="ltr"
                 value={kiwixBook}
                 onChange={(event) => setKiwixBook(event.target.value)}
+                aria-label={isFa ? "نام کتاب Kiwix (اختیاری)" : "Kiwix book filter (optional)"}
                 placeholder={isFa ? "کتاب (اختیاری)" : "book (optional)"}
-                className="h-8 w-full rounded-md border border-white/10 bg-[#111115] px-2 font-mono text-[10px] text-[#EDEDEF] outline-none focus:border-sky-400/50 sm:w-36"
+                className="h-8 w-full rounded-md border border-border-strong bg-surface px-2.5 font-mono text-[10px] text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:w-36"
               />
               <ActionButton
                 type="button"
                 size="sm"
                 onClick={() => void handleKiwixSearch()}
                 disabled={kiwixLoading || !kiwixQuery.trim()}
+                className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 {kiwixLoading ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Search className="h-3 w-3" />
+                  <Search className="h-3 w-3" aria-hidden="true" />
                 )}
                 <span>{isFa ? "جستجو" : "Search"}</span>
               </ActionButton>
             </div>
             {kiwixError && (
-              <div className="mt-2 flex items-start gap-2 rounded border border-rose-400/30 bg-rose-500/10 p-2 text-[10px] text-rose-200">
-                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+              <div
+                role="alert"
+                className="mt-2 flex items-start gap-2 rounded border border-accent-danger/40 bg-accent-danger/10 p-2 text-[10px] text-accent-danger"
+              >
+                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
                 <span>{kiwixError}</span>
               </div>
             )}
             {kiwixResult && (
               <div className="mt-2 space-y-2">
-                <div className="flex flex-wrap items-center gap-2 text-[10px] text-ink-muted">
-                  <StatusBadge tone="emerald">{isFa ? "آفلاین" : "OFFLINE"}</StatusBadge>
+                <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                  <StatusBadge tone="emerald">
+                    <BookOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>{isFa ? "آفلاین" : "OFFLINE"}</span>
+                  </StatusBadge>
                   <span dir="ltr">
                     {kiwixResult.archives_searched ?? 0} archives ·{" "}
                     {Array.isArray(kiwixResult.matches) ? kiwixResult.matches.length : 0} matches
@@ -745,13 +803,13 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                     {kiwixResult.matches.slice(0, 6).map((match, index) => (
                       <li
                         key={`${match.archive || "archive"}-${index}`}
-                        className="rounded border border-white/[0.06] bg-[#111115] px-2 py-1.5"
+                        className="rounded border border-border-subtle bg-surface px-2 py-1.5"
                       >
-                        <div className="truncate text-[11px] text-[#EDEDEF]">
+                        <div className="truncate text-[11px] text-foreground">
                           {match.title || "—"}
                         </div>
                         {match.archive && (
-                          <div dir="ltr" className="truncate font-mono text-[9px] text-ink-muted">
+                          <div dir="ltr" className="truncate font-mono text-[9px] text-muted-foreground">
                             {match.archive}
                           </div>
                         )}
@@ -760,8 +818,8 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                   </ul>
                 )}
                 {kiwixResult.article_excerpt && (
-                  <div className="rounded border border-white/[0.06] bg-[#111115] p-2">
-                    <div className="mb-1 text-[10px] font-medium text-sky-300">
+                  <div className="rounded border border-border-subtle bg-surface p-2">
+                    <div className="mb-1 text-[10px] font-medium text-primary">
                       {kiwixResult.article_title || (isFa ? "بریده مقاله" : "Article Excerpt")}
                     </div>
                     <p className="max-h-40 overflow-auto whitespace-pre-line text-[10px] leading-relaxed text-ink-secondary">
@@ -773,12 +831,12 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0B0B0E] p-2.5">
-            <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-canvas p-2.5">
+            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
               {fallback ? (
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-warning" aria-hidden="true" />
               ) : (
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
               )}
               <span>
                 {fallback
@@ -790,8 +848,15 @@ export default function PlaybookToolboxPanel({ className }: { className?: string
                     : "Rules are read from the live SKILL.md catalog."}
               </span>
             </div>
-            <ActionButton type="button" size="sm" variant="ghost" disabled title="AZK-R15">
-              <Lock className="h-3.5 w-3.5" />
+            <ActionButton
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled
+              title="AZK-R15"
+              className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{isFa ? "پیشنهاد وصله قاعده (نیازمند مالک)" : "Propose Rule Patch (Owner)"}</span>
             </ActionButton>
           </div>

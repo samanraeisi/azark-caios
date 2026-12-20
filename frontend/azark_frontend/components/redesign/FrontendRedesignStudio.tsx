@@ -345,8 +345,12 @@ export default function FrontendRedesignStudio({
   }, []);
 
   useEffect(() => {
-    void loadCatalog();
-    void loadLatestRun();
+    // Defer initial async loads to avoid synchronous setState inside the effect body.
+    const timer = window.setTimeout(() => {
+      void loadCatalog();
+      void loadLatestRun();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadCatalog, loadLatestRun]);
 
   const runIsLive = Boolean(run && !isTerminalRedesignStatus(run.status));
@@ -359,9 +363,13 @@ export default function FrontendRedesignStudio({
     return () => clearInterval(timer);
   }, [loadLatestRun, pollIntervalMs, runIsPolling]);
 
-  useEffect(() => {
+  // Reset the two-step apply confirmation whenever the active run or its status changes.
+  const runArmKey = `${run?.runId ?? ""}:${run?.status ?? ""}`;
+  const [prevRunArmKey, setPrevRunArmKey] = useState(runArmKey);
+  if (runArmKey !== prevRunArmKey) {
+    setPrevRunArmKey(runArmKey);
     setApplyArmed(false);
-  }, [run?.runId, run?.status]);
+  }
 
   const handleLaunch = async () => {
     const target = targetSlice.trim();

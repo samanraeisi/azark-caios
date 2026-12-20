@@ -141,6 +141,15 @@ function localizeDomainLabel(label: string, isFa: boolean): string {
   return translations[label] ?? label;
 }
 
+const STAGE_ACTIVE_CLASSES: Record<ExecutionStageId, string> = {
+  INGRESS: "border-accent-secondary/60 bg-accent-secondary/12 text-accent-secondary font-semibold",
+  ROUTING: "border-primary/60 bg-[var(--az-accent-soft)] text-primary font-semibold",
+  MEMORY: "border-accent-secondary/60 bg-accent-secondary/12 text-accent-secondary font-semibold",
+  POLICY: "border-accent-warning/60 bg-accent-warning/12 text-accent-warning font-semibold",
+  TOOL: "border-primary/60 bg-[var(--az-accent-soft)] text-primary font-semibold",
+  VERIFY: "border-primary/60 bg-[var(--az-accent-soft)] text-primary font-semibold",
+};
+
 /**
  * Folder Subflow Container (Tree 2D containment inside focused domain canvas).
  */
@@ -150,21 +159,21 @@ const FolderGroupNodeView = memo(function FolderGroupNodeView({
   return (
     <div
       className={cn(
-        "relative h-full w-full rounded-2xl border bg-[#101013]/88 transition-opacity duration-200",
-        data.isDimmed ? "border-white/[0.04] opacity-35" : "border-white/[0.09]"
+        "relative h-full w-full rounded-2xl border bg-surface/90 transition-opacity duration-200",
+        data.isDimmed ? "border-border-subtle/60 opacity-35" : "border-border-subtle"
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: data.accentColor }} />
           <span
             title={data.title}
-            className="truncate font-mono text-[11px] font-medium text-[#EDEDEF]"
+            className="truncate font-mono text-[11px] font-medium text-foreground"
           >
             {data.title}
           </span>
         </div>
-        <span className="shrink-0 rounded bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[9.5px] text-ink-muted tabular-nums">
+        <span className="shrink-0 rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground tabular-nums">
           {data.fileCount < data.totalFiles
             ? `${data.fileCount}/${data.totalFiles}`
             : data.totalFiles}
@@ -181,16 +190,16 @@ const FileCardNodeView = memo(function FileCardNodeView({
   data,
 }: NodeProps<FileCardFlowNode>) {
   const borderClass = data.isSelected
-    ? "border-[#34D399] bg-[#13221C] shadow-[0_0_24px_rgba(52,211,153,0.28)]"
+    ? "border-primary bg-accent shadow-md ring-1 ring-primary/40"
     : data.isLiveActive
-      ? "border-[#34D399]/80 bg-[#111D18] shadow-[0_0_20px_rgba(52,211,153,0.22)]"
+      ? "border-primary/80 bg-[var(--az-accent-soft-strong)] shadow-sm ring-1 ring-primary/30"
       : data.isIncoming
-        ? "border-[#34D399]/70 bg-[#101B17]"
+        ? "border-primary/70 bg-[var(--az-accent-soft)]"
         : data.isOutgoing
-          ? "border-[#38BDF8]/70 bg-[#101822]"
+          ? "border-accent-secondary/70 bg-accent-secondary/10"
           : data.isSearchMatch
-            ? "border-[#F59E0B]/70 bg-[#1A1610]"
-            : "border-white/[0.09] bg-[#141418] hover:border-white/25 hover:bg-[#19191F]";
+            ? "border-accent-warning/80 bg-accent-warning/10"
+            : "border-border-subtle bg-card hover:border-border-strong hover:bg-surface-elevated";
 
   return (
     <div
@@ -206,11 +215,11 @@ const FileCardNodeView = memo(function FileCardNodeView({
         className="absolute inset-y-0 start-0 w-[3px]"
         style={{
           backgroundColor: data.isSelected
-            ? "#34D399"
+            ? "var(--accent-primary)"
             : data.isIncoming
-              ? "#34D399"
+              ? "var(--accent-primary)"
               : data.isOutgoing
-                ? "#38BDF8"
+                ? "var(--accent-secondary)"
                 : data.accentColor,
         }}
       />
@@ -221,37 +230,37 @@ const FileCardNodeView = memo(function FileCardNodeView({
         className="!h-1.5 !w-1.5 !border-0"
         style={{
           backgroundColor:
-            data.isSelected || data.isIncoming ? "#34D399" : "rgba(148,163,184,0.45)",
+            data.isSelected || data.isIncoming ? "var(--accent-primary)" : "var(--border-strong)",
         }}
       />
 
       <div className="flex min-w-0 items-center gap-2 ps-0.5">
-        <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-[#0A0A0C]">
+        <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated">
           <FileCode2
             className="h-3.5 w-3.5"
             style={{
               color: data.isOutgoing
-                ? "#38BDF8"
+                ? "var(--accent-secondary)"
                 : data.isSelected || data.isIncoming
-                  ? "#34D399"
+                  ? "var(--accent-primary)"
                   : data.accentColor,
             }}
           />
           {data.isLiveActive && (
-            <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#34D399] animate-ping" />
+            <span className="absolute -end-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary animate-ping" />
           )}
         </span>
 
         <div className="min-w-0">
           <div
             title={data.title}
-            className="truncate font-sans text-[12px] font-medium leading-4 text-[#EDEDEF]"
+            className="truncate font-sans text-[12px] font-medium leading-4 text-foreground"
           >
             {data.title}
           </div>
-          <div className="mt-0.5 truncate font-mono text-[9.5px] text-ink-muted tabular-nums">
+          <div className="mt-0.5 truncate font-mono text-[9.5px] text-muted-foreground tabular-nums">
             {data.isLiveActive && data.liveBadge ? (
-              <span className="font-semibold text-[#34D399]">● {data.liveBadge}</span>
+              <span className="font-semibold text-primary">● {data.liveBadge}</span>
             ) : (
               data.subtitle
             )}
@@ -262,13 +271,13 @@ const FileCardNodeView = memo(function FileCardNodeView({
       {/* Compact degree counters */}
       <div className="flex shrink-0 flex-col items-end gap-0.5 font-mono text-[9px] tabular-nums">
         {data.inCount > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-[#34D399]" title="Incoming callers">
+          <span className="inline-flex items-center gap-0.5 text-primary" title="Incoming callers">
             <ArrowDownLeft className="h-2.5 w-2.5" />
             {data.inCount}
           </span>
         )}
         {data.outCount > 0 && (
-          <span className="inline-flex items-center gap-0.5 text-[#38BDF8]" title="Outgoing imports/calls">
+          <span className="inline-flex items-center gap-0.5 text-accent-secondary" title="Outgoing imports/calls">
             <ArrowUpRight className="h-2.5 w-2.5" />
             {data.outCount}
           </span>
@@ -281,7 +290,7 @@ const FileCardNodeView = memo(function FileCardNodeView({
         className="!h-1.5 !w-1.5 !border-0"
         style={{
           backgroundColor:
-            data.isSelected || data.isOutgoing ? "#38BDF8" : "rgba(148,163,184,0.45)",
+            data.isSelected || data.isOutgoing ? "var(--accent-secondary)" : "var(--border-strong)",
         }}
       />
     </div>
@@ -300,18 +309,18 @@ const PortalCardNodeView = memo(function PortalCardNodeView({
       className={cn(
         "relative flex h-[50px] w-[212px] items-center justify-between gap-2 rounded-xl border border-dashed px-2.5 transition-colors cursor-pointer select-none",
         isIncoming
-          ? "border-[#34D399]/55 bg-[#0E1915] hover:border-[#34D399]"
-          : "border-[#38BDF8]/55 bg-[#0E151E] hover:border-[#38BDF8]"
+          ? "border-primary/60 bg-[var(--az-accent-soft)] hover:border-primary"
+          : "border-accent-secondary/60 bg-accent-secondary/10 hover:border-accent-secondary"
       )}
     >
       <Handle
         type={isIncoming ? "source" : "target"}
         position={isIncoming ? Position.Right : Position.Left}
         className="!h-1.5 !w-1.5 !border-0"
-        style={{ backgroundColor: isIncoming ? "#34D399" : "#38BDF8" }}
+        style={{ backgroundColor: isIncoming ? "var(--accent-primary)" : "var(--accent-secondary)" }}
       />
       <div className="min-w-0">
-        <div className="flex items-center gap-1 font-mono text-[9px] uppercase tracking-wide text-ink-muted">
+        <div className="flex items-center gap-1 font-mono text-[9px] uppercase tracking-wide text-muted-foreground">
           <span
             className="h-1.5 w-1.5 rounded-full"
             style={{ backgroundColor: data.accentColor }}
@@ -320,7 +329,7 @@ const PortalCardNodeView = memo(function PortalCardNodeView({
         </div>
         <div
           title={data.title}
-          className="mt-0.5 truncate font-sans text-[11.5px] font-medium text-[#EDEDEF]"
+          className="mt-0.5 truncate font-sans text-[11.5px] font-medium text-foreground"
         >
           {data.title}
         </div>
@@ -895,16 +904,16 @@ function CodebaseTree2DInner({
           target: dep.targetKey,
           type: "default",
           zIndex: 1,
-          style: { stroke: "rgba(148,163,184,0.08)", strokeWidth: 1 },
+          style: { stroke: "var(--border-subtle)", strokeWidth: 1, opacity: 0.45 },
         });
         continue;
       }
 
       const strokeColor = isDirectIncoming
-        ? "#34D399"
+        ? "var(--accent-primary)"
         : isDirectOutgoing
-          ? "#38BDF8"
-          : "rgba(148,163,184,0.28)";
+          ? "var(--accent-secondary)"
+          : "var(--border-strong)";
 
       outEdges.push({
         id: dep.id,
@@ -922,6 +931,7 @@ function CodebaseTree2DInner({
         style: {
           stroke: strokeColor,
           strokeWidth: isHighlighted ? 2.1 : 1.15,
+          opacity: isHighlighted ? 1 : 0.55,
         },
       });
     }
@@ -946,7 +956,7 @@ function CodebaseTree2DInner({
             title: file.title,
             targetDomainId: file.domainId,
             targetDomainLabel: targetDomain?.label ?? file.domainId,
-            accentColor: targetDomain?.color ?? "#34D399",
+            accentColor: targetDomain?.color ?? "var(--accent-primary)",
             direction: "incoming",
             edgeCount: edge.count,
             graphNode: file.primaryGraphNode,
@@ -959,8 +969,13 @@ function CodebaseTree2DInner({
           type: "default",
           animated: true,
           zIndex: 22,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#34D399" },
-          style: { stroke: "#34D399", strokeWidth: 1.8, strokeDasharray: "5 4" },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            width: 14,
+            height: 14,
+            color: "var(--accent-primary)",
+          },
+          style: { stroke: "var(--accent-primary)", strokeWidth: 1.8, strokeDasharray: "5 4" },
         });
       });
 
@@ -979,7 +994,7 @@ function CodebaseTree2DInner({
             title: file.title,
             targetDomainId: file.domainId,
             targetDomainLabel: targetDomain?.label ?? file.domainId,
-            accentColor: targetDomain?.color ?? "#38BDF8",
+            accentColor: targetDomain?.color ?? "var(--accent-secondary)",
             direction: "outgoing",
             edgeCount: edge.count,
             graphNode: file.primaryGraphNode,
@@ -992,8 +1007,13 @@ function CodebaseTree2DInner({
           type: "default",
           animated: true,
           zIndex: 22,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#38BDF8" },
-          style: { stroke: "#38BDF8", strokeWidth: 1.8, strokeDasharray: "5 4" },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            width: 14,
+            height: 14,
+            color: "var(--accent-secondary)",
+          },
+          style: { stroke: "var(--accent-secondary)", strokeWidth: 1.8, strokeDasharray: "5 4" },
         });
       });
     }
@@ -1029,19 +1049,19 @@ function CodebaseTree2DInner({
 
   if (loading && nodes.length === 0) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-[#0A0A0C] font-mono text-xs text-ink-muted">
+      <div className="flex h-full w-full items-center justify-center bg-canvas font-mono text-xs text-muted-foreground">
         {isFa ? "ساخت گراف زیرجریان دامنه..." : "Building domain subflow graph..."}
       </div>
     );
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[#0A0A0C]">
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-canvas">
       {/* LEFT DOMAIN RAIL: Pick 1 domain at a time for crisp 80-100% zoom readability */}
-      <aside className="flex w-52 shrink-0 flex-col border-e border-white/10 bg-[#0E0E11]">
-        <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+      <aside className="flex w-52 shrink-0 flex-col border-e border-border-subtle bg-surface">
+        <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <Layers className="h-3 w-3 text-[#34D399]" />
+            <Layers className="h-3 w-3 text-primary" />
             {isFa ? "دامنه‌های معماری" : "Domains"}
           </span>
           <span className="tabular-nums">{domainIndex.domains.length}</span>
@@ -1062,12 +1082,12 @@ function CodebaseTree2DInner({
                   setFolderLimit(DEFAULT_FOLDER_CAP);
                 }}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-start transition-colors cursor-pointer",
+                  "flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-start transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                   isSelected
-                    ? "border-[#34D399]/50 bg-[#151F1B] text-[#EDEDEF]"
+                    ? "border-primary/60 bg-[var(--az-accent-soft)] text-foreground"
                     : isLiveHit
-                      ? "border-[#34D399]/40 bg-[#101A16] text-[#EDEDEF]"
-                      : "border-transparent bg-transparent text-ink-secondary hover:border-white/10 hover:bg-[#141418] hover:text-[#EDEDEF]"
+                      ? "border-primary/45 bg-[var(--az-accent-soft)] text-foreground"
+                      : "border-transparent bg-transparent text-ink-secondary hover:border-border-subtle hover:bg-surface-elevated hover:text-foreground"
                 )}
               >
                 <div className="flex min-w-0 items-center gap-2">
@@ -1077,7 +1097,7 @@ function CodebaseTree2DInner({
                       isLiveHit && "animate-ping"
                     )}
                     style={{
-                      backgroundColor: isLiveHit ? "#34D399" : dom.color,
+                      backgroundColor: isLiveHit ? "var(--accent-primary)" : dom.color,
                       opacity: isSelected || isLiveHit || isVisited ? 1 : 0.65,
                     }}
                   />
@@ -1085,7 +1105,7 @@ function CodebaseTree2DInner({
                     <div className="truncate font-sans text-[11.5px] font-medium leading-4">
                       {localizeDomainLabel(dom.label, isFa)}
                     </div>
-                    <div className="font-mono text-[9.5px] text-ink-muted tabular-nums">
+                    <div className="font-mono text-[9.5px] text-muted-foreground tabular-nums">
                       {dom.folderKeys.length} {isFa ? "پوشه" : "dirs"} · {dom.fileCount} {isFa ? "فایل" : "files"}
                     </div>
                   </div>
@@ -1096,12 +1116,12 @@ function CodebaseTree2DInner({
         </nav>
 
         {/* Density & Live-Follow Controls */}
-        <div className="space-y-1.5 border-t border-white/10 p-2.5 font-mono text-[10px]">
+        <div className="space-y-1.5 border-t border-border-subtle p-2.5 font-mono text-[10px]">
           {activeDomainSlice.totalFolders > folderLimit && (
             <button
               type="button"
               onClick={() => setFolderLimit((n) => n + 4)}
-              className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-white/15 bg-[#121214] py-1.5 text-ink-secondary hover:border-[#34D399]/50 hover:text-[#34D399] cursor-pointer"
+              className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-border-strong bg-surface-elevated py-1.5 text-ink-secondary hover:border-primary hover:text-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               <Plus className="h-3 w-3" />
               <span className="tabular-nums">
@@ -1110,7 +1130,7 @@ function CodebaseTree2DInner({
               </span>
             </button>
           )}
-          <div className="flex items-center justify-between gap-1 text-ink-muted">
+          <div className="flex items-center justify-between gap-1 text-muted-foreground">
             <span>{isFa ? "فایل/پوشه" : "Files/dir"}</span>
             <div className="flex items-center gap-1">
               {[4, 6, 10].map((cap) => (
@@ -1119,10 +1139,10 @@ function CodebaseTree2DInner({
                   type="button"
                   onClick={() => setFilesPerFolder(cap)}
                   className={cn(
-                    "rounded px-1.5 py-0.5 tabular-nums cursor-pointer",
+                    "rounded border px-1.5 py-0.5 tabular-nums cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                     filesPerFolder === cap
-                      ? "bg-[#34D399]/20 text-[#34D399]"
-                      : "bg-white/5 text-ink-muted hover:text-[#EDEDEF]"
+                      ? "border-primary/40 bg-[var(--az-accent-soft-strong)] text-primary"
+                      : "border-transparent bg-surface-elevated text-muted-foreground hover:text-foreground"
                   )}
                 >
                   {cap}
@@ -1134,10 +1154,10 @@ function CodebaseTree2DInner({
             type="button"
             onClick={() => setAutoFollowLive((v) => !v)}
             className={cn(
-              "flex w-full items-center justify-between rounded-lg border px-2 py-1 transition-colors cursor-pointer",
+              "flex w-full items-center justify-between rounded-lg border px-2 py-1 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
               autoFollowLive
-                ? "border-[#34D399]/40 bg-[#34D399]/12 text-[#34D399]"
-                : "border-white/10 bg-[#121214] text-ink-muted hover:text-[#EDEDEF]"
+                ? "border-primary/50 bg-[var(--az-accent-soft)] text-primary"
+                : "border-border-subtle bg-surface-elevated text-muted-foreground hover:border-border-strong hover:text-foreground"
             )}
           >
             <span>{isFa ? "دنبال کردن پالس" : "Auto-Follow Live"}</span>
@@ -1147,18 +1167,18 @@ function CodebaseTree2DInner({
       </aside>
 
       {/* CENTER UNIFIED CANVAS: Compound Subflows + Dependency Blast Radius */}
-      <div className="relative min-w-0 flex-1 bg-[#0A0A0C]">
+      <div className="relative min-w-0 flex-1 bg-canvas">
         {/* Top Floating Controls: 6-Stage Execution Strip + Live Pulse + Fit */}
         <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div
               dir="ltr"
-              className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-[#121214]/92 px-2 py-1 font-mono text-[10px] backdrop-blur-sm"
+              className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-xl border border-border-subtle bg-popover/95 px-2 py-1 font-mono text-[10px] shadow-sm backdrop-blur-sm"
             >
               <Activity
                 className={cn(
                   "me-1 h-3.5 w-3.5 shrink-0",
-                  activeTrace ? "text-[#34D399] animate-pulse" : "text-ink-muted"
+                  activeTrace ? "text-primary animate-pulse" : "text-muted-foreground"
                 )}
               />
               {STAGE_SEQUENCE.map((st, idx) => {
@@ -1167,7 +1187,7 @@ function CodebaseTree2DInner({
                 const isDone = visitedStages.has(st);
                 return (
                   <React.Fragment key={st}>
-                    {idx > 0 && <span className="text-white/15">→</span>}
+                    {idx > 0 && <span className="text-muted-foreground/70">→</span>}
                     <button
                       type="button"
                       onClick={() => {
@@ -1175,22 +1195,13 @@ function CodebaseTree2DInner({
                         const matched = findMatchingItem(traceHierarchy, st);
                         if (matched?.graphNode) onSelectNode(matched.graphNode);
                       }}
-                      style={
-                        isCurrent
-                          ? {
-                              borderColor: `${meta.color}80`,
-                              backgroundColor: `${meta.color}20`,
-                              color: meta.color,
-                            }
-                          : undefined
-                      }
                       className={cn(
-                        "rounded-md border px-1.5 py-0.5 text-[9.5px] transition-colors cursor-pointer",
+                        "rounded-md border px-1.5 py-0.5 text-[9.5px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                         isCurrent
-                          ? "font-semibold"
+                          ? STAGE_ACTIVE_CLASSES[st]
                           : isDone
-                            ? "border-white/15 bg-white/[0.04] text-[#EDEDEF]"
-                            : "border-transparent text-ink-muted hover:text-[#EDEDEF]"
+                            ? "border-border-strong/60 bg-surface-elevated text-foreground"
+                            : "border-transparent text-muted-foreground hover:bg-surface-elevated hover:text-foreground"
                       )}
                     >
                       {meta.label}
@@ -1205,16 +1216,16 @@ function CodebaseTree2DInner({
                 type="button"
                 onClick={() => setLiveTraceEnabled((v) => !v)}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 transition-colors cursor-pointer",
+                  "inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
                   liveTraceEnabled
-                    ? "border-[#34D399]/40 bg-[#34D399]/12 text-[#34D399]"
-                    : "border-white/10 bg-[#121214]/92 text-ink-muted hover:text-[#EDEDEF]"
+                    ? "border-primary/50 bg-[var(--az-accent-soft)] text-primary"
+                    : "border-border-subtle bg-popover/95 text-muted-foreground hover:border-border-strong hover:text-foreground"
                 )}
               >
                 <span
                   className={cn(
                     "h-1.5 w-1.5 rounded-full",
-                    liveTraceEnabled ? "bg-[#34D399] animate-pulse" : "bg-white/25"
+                    liveTraceEnabled ? "bg-primary animate-pulse" : "bg-border-strong"
                   )}
                 />
                 <span>{isFa ? "زنده" : "Live"}</span>
@@ -1223,7 +1234,7 @@ function CodebaseTree2DInner({
               <button
                 type="button"
                 onClick={handleSimulatePulse}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/10 bg-[#121214]/92 px-2.5 text-ink-secondary hover:border-[#34D399]/40 hover:text-[#34D399] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border-subtle bg-popover/95 px-2.5 text-ink-secondary hover:border-primary/60 hover:text-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <Play className="h-3 w-3" />
                 <span>{isFa ? "تست جریان" : "Test Pulse"}</span>
@@ -1234,7 +1245,7 @@ function CodebaseTree2DInner({
                   type="button"
                   onClick={handleResetTrace}
                   title="Clear live trace highlights"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-[#121214]/92 text-ink-muted hover:text-[#EDEDEF] cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border-subtle bg-popover/95 text-muted-foreground hover:border-border-strong hover:text-foreground cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <RotateCcw className="h-3 w-3" />
                 </button>
@@ -1245,7 +1256,7 @@ function CodebaseTree2DInner({
                 onClick={() =>
                   void fitView({ padding: 0.14, duration: 240, minZoom: 0.55, maxZoom: 1.05 })
                 }
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/10 bg-[#121214]/92 px-2.5 text-ink-secondary hover:border-[#34D399]/40 hover:text-[#34D399] cursor-pointer"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border-subtle bg-popover/95 px-2.5 text-ink-secondary hover:border-primary/60 hover:text-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <span>{isFa ? "تطبیق" : "Fit"}</span>
               </button>
@@ -1256,19 +1267,19 @@ function CodebaseTree2DInner({
           {focusedFileRec && (
             <div
               dir="ltr"
-              className="pointer-events-auto inline-flex max-w-2xl items-center gap-2 self-start rounded-lg border border-[#34D399]/35 bg-[#101C17]/95 px-2.5 py-1 font-mono text-[10px] text-[#EDEDEF] backdrop-blur-sm"
+              className="pointer-events-auto inline-flex max-w-2xl items-center gap-2 self-start rounded-lg border border-primary/45 bg-popover/95 px-2.5 py-1 font-mono text-[10px] text-foreground shadow-sm backdrop-blur-sm"
             >
-              <Crosshair className="h-3 w-3 shrink-0 text-[#34D399]" />
+              <Crosshair className="h-3 w-3 shrink-0 text-primary" />
               <span className="truncate font-semibold">{focusedFileRec.title}</span>
-              <span className="text-[#34D399] tabular-nums">
+              <span className="text-primary tabular-nums">
                 ← {blastRadius.incomingSet.size} callers
               </span>
-              <span className="text-[#38BDF8] tabular-nums">
+              <span className="text-accent-secondary tabular-nums">
                 → {blastRadius.outgoingSet.size} deps
               </span>
               {(blastRadius.incomingPortals.length > 0 ||
                 blastRadius.outgoingPortals.length > 0) && (
-                <span className="text-ink-muted tabular-nums">
+                <span className="text-muted-foreground tabular-nums">
                   · {blastRadius.incomingPortals.length + blastRadius.outgoingPortals.length}{" "}
                   portals
                 </span>
@@ -1277,9 +1288,9 @@ function CodebaseTree2DInner({
                 type="button"
                 onClick={() => setFocusedFileKey(null)}
                 title="Clear blast radius focus"
-                className="ms-1 inline-flex h-4 w-4 items-center justify-center rounded hover:bg-white/10 cursor-pointer"
+                className="ms-1 inline-flex h-4 w-4 items-center justify-center rounded hover:bg-surface-elevated cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
-                <X className="h-3 w-3 text-ink-muted" />
+                <X className="h-3 w-3 text-muted-foreground" />
               </button>
             </div>
           )}
@@ -1288,7 +1299,7 @@ function CodebaseTree2DInner({
         {/* Bottom-Center Live Prompt Dispatch Capsule */}
         <form
           onSubmit={handleDispatchLivePrompt}
-          className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex w-[min(480px,calc(100%-10rem))] -translate-x-1/2 items-center gap-2 rounded-full border border-white/12 bg-[#121214]/95 py-1.5 pe-1.5 ps-3.5 shadow-2xl backdrop-blur-md"
+          className="pointer-events-auto absolute bottom-3 left-1/2 z-20 flex w-[min(480px,calc(100%-10rem))] -translate-x-1/2 items-center gap-2 rounded-full border border-border-subtle bg-popover/95 py-1.5 pe-1.5 ps-3.5 shadow-lg backdrop-blur-md focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25"
         >
           <input
             type="text"
@@ -1300,12 +1311,12 @@ function CodebaseTree2DInner({
                 ? "پرامپت بفرست و مسیر زنده بک‌اند را روی دامنه‌ها ببین..."
                 : "Send a prompt to watch live backend execution across domains..."
             }
-            className="h-7 min-w-0 flex-1 bg-transparent font-sans text-xs text-[#EDEDEF] placeholder:text-ink-muted focus:outline-none"
+            className="h-7 min-w-0 flex-1 bg-transparent font-sans text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           />
           <button
             type="submit"
             disabled={!promptDraft.trim()}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#34D399] px-3 font-mono text-[10px] font-semibold text-[#0A0A0C] transition-opacity hover:opacity-90 disabled:opacity-35 cursor-pointer"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full bg-primary px-3 font-mono text-[10px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <Send className="h-3 w-3" />
             <span>{isFa ? "اجرا" : "Run"}</span>
@@ -1324,25 +1335,25 @@ function CodebaseTree2DInner({
           minZoom={0.35}
           maxZoom={1.6}
           proOptions={{ hideAttribution: true }}
-          className="bg-[#0A0A0C]"
+          className="bg-canvas"
         >
-          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#27272A" />
+          <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="var(--border-subtle)" />
           <Controls
             showInteractive={false}
-            className="!rounded-lg !border !border-white/10 !bg-[#121214] !shadow-lg [&>button]:!border-white/10 [&>button]:!bg-[#121214] [&>button]:!text-[#EDEDEF] [&>button:hover]:!bg-[#18181B]"
+            className="!rounded-lg !border !border-border-subtle !bg-popover !shadow-md [&>button]:!border-border-subtle [&>button]:!bg-popover [&>button]:!text-foreground [&>button:hover]:!bg-surface-elevated [&>button:focus-visible]:!outline-2 [&>button:focus-visible]:!outline-offset-2 [&>button:focus-visible]:!outline-primary"
           />
           <MiniMap
             pannable
             zoomable
             nodeColor={(n) => {
-              if (n.type === "folderGroup") return "#1E1E24";
-              if (n.type === "portalCard") return "#38BDF8";
+              if (n.type === "folderGroup") return "var(--bg-surface-elevated)";
+              if (n.type === "portalCard") return "var(--accent-secondary)";
               const d = n.data as FileCardData | undefined;
-              if (d?.isSelected || d?.isLiveActive) return "#34D399";
-              return d?.accentColor || "#52525B";
+              if (d?.isSelected || d?.isLiveActive) return "var(--accent-primary)";
+              return d?.accentColor || "var(--border-strong)";
             }}
-            maskColor="rgba(10, 10, 12, 0.72)"
-            className="!rounded-xl !border !border-white/10 !bg-[#121214]/90"
+            maskColor="var(--az-overlay-bg)"
+            className="!rounded-xl !border !border-border-subtle !bg-popover/95 !shadow-md"
           />
         </ReactFlow>
       </div>

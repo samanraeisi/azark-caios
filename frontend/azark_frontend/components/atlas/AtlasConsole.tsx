@@ -330,26 +330,26 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
   if (isLoading && !statusData) {
     return (
       <div className="flex h-full items-center justify-center p-8 font-mono text-xs text-ink-secondary">
-        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[#34D399]" />
+        <RefreshCw className="me-2 h-4 w-4 animate-spin text-primary" />
         LOADING ATLAS TABULAR WORKSPACE...
       </div>
     );
   }
 
   return (
-    <div className="space-y-5 p-4 text-[#EDEDEF] sm:p-6">
+    <div className="min-w-0 space-y-5 p-4 text-ink-primary sm:p-6">
       {/* Header */}
-      <header className="flex flex-col gap-3 border border-border-subtle bg-[#121214] p-4 sm:flex-row sm:items-center sm:justify-between">
+      <header className="flex flex-col gap-3 border border-border-subtle bg-surface p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <div dir="ltr" className="font-mono text-[10px] uppercase text-ink-muted">
+          <div dir="ltr" className="break-words font-mono text-[10px] uppercase text-ink-muted">
             INTELLIGENCE / ATLAS WORKFLOW · LOCAL-FIRST · ZERO-NETWORK SANDBOX
           </div>
-          <div className="mt-1.5 flex items-center gap-2.5">
-            <div className="border border-[#34D399]/35 bg-[#34D399]/10 p-2 text-[#34D399]">
+          <div className="mt-1.5 flex min-w-0 items-center gap-2.5">
+            <div className="shrink-0 border border-primary/35 bg-primary/10 p-2 text-primary">
               <Table2 className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-lg font-semibold text-[#EDEDEF]">
+            <div className="min-w-0">
+              <h2 className="text-lg font-semibold text-ink-primary">
                 {isFa ? "اطلس — موتور تحلیل داده‌های جدولی" : "ATLAS — Tabular Intelligence Workspace"}
               </h2>
               <p className="text-xs text-ink-secondary">
@@ -390,8 +390,8 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
 
       {errorMsg && <InlineAlert message={errorMsg} onRetry={() => void loadAll()} />}
       {successMsg && (
-        <div className="flex items-center justify-between gap-2 border border-[#34D399]/40 bg-[#34D399]/10 px-4 py-2.5 font-mono text-xs text-[#34D399]">
-          <span className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 border border-primary/40 bg-primary/10 px-4 py-2.5 font-mono text-xs text-primary">
+          <span className="flex min-w-0 items-center gap-2 break-words">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             {successMsg}
           </span>
@@ -400,15 +400,15 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
 
       {/* Pending PolicyGate Banner */}
       {pendingRun && (
-        <div className="flex flex-col gap-3 border border-amber-400/45 bg-amber-400/10 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1 font-mono text-xs">
-            <div className="flex items-center gap-2 font-semibold text-amber-300">
-              <Lock className="h-4 w-4" />
+        <div className="flex flex-col gap-3 border border-accent-warning/45 bg-accent-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-1 font-mono text-xs">
+            <div className="flex items-center gap-2 font-semibold text-accent-warning">
+              <Lock className="h-4 w-4 shrink-0" />
               {isFa
                 ? `آزمایش ${pendingRun.experimentId} در انتظار تایید PolicyGate است`
                 : `Experiment ${pendingRun.experimentId} awaiting PolicyGate authorization`}
             </div>
-            <div dir="ltr" className="text-[11px] text-slate-300 tabular-nums">
+            <div dir="ltr" className="break-all text-[11px] text-ink-secondary tabular-nums">
               Task: {pendingRun.taskId} · Approval: {pendingRun.approvalId}
             </div>
           </div>
@@ -442,12 +442,12 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
 
       {/* Row 1: Hardware Preflight, TabPFN v2 / Reflex & Workspace KPIs */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-        <SurfaceCard padding="md" className="border-border-subtle bg-[#121214]">
+        <SurfaceCard padding="md" className="min-w-0 border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
             <span>{isFa ? "بودجه رم میزبان" : "HOST RAM BUDGET"}</span>
-            <Cpu className="h-3.5 w-3.5 text-[#34D399]" />
+            <Cpu className="h-3.5 w-3.5 shrink-0 text-primary" />
           </div>
-          <div className="mt-2 font-mono text-lg font-bold tabular-nums text-[#EDEDEF]">
+          <div className="mt-2 font-mono text-lg font-bold tabular-nums text-ink-primary">
             <span dir="ltr">
               {statusData ? `${(statusData.ram_available_mib / 1024).toFixed(1)} GB` : "--"}
             </span>
@@ -464,13 +464,13 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
           </p>
         </SurfaceCard>
 
-        <SurfaceCard padding="md" className="border-border-subtle bg-[#121214]">
+        <SurfaceCard padding="md" className="min-w-0 border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
             <span>{isFa ? "قفل GPU / AirLLM" : "GPU / AIRLLM LEASE"}</span>
-            <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
           </div>
           <div className="mt-2 font-mono text-lg font-bold tabular-nums">
-            <span className={statusData?.gpu_lease_locked ? "text-amber-300" : "text-[#34D399]"}>
+            <span className={statusData?.gpu_lease_locked ? "text-accent-warning" : "text-primary"}>
               {statusData
                 ? statusData.gpu_lease_locked
                   ? isFa
@@ -488,13 +488,13 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
           </p>
         </SurfaceCard>
 
-        <SurfaceCard padding="md" className="border-border-subtle bg-[#121214]">
+        <SurfaceCard padding="md" className="min-w-0 border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
             <span>{isFa ? "موتور TabPFN v2 و رفلکس" : "TABPFN v2 & REFLEX"}</span>
-            <Database className="h-3.5 w-3.5 text-[#34D399]" />
+            <Database className="h-3.5 w-3.5 shrink-0 text-primary" />
           </div>
           <div className="mt-2 font-mono text-lg font-bold tabular-nums">
-            <span className={statusData?.tabpfn_sandbox_ready ? "text-[#34D399]" : "text-amber-300"}>
+            <span className={statusData?.tabpfn_sandbox_ready ? "text-primary" : "text-accent-warning"}>
               {statusData?.tabpfn_sandbox_ready
                 ? isFa
                   ? "آماده آفلاین"
@@ -515,15 +515,15 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
           </p>
         </SurfaceCard>
 
-        <SurfaceCard padding="md" className="border-border-subtle bg-[#121214]">
+        <SurfaceCard padding="md" className="min-w-0 border-border-subtle bg-surface">
           <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
             <span>{isFa ? "دیتاست‌ها و آزمایش‌ها" : "DATASETS & ARTIFACTS"}</span>
-            <Award className="h-3.5 w-3.5 text-[#34D399]" />
+            <Award className="h-3.5 w-3.5 shrink-0 text-primary" />
           </div>
-          <div className="mt-2 font-mono text-lg font-bold tabular-nums text-[#EDEDEF]">
+          <div className="mt-2 font-mono text-lg font-bold tabular-nums text-ink-primary">
             {statusData?.datasets_count ?? 0}
             <span className="mx-1.5 text-xs font-normal text-ink-muted">/</span>
-            <span className="text-[#34D399]">{statusData?.experiments_count ?? 0}</span>
+            <span className="text-primary">{statusData?.experiments_count ?? 0}</span>
           </div>
           <p dir="ltr" className="mt-1 truncate font-mono text-[10px] text-ink-muted">
             azark_workspace/datasets · artifacts/atlas
@@ -534,10 +534,10 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
       {/* Row 2: Dataset Workspace & Profiler (Left) + Experiment Builder (Right) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Dataset Workspace & Profiler */}
-        <SurfaceCard padding="lg" className="space-y-4 border-border-subtle bg-[#121214] lg:col-span-6">
+        <SurfaceCard padding="lg" className="min-w-0 space-y-4 border-border-subtle bg-surface lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-slate-200">
+            <div className="min-w-0">
+              <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-primary">
                 {isFa ? "۱. فضای دیتاست و پروفایلر محلی" : "1. Dataset Workspace & Profiler"}
               </h3>
               <p className="font-mono text-[10px] text-ink-muted">
@@ -567,7 +567,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
           </div>
 
           {datasets.length > 0 ? (
-            <div className="max-h-44 space-y-1.5 overflow-y-auto pe-1">
+            <div className="max-h-44 space-y-1.5 overflow-y-auto p-1">
               {datasets.map((ds) => {
                 const isSelected = selectedDataset === ds.dataset_path;
                 return (
@@ -575,10 +575,10 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                     key={ds.dataset_path}
                     type="button"
                     onClick={() => void handleProfileDataset(ds.dataset_path)}
-                    className={`flex w-full cursor-pointer items-center justify-between border p-2.5 text-start font-mono text-xs transition-colors duration-150 ${
+                    className={`flex w-full cursor-pointer items-center justify-between border p-2.5 text-start font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                       isSelected
-                        ? "border-[#34D399]/55 bg-[#34D399]/10 text-[#EDEDEF]"
-                        : "border-border-subtle bg-[#0A0A0C] text-slate-300 hover:border-slate-600"
+                        ? "border-primary/55 bg-primary/10 text-ink-primary"
+                        : "border-border-subtle bg-surface-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary"
                     }`}
                   >
                     <span dir="ltr" className="truncate font-semibold">
@@ -592,7 +592,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
               })}
             </div>
           ) : (
-            <div className="border border-dashed border-border-strong bg-[#0A0A0C] p-5 text-center font-mono text-xs text-ink-muted">
+            <div className="border border-dashed border-border-strong bg-surface-subtle p-5 text-center font-mono text-xs text-ink-muted">
               {isFa
                 ? "هیچ فایل CSV/TSV در فضای کاری نیست. یک فایل آپلود کنید."
                 : "No local CSV/TSV datasets found. Upload a file to begin profiling."}
@@ -601,15 +601,15 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
 
           {/* Profile Output */}
           {isProfiling && (
-            <div className="font-mono text-xs text-[#34D399]">
+            <div className="font-mono text-xs text-primary">
               {isFa ? "در حال پروفایلینگ اسکیما و محاسبه SHA-256..." : "Profiling dataset schema & SHA-256..."}
             </div>
           )}
 
           {profile && (
-            <div className="space-y-2.5 border border-border-subtle bg-[#0A0A0C] p-3.5 font-mono text-xs">
+            <div className="space-y-2.5 border border-border-subtle bg-surface-subtle p-3.5 font-mono text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-2">
-                <span dir="ltr" className="font-bold text-[#34D399]">
+                <span dir="ltr" className="break-all font-bold text-primary">
                   {profile.dataset_path}
                 </span>
                 <span dir="ltr" className="text-[10px] tabular-nums text-ink-muted" title={profile.sha256}>
@@ -619,24 +619,24 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
               <div className="grid grid-cols-3 gap-2 tabular-nums">
                 <div>
                   <span className="block text-[10px] text-ink-muted">{isFa ? "ردیف‌ها" : "ROWS"}</span>
-                  <span className="font-semibold text-[#EDEDEF]">{profile.row_count}</span>
+                  <span className="font-semibold text-ink-primary">{profile.row_count}</span>
                 </div>
                 <div>
                   <span className="block text-[10px] text-ink-muted">{isFa ? "ستون‌ها" : "COLUMNS"}</span>
-                  <span className="font-semibold text-[#EDEDEF]">{profile.column_count}</span>
+                  <span className="font-semibold text-ink-primary">{profile.column_count}</span>
                 </div>
                 <div>
                   <span className="block text-[10px] text-ink-muted">{isFa ? "مقادیر خالی" : "MISSING"}</span>
-                  <span dir="ltr" className="font-semibold text-[#EDEDEF]">
+                  <span dir="ltr" className="font-semibold text-ink-primary">
                     {(profile.missing_cell_ratio * 100).toFixed(2)}%
                   </span>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px]">
-                <span className="border border-border-subtle px-2 py-0.5 text-slate-300">
+                <span className="border border-border-subtle px-2 py-0.5 text-ink-secondary">
                   {isFa ? `عددی: ${profile.numeric_columns.length}` : `Numeric: ${profile.numeric_columns.length}`}
                 </span>
-                <span className="border border-border-subtle px-2 py-0.5 text-slate-300">
+                <span className="border border-border-subtle px-2 py-0.5 text-ink-secondary">
                   {isFa
                     ? `دسته‌ای: ${profile.categorical_columns.length}`
                     : `Categorical: ${profile.categorical_columns.length}`}
@@ -644,8 +644,8 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                 <span
                   className={`border px-2 py-0.5 ${
                     profile.tabpfn_eligible
-                      ? "border-[#34D399]/35 text-[#34D399]"
-                      : "border-amber-400/35 text-amber-300"
+                      ? "border-primary/40 text-primary"
+                      : "border-accent-warning/40 text-accent-warning"
                   }`}
                 >
                   TabPFN v2:{" "}
@@ -659,7 +659,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                 </span>
               </div>
               {profile.tabpfn_ineligibility_reasons.length > 0 && (
-                <div dir="auto" className="text-[10px] text-amber-300">
+                <div dir="auto" className="text-[10px] text-accent-warning">
                   {profile.tabpfn_ineligibility_reasons.join(" · ")}
                 </div>
               )}
@@ -668,9 +668,9 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
         </SurfaceCard>
 
         {/* Experiment Builder (PolicyGate-Gated) */}
-        <SurfaceCard padding="lg" className="space-y-4 border-border-subtle bg-[#121214] lg:col-span-6">
+        <SurfaceCard padding="lg" className="min-w-0 space-y-4 border-border-subtle bg-surface lg:col-span-6">
           <div>
-            <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-slate-200">
+            <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-primary">
               {isFa ? "۲. سازنده آزمایش (تحت PolicyGate)" : "2. Experiment Builder (PolicyGate-Gated)"}
             </h3>
             <p className="font-mono text-[10px] text-ink-muted">
@@ -692,7 +692,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                   value={selectedDataset}
                   onChange={(e) => setSelectedDataset(e.target.value)}
                   placeholder="datasets/proactive_feedback.csv"
-                  className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF] focus:border-[#34D399] focus:outline-none"
+                  className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 />
               </div>
               <div>
@@ -704,7 +704,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                     dir="ltr"
                     value={targetColumn}
                     onChange={(e) => setTargetColumn(e.target.value)}
-                    className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF] focus:border-[#34D399] focus:outline-none"
+                    className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
                     {profile.columns.map((c) => (
                       <option key={c} value={c}>
@@ -719,7 +719,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                     value={targetColumn}
                     onChange={(e) => setTargetColumn(e.target.value)}
                     placeholder="accepted"
-                    className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF] focus:border-[#34D399] focus:outline-none"
+                    className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   />
                 )}
               </div>
@@ -733,7 +733,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                 <select
                   value={engineMode}
                   onChange={(e) => setEngineMode(e.target.value as AtlasEngineMode)}
-                  className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF]"
+                  className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <option value="autogluon_cpu">
                     {isFa ? "AutoGluon CPU (Apache-2.0)" : "AutoGluon CPU (Apache-2.0)"}
@@ -753,7 +753,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                 <select
                   value={problemType}
                   onChange={(e) => setProblemType(e.target.value as TabularProblemType)}
-                  className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF]"
+                  className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <option value="auto">{isFa ? "تشخیص خودکار" : "Auto-detect"}</option>
                   <option value="binary">{isFa ? "دودویی (Binary)" : "Binary"}</option>
@@ -768,7 +768,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                 <select
                   value={presets}
                   onChange={(e) => setPresets(e.target.value)}
-                  className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF]"
+                  className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <option value="medium_quality">
                     {isFa ? "medium_quality (سریع)" : "medium_quality (fast)"}
@@ -791,7 +791,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                   max={1800}
                   value={timeLimit}
                   onChange={(e) => setTimeLimit(Number(e.target.value))}
-                  className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF]"
+                  className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 />
               </div>
               <div>
@@ -806,17 +806,18 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                   step={512}
                   value={maxRamMib}
                   onChange={(e) => setMaxRamMib(Number(e.target.value))}
-                  className="w-full border border-border-subtle bg-[#0A0A0C] px-2.5 py-2 text-xs text-[#EDEDEF]"
+                  className="w-full border border-border-strong bg-canvas px-2.5 py-2 text-xs text-ink-primary focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 />
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-ink-secondary">
               <input
                 type="checkbox"
                 checked={allowGpu}
                 disabled={Boolean(statusData?.gpu_lease_locked)}
                 onChange={(e) => setAllowGpu(e.target.checked)}
+                className="accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               />
               <span>
                 {isFa
@@ -826,12 +827,12 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
             </label>
 
             {usesTabpfn && (
-              <label className="flex cursor-pointer items-start gap-2 border border-amber-400/35 bg-amber-400/10 p-2.5 text-[11px] text-amber-200">
+              <label className="flex cursor-pointer items-start gap-2 border border-accent-warning/40 bg-accent-warning/10 p-2.5 text-[11px] text-accent-warning">
                 <input
                   type="checkbox"
                   checked={tabpfnAck}
                   onChange={(e) => setTabpfnAck(e.target.checked)}
-                  className="mt-0.5"
+                  className="mt-0.5 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 />
                 <span>
                   <AlertTriangle className="me-1 inline h-3.5 w-3.5" />
@@ -842,7 +843,7 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
               </label>
             )}
 
-            <div className="flex items-center justify-between border-t border-border-subtle pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
               <span className="text-[10px] text-ink-muted">
                 {isFa ? "ریسک: بالا · نیازمند تایید PolicyGate" : "Risk: HIGH · Requires PolicyGate Approval"}
               </span>
@@ -868,12 +869,12 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
       {/* Row 3: Model Arena & Evidence Report */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Experiments List */}
-        <SurfaceCard padding="lg" className="space-y-3 border-border-subtle bg-[#121214] lg:col-span-4">
-          <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-slate-200">
+        <SurfaceCard padding="lg" className="min-w-0 space-y-3 border-border-subtle bg-surface lg:col-span-4">
+          <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-primary">
             {isFa ? "۳. تاریخچه آزمایش‌ها" : "3. Local Experiments"}
           </h3>
           {experiments.length > 0 ? (
-            <div className="max-h-80 space-y-2 overflow-y-auto pe-1">
+            <div className="max-h-80 space-y-2 overflow-y-auto p-1">
               {experiments.map((exp) => {
                 const active = selectedExpId === exp.experiment_id;
                 return (
@@ -881,17 +882,17 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
                     key={exp.experiment_id}
                     type="button"
                     onClick={() => setSelectedExpId(exp.experiment_id)}
-                    className={`w-full cursor-pointer border p-3 text-start font-mono text-xs transition-colors duration-150 ${
+                    className={`w-full cursor-pointer border p-3 text-start font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                       active
-                        ? "border-[#34D399]/55 bg-[#34D399]/10"
-                        : "border-border-subtle bg-[#0A0A0C] hover:border-slate-600"
+                        ? "border-primary/55 bg-primary/10"
+                        : "border-border-subtle bg-surface-subtle hover:border-border-strong"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="truncate font-bold text-[#EDEDEF]">
+                      <span dir="ltr" className="truncate font-bold text-ink-primary">
                         {exp.experiment_id}
                       </span>
-                      <span dir="ltr" className="text-[10px] text-[#34D399] tabular-nums">
+                      <span dir="ltr" className="shrink-0 text-[10px] text-primary tabular-nums">
                         {typeof exp.best_score === "number" ? exp.best_score.toFixed(4) : exp.status}
                       </span>
                     </div>
@@ -903,18 +904,18 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
               })}
             </div>
           ) : (
-            <div className="border border-dashed border-border-strong bg-[#0A0A0C] p-6 text-center font-mono text-xs text-ink-muted">
+            <div className="border border-dashed border-border-strong bg-surface-subtle p-6 text-center font-mono text-xs text-ink-muted">
               {isFa ? "هنوز آزمایشی تکمیل نشده است." : "No completed experiments yet."}
             </div>
           )}
 
           {/* Live atlas.* Event Feed */}
           <div className="border-t border-border-subtle pt-3">
-            <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[#34D399]">
-              <Radio className="h-3 w-3" />
+            <div className="mb-1.5 flex items-center gap-1.5 font-mono text-[10px] text-primary">
+              <Radio className="h-3 w-3 shrink-0" />
               <span>{isFa ? "جریان زنده رویدادهای اطلس" : "LIVE ATLAS STREAM"}</span>
             </div>
-            <div dir="ltr" className="max-h-32 space-y-1 overflow-y-auto bg-[#0A0A0C] p-2 font-mono text-[10px] text-slate-400">
+            <div dir="ltr" className="max-h-32 space-y-1 overflow-y-auto border border-border-subtle bg-surface-subtle p-2 font-mono text-[10px] text-ink-secondary">
               {liveAtlasLog.length === 0 ? (
                 <span>{isFa ? "در انتظار رویدادهای atlas.*..." : "Waiting for atlas.* events..."}</span>
               ) : (
@@ -929,10 +930,10 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
         </SurfaceCard>
 
         {/* Model Arena Leaderboard & Evidence Report */}
-        <SurfaceCard padding="lg" className="space-y-4 border-border-subtle bg-[#121214] lg:col-span-8">
+        <SurfaceCard padding="lg" className="min-w-0 space-y-4 border-border-subtle bg-surface lg:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-slate-200">
+            <div className="min-w-0">
+              <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-primary">
                 {isFa ? "۴. میدان مقایسه مدل‌ها و گزارش شواهد" : "4. Model Arena & Evidence Report"}
               </h3>
               <p className="font-mono text-[10px] text-ink-muted">
@@ -965,71 +966,71 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
           {expDetail ? (
             <>
               {/* Champion & Provenance Banner */}
-              <div className="grid grid-cols-1 gap-3 border border-border-subtle bg-[#0A0A0C] p-3.5 font-mono text-xs sm:grid-cols-3 tabular-nums">
-                <div>
+              <div className="grid grid-cols-1 gap-3 border border-border-subtle bg-surface-subtle p-3.5 font-mono text-xs sm:grid-cols-3 tabular-nums">
+                <div className="min-w-0">
                   <span className="block text-[10px] text-ink-muted">
                     {isFa ? "مدل برتر کاندیدا" : "CANDIDATE CHAMPION"}
                   </span>
-                  <span dir="ltr" className="font-bold text-[#34D399]">
+                  <span dir="ltr" className="block truncate font-bold text-primary">
                     {expDetail.manifest.best_model || "--"}
                   </span>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] text-ink-muted">
                     {isFa
                       ? `امتیاز (${expDetail.manifest.eval_metric || "معیار"})`
                       : `SCORE (${expDetail.manifest.eval_metric || "metric"})`}
                   </span>
-                  <span dir="ltr" className="font-bold text-[#EDEDEF]">
+                  <span dir="ltr" className="font-bold text-ink-primary">
                     {typeof expDetail.manifest.best_score === "number"
                       ? expDetail.manifest.best_score.toFixed(5)
                       : "--"}
                   </span>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="block text-[10px] text-ink-muted">
                     {isFa ? "امضای دیتاست (SHA-256)" : "DATASET SHA-256"}
                   </span>
-                  <span dir="ltr" className="truncate text-slate-300" title={expDetail.manifest.dataset_sha256}>
+                  <span dir="ltr" className="block truncate text-ink-secondary" title={expDetail.manifest.dataset_sha256}>
                     {(expDetail.manifest.dataset_sha256 || "--").slice(0, 16)}
                   </span>
                 </div>
               </div>
 
               {/* Leaderboard Table */}
-              <div className="overflow-x-auto border border-border-subtle bg-[#0A0A0C]">
+              <div className="overflow-x-auto border border-border-subtle bg-surface-subtle">
                 <table className="w-full border-collapse text-start font-mono text-xs tabular-nums">
                   <thead>
-                    <tr className="border-b border-border-subtle text-[10px] uppercase text-ink-muted">
-                      <th className="px-3 py-2">#</th>
-                      <th className="px-3 py-2">{isFa ? "مدل" : "Model"}</th>
-                      <th className="px-3 py-2">{isFa ? "موتور" : "Engine"}</th>
-                      <th className="px-3 py-2">{isFa ? "امتیاز ارزیابی" : "Score Val"}</th>
-                      <th className="px-3 py-2">{isFa ? "آموزش (ثانیه)" : "Fit (s)"}</th>
-                      <th className="px-3 py-2">{isFa ? "پیش‌بینی (ثانیه)" : "Pred (s)"}</th>
-                      <th className="px-3 py-2">{isFa ? "مجوز" : "License"}</th>
+                    <tr className="border-b border-border-subtle text-start text-[10px] uppercase text-ink-muted">
+                      <th className="whitespace-nowrap px-3 py-2 text-start">#</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-start">{isFa ? "مدل" : "Model"}</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-start">{isFa ? "موتور" : "Engine"}</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-start">{isFa ? "امتیاز ارزیابی" : "Score Val"}</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-start">{isFa ? "آموزش (ثانیه)" : "Fit (s)"}</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-start">{isFa ? "پیش‌بینی (ثانیه)" : "Pred (s)"}</th>
+                      <th className="whitespace-nowrap px-3 py-2 text-start">{isFa ? "مجوز" : "License"}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle/60">
                     {(expDetail.manifest.leaderboard || []).map((row, idx) => (
-                      <tr key={`${row.model_name}-${idx}`} className="hover:bg-[#121214]">
+                      <tr key={`${row.model_name}-${idx}`} className="hover:bg-surface-elevated">
                         <td className="px-3 py-2 text-ink-muted">{idx + 1}</td>
-                        <td dir="ltr" className="px-3 py-2 font-semibold text-[#EDEDEF]">
+                        <td dir="ltr" className="whitespace-nowrap px-3 py-2 font-semibold text-ink-primary">
                           {row.model_name}
                         </td>
-                        <td dir="ltr" className="px-3 py-2 text-cyan-300">
+                        <td dir="ltr" className="whitespace-nowrap px-3 py-2 text-accent-secondary">
                           {row.engine}
                         </td>
-                        <td dir="ltr" className="px-3 py-2 font-bold text-[#34D399]">
+                        <td dir="ltr" className="whitespace-nowrap px-3 py-2 font-bold text-primary">
                           {typeof row.score_val === "number" ? row.score_val.toFixed(5) : "--"}
                         </td>
-                        <td dir="ltr" className="px-3 py-2 text-slate-300">
+                        <td dir="ltr" className="whitespace-nowrap px-3 py-2 text-ink-secondary">
                           {typeof row.fit_time === "number" ? row.fit_time.toFixed(3) : "--"}
                         </td>
-                        <td dir="ltr" className="px-3 py-2 text-slate-300">
+                        <td dir="ltr" className="whitespace-nowrap px-3 py-2 text-ink-secondary">
                           {typeof row.pred_time_val === "number" ? row.pred_time_val.toFixed(4) : "--"}
                         </td>
-                        <td dir="ltr" className="px-3 py-2 text-[10px] text-slate-400">
+                        <td dir="ltr" className="whitespace-nowrap px-3 py-2 text-[10px] text-ink-muted">
                           {row.engine === "tabpfn" ? "TabPFN v2 (Apache-2.0)" : "Apache-2.0"}
                         </td>
                       </tr>
@@ -1039,20 +1040,20 @@ export default function AtlasConsole({ onOpenApprovalModal }: AtlasConsoleProps)
               </div>
 
               {/* Evidence Provenance Block */}
-              <div className="space-y-1 border border-border-subtle bg-[#0A0A0C] p-3 font-mono text-[11px] text-slate-300">
+              <div className="space-y-1 border border-border-subtle bg-surface-subtle p-3 font-mono text-[11px] text-ink-secondary">
                 <div className="flex items-center gap-1.5 text-[10px] uppercase text-ink-muted">
-                  <Database className="h-3 w-3 text-[#34D399]" />
+                  <Database className="h-3 w-3 shrink-0 text-primary" />
                   <span>{isFa ? "خلاصه شواهد تکرارپذیر" : "Reproducible Evidence Summary"}</span>
                 </div>
-                <p dir="auto">{expDetail.summary.summary}</p>
-                <div dir="ltr" className="text-[10px] text-ink-muted">
+                <p dir="auto" className="break-words">{expDetail.summary.summary}</p>
+                <div dir="ltr" className="break-words text-[10px] text-ink-muted">
                   Artifact: {expDetail.summary.provenance.source_ref} · Completed:{" "}
                   {expDetail.manifest.completed_at || "--"}
                 </div>
               </div>
             </>
           ) : (
-            <div className="border border-dashed border-border-strong bg-[#0A0A0C] p-10 text-center font-mono text-xs text-ink-muted">
+            <div className="border border-dashed border-border-strong bg-surface-subtle p-10 text-center font-mono text-xs text-ink-muted">
               {isFa
                 ? "یک آزمایش از لیست تاریخچه انتخاب کنید یا یک آزمایش جدید اجرا نمایید."
                 : "Select a completed experiment on the left or run a new ATLAS experiment."}

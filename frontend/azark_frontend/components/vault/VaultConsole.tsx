@@ -58,26 +58,26 @@ const TYPE_META: Record<
   note: {
     en: "Note",
     fa: "یادداشت",
-    colorClass: "border-[#38BDF8]/35 bg-[#38BDF8]/10 text-[#38BDF8]",
-    hex: "#38BDF8",
+    colorClass: "border-border-strong bg-surface-elevated text-info-accent",
+    hex: "var(--chart-2)",
   },
   architecture_decision: {
     en: "Decision",
     fa: "تصمیم معماری",
-    colorClass: "border-[#A78BFA]/35 bg-[#A78BFA]/10 text-[#A78BFA]",
-    hex: "#A78BFA",
+    colorClass: "border-accent-secondary/40 bg-accent-secondary/10 text-accent-secondary",
+    hex: "var(--accent-secondary)",
   },
   task_report: {
     en: "Task Report",
     fa: "گزارش مأموریت",
-    colorClass: "border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]",
-    hex: "#34D399",
+    colorClass: "border-primary/40 bg-primary/10 text-primary",
+    hex: "var(--accent-primary)",
   },
   project: {
     en: "Project",
     fa: "پروژه",
-    colorClass: "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#F59E0B]",
-    hex: "#F59E0B",
+    colorClass: "border-accent-warning/40 bg-accent-warning/10 text-accent-warning",
+    hex: "var(--accent-warning)",
   },
 };
 
@@ -117,10 +117,10 @@ function renderLineWithWikilinks(
         }}
         title={resolvedSlug ? `Open ${resolvedSlug}.md` : `Create "${target}"`}
         className={cn(
-          "mx-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer",
+          "mx-0.5 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           resolvedSlug
-            ? "border border-[#34D399]/35 bg-[#34D399]/12 text-[#34D399] hover:bg-[#34D399]/22"
-            : "border border-dashed border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B] hover:bg-[#F59E0B]/20"
+            ? "border border-primary/40 bg-primary/10 text-primary hover:bg-accent"
+            : "border border-dashed border-accent-warning/50 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/15"
         )}
       >
         <Link2 className="h-2.5 w-2.5 shrink-0" />
@@ -164,7 +164,7 @@ function VaultMarkdownPreview({
           <pre
             key={`code-${i}`}
             dir="ltr"
-            className="my-2 overflow-x-auto rounded-lg border border-white/10 bg-[#0A0A0C] p-3 font-mono text-[11px] leading-relaxed text-[#EDEDEF]"
+            className="my-2 overflow-x-auto rounded-lg border border-border-subtle bg-canvas p-3 font-mono text-[11px] leading-relaxed text-foreground"
           >
             <code>{codeBuf.join("\n")}</code>
           </pre>
@@ -185,7 +185,7 @@ function VaultMarkdownPreview({
 
     if (line.startsWith("### ")) {
       blocks.push(
-        <h3 key={`h3-${i}`} dir="auto" className="mt-3 mb-1 text-sm font-semibold text-[#EDEDEF]">
+        <h3 key={`h3-${i}`} dir="auto" className="mt-3 mb-1 text-sm font-semibold text-foreground">
           {renderLineWithWikilinks(line.slice(4), aliasMap, onOpenNote, onCreateUnresolved)}
         </h3>
       );
@@ -196,7 +196,7 @@ function VaultMarkdownPreview({
         <h2
           key={`h2-${i}`}
           dir="auto"
-          className="mt-4 mb-1.5 border-b border-white/10 pb-1 text-base font-semibold text-[#EDEDEF]"
+          className="mt-4 mb-1.5 border-b border-border-subtle pb-1 text-base font-semibold text-foreground"
         >
           {renderLineWithWikilinks(line.slice(3), aliasMap, onOpenNote, onCreateUnresolved)}
         </h2>
@@ -205,7 +205,7 @@ function VaultMarkdownPreview({
     }
     if (line.startsWith("# ")) {
       blocks.push(
-        <h1 key={`h1-${i}`} dir="auto" className="mt-1 mb-2 text-lg font-bold text-[#EDEDEF]">
+        <h1 key={`h1-${i}`} dir="auto" className="mt-1 mb-2 text-lg font-bold text-foreground">
           {renderLineWithWikilinks(line.slice(2), aliasMap, onOpenNote, onCreateUnresolved)}
         </h1>
       );
@@ -213,8 +213,8 @@ function VaultMarkdownPreview({
     }
     if (/^\s*[-*]\s+/.test(line)) {
       blocks.push(
-        <div key={`li-${i}`} dir="auto" className="my-0.5 flex items-start gap-2 ps-2 text-xs leading-6 text-[#D4D4D8]">
-          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#34D399]/70" />
+        <div key={`li-${i}`} dir="auto" className="my-0.5 flex items-start gap-2 ps-2 text-xs leading-6 text-ink-secondary">
+          <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary/80" />
           <div className="min-w-0 flex-1">
             {renderLineWithWikilinks(
               line.replace(/^\s*[-*]\s+/, ""),
@@ -229,7 +229,7 @@ function VaultMarkdownPreview({
     }
 
     blocks.push(
-      <p key={`p-${i}`} dir="auto" className="my-1 text-xs leading-6 text-[#D4D4D8]">
+      <p key={`p-${i}`} dir="auto" className="my-1 text-xs leading-6 text-ink-secondary">
         {renderLineWithWikilinks(line, aliasMap, onOpenNote, onCreateUnresolved)}
       </p>
     );
@@ -456,18 +456,18 @@ export default function VaultConsole() {
       const isFocus = id === focusId;
       const isGhost = meta ? !meta.resolved : id.startsWith("unresolved:");
       const accent = isGhost
-        ? "#F59E0B"
+        ? "var(--accent-warning)"
         : meta && meta.type !== "unresolved"
           ? TYPE_META[meta.type].hex
-          : "#34D399";
+          : "var(--accent-primary)";
       return {
         id,
         position: positions.get(id) ?? { x: 0, y: 0 },
         data: { label: meta?.title ?? id },
         style: {
-          background: isFocus ? "#14261F" : "#121214",
-          color: "#EDEDEF",
-          border: `${isFocus ? 2 : 1}px ${isGhost ? "dashed" : "solid"} ${isFocus ? "#34D399" : accent}`,
+          background: isFocus ? "var(--accent)" : "var(--bg-surface)",
+          color: "var(--text-primary)",
+          border: `${isFocus ? 2 : 1}px ${isGhost ? "dashed" : "solid"} ${isFocus ? "var(--accent-primary)" : accent}`,
           borderRadius: 10,
           padding: "6px 10px",
           fontSize: 11,
@@ -485,8 +485,8 @@ export default function VaultConsole() {
         source: e.source,
         target: e.target,
         animated: e.source === focusId || e.target === focusId,
-        style: { stroke: "#34D399", strokeWidth: 1.4, opacity: 0.75 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#34D399", width: 14, height: 14 },
+        style: { stroke: "var(--accent-primary)", strokeWidth: 1.4, opacity: 0.75 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: "var(--accent-primary)", width: 14, height: 14 },
       }));
 
     return { nodes: rfNodes, edges: rfEdges };
@@ -498,30 +498,31 @@ export default function VaultConsole() {
   }, [vault, activeNote]);
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[#0A0A0C] text-[#EDEDEF]">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-canvas text-foreground md:flex-row">
       {/* LEFT PANE: Note Index, Search, Type & Tag Filters */}
-      <aside className="flex w-64 shrink-0 flex-col border-e border-white/10 bg-[#0E0E11]">
-        <div className="space-y-2 border-b border-white/10 p-3">
+      <aside className="flex max-h-60 w-full shrink-0 flex-col border-b border-border-subtle bg-surface md:max-h-none md:w-64 md:border-b-0 md:border-e">
+        <div className="space-y-2 border-b border-border-subtle p-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[#EDEDEF]">
-              <BookOpen className="h-3.5 w-3.5 text-[#34D399]"/>
-              <span>{isFa ? "خزانه یادداشت (Vault)" : "Obsidian Vault"}</span>
+            <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-semibold text-foreground">
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-primary" />
+              <span className="truncate">{isFa ? "خزانه یادداشت (Vault)" : "Obsidian Vault"}</span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => void loadVault(selectedSlug)}
+                aria-label={isFa ? "بازخوانی از دیسک" : "Refresh from disk"}
                 title={isFa ? "بازخوانی از دیسک" : "Refresh from disk"}
-                className="rounded border border-white/10 bg-[#121214] p-1 text-ink-muted hover:border-[#34D399]/40 hover:text-[#34D399] cursor-pointer"
+                className="rounded border border-border-subtle bg-surface-elevated p-1 text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
               >
                 <RefreshCw className={cn("h-3 w-3", isLoading && "animate-spin")} />
               </button>
               <button
                 type="button"
                 onClick={() => setNewNoteOpen((p) => !p)}
-                className="inline-flex items-center gap-1 rounded border border-[#34D399]/40 bg-[#34D399]/15 px-2 py-1 font-mono text-[10px] font-semibold text-[#34D399] hover:bg-[#34D399]/25 cursor-pointer"
+                className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-1 font-mono text-[10px] font-semibold text-primary transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
               >
-                <FilePlus2 className="h-3 w-3"/>
+                <FilePlus2 className="h-3 w-3" />
                 <span>{isFa ? "جدید" : "New"}</span>
               </button>
             </div>
@@ -533,22 +534,24 @@ export default function VaultConsole() {
                 e.preventDefault();
                 void handleCreateNote(newNoteTitle, newNoteType);
               }}
-              className="space-y-1.5 rounded-lg border border-[#34D399]/30 bg-[#121214] p-2"
+              className="space-y-1.5 rounded-lg border border-primary/40 bg-surface-elevated p-2"
             >
               <input
                 type="text"
                 dir="auto"
                 value={newNoteTitle}
                 onChange={(e) => setNewNoteTitle(e.target.value)}
+                aria-label={isFa ? "عنوان یادداشت جدید" : "New note title"}
                 placeholder={isFa ? "عنوان یادداشت..." : "Note title..."}
-                className="w-full rounded border border-white/10 bg-[#0A0A0C] px-2 py-1 text-xs text-[#EDEDEF] outline-none focus:border-[#34D399]/50"
+                className="w-full rounded border border-border-strong bg-surface px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 autoFocus
               />
-              <div className="flex items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <select
                   value={newNoteType}
                   onChange={(e) => setNewNoteType(e.target.value as VaultNoteType)}
-                  className="rounded border border-white/10 bg-[#0A0A0C] px-1.5 py-1 font-mono text-[10px] text-[#EDEDEF]"
+                  aria-label={isFa ? "نوع یادداشت" : "Note type"}
+                  className="rounded border border-border-strong bg-surface px-1.5 py-1 font-mono text-[10px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                 >
                   <option value="note">{isFa ? "یادداشت" : "Note"}</option>
                   <option value="architecture_decision">{isFa ? "تصمیم معماری" : "Decision"}</option>
@@ -558,7 +561,7 @@ export default function VaultConsole() {
                 <button
                   type="submit"
                   disabled={!newNoteTitle.trim()}
-                  className="rounded bg-[#34D399] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#0A0A0C] disabled:opacity-40 cursor-pointer"
+                  className="rounded bg-primary px-2.5 py-1 font-mono text-[10px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40 cursor-pointer"
                 >
                   {isFa ? "ساخت" : "Create"}
                 </button>
@@ -567,14 +570,15 @@ export default function VaultConsole() {
           )}
 
           <div className="relative">
-            <Search className="pointer-events-none absolute start-2.5 top-2 h-3.5 w-3.5 text-ink-muted"/>
+            <Search className="pointer-events-none absolute start-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
             <input
               type="text"
               dir="auto"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label={isFa ? "جستجو در یادداشت‌ها" : "Search vault notes"}
               placeholder={isFa ? "جستجو در عنوان، نام مستعار، تگ..." : "Search title, alias, tag..."}
-              className="w-full rounded-md border border-white/10 bg-[#121214] py-1.5 pe-2 ps-8 text-xs text-[#EDEDEF] outline-none focus:border-[#34D399]/45"
+              className="w-full rounded-md border border-border-strong bg-surface-subtle py-1.5 pe-2 ps-8 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             />
           </div>
 
@@ -594,10 +598,10 @@ export default function VaultConsole() {
                 type="button"
                 onClick={() => setTypeFilter(f.id)}
                 className={cn(
-                  "rounded border px-1.5 py-0.5 transition-colors cursor-pointer",
+                  "rounded border px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer",
                   typeFilter === f.id
-                    ? "border-[#34D399]/45 bg-[#34D399]/15 text-[#34D399]"
-                    : "border-white/10 bg-[#121214] text-ink-muted hover:text-[#EDEDEF]"
+                    ? "border-primary/40 bg-accent text-primary"
+                    : "border-border-subtle bg-surface-elevated text-muted-foreground hover:border-border-strong hover:text-foreground"
                 )}
               >
                 {isFa ? f.fa : f.en}
@@ -613,15 +617,15 @@ export default function VaultConsole() {
                   type="button"
                   onClick={() => setSelectedTag((prev) => (prev === tag ? null : tag))}
                   className={cn(
-                    "inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 transition-colors cursor-pointer",
+                    "inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer",
                     selectedTag === tag
-                      ? "bg-[#38BDF8]/20 text-[#38BDF8]"
-                      : "bg-white/5 text-ink-muted hover:text-[#EDEDEF]"
+                      ? "border-accent-secondary/40 bg-accent-secondary/10 text-accent-secondary"
+                      : "border-transparent bg-surface-elevated text-muted-foreground hover:border-border-subtle hover:text-foreground"
                   )}
                 >
-                  <Tag className="h-2.5 w-2.5"/>
+                  <Tag className="h-2.5 w-2.5" />
                   <span>{tag}</span>
-                  <span className="opacity-60">({count})</span>
+                  <span className="opacity-75">({count})</span>
                 </button>
               ))}
             </div>
@@ -631,12 +635,15 @@ export default function VaultConsole() {
         {/* Note List */}
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
           {error && (
-            <div className="rounded border border-[#F87171]/40 bg-[#F87171]/10 p-2 font-mono text-[10px] text-[#F87171]">
+            <div
+              role="alert"
+              className="rounded border border-accent-danger/40 bg-accent-danger/10 p-2 font-mono text-[10px] text-accent-danger"
+            >
               {error}
             </div>
           )}
           {!isLoading && filteredNotes.length === 0 && (
-            <div className="p-3 text-center font-mono text-[10px] text-ink-muted">
+            <div className="p-3 text-center font-mono text-[10px] text-muted-foreground">
               {isFa ? "یادداشتی یافت نشد." : "No matching notes."}
             </div>
           )}
@@ -649,25 +656,25 @@ export default function VaultConsole() {
                 type="button"
                 onClick={() => setSelectedSlug(note.slug)}
                 className={cn(
-                  "flex w-full flex-col gap-1 rounded-lg border p-2 text-start transition-colors cursor-pointer",
+                  "flex w-full flex-col gap-1 rounded-lg border p-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary cursor-pointer",
                   active
-                    ? "border-[#34D399]/45 bg-[#34D399]/10"
-                    : "border-transparent bg-[#121214]/60 hover:border-white/10 hover:bg-[#121214]"
+                    ? "border-primary/45 bg-accent"
+                    : "border-transparent bg-surface-subtle hover:border-border-subtle hover:bg-surface-elevated"
                 )}
               >
                 <div className="flex items-center justify-between gap-1.5">
-                  <span dir="auto" className="truncate text-xs font-medium text-[#EDEDEF]">
+                  <span dir="auto" className="truncate text-xs font-medium text-foreground">
                     {note.frontmatter.title}
                   </span>
                   {note.frontmatter.confidence === "verified" && (
-                    <ShieldCheck className="h-3 w-3 shrink-0 text-[#34D399]"/>
+                    <ShieldCheck className="h-3 w-3 shrink-0 text-primary" />
                   )}
                 </div>
-                <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-ink-muted">
-                  <span className={cn("rounded border px-1 py-0.2", meta.colorClass)}>
+                <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-muted-foreground">
+                  <span className={cn("rounded border px-1 py-0.5", meta.colorClass)}>
                     {isFa ? meta.fa : meta.en}
                   </span>
-                  <span dir="ltr" className="truncate opacity-75">
+                  <span dir="ltr" className="truncate">
                     {note.slug}.md
                   </span>
                 </div>
@@ -677,9 +684,9 @@ export default function VaultConsole() {
         </div>
 
         {/* Vault Folder Footer */}
-        <div className="border-t border-white/10 bg-[#121214] px-3 py-2 font-mono text-[9px] text-ink-muted">
+        <div className="border-t border-border-subtle bg-surface-elevated px-3 py-2 font-mono text-[9px] text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <FolderOpen className="h-3 w-3 shrink-0 text-[#34D399]"/>
+            <FolderOpen className="h-3 w-3 shrink-0 text-primary" />
             <span dir="ltr" className="truncate" title={vault?.vaultDir ?? ""}>
               {vault?.vaultDir ?? "azark_data/vault"}
             </span>
@@ -688,15 +695,15 @@ export default function VaultConsole() {
       </aside>
 
       {/* CENTER PANE: Editor / Split / Preview */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0A0A0C]">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
         {activeNote && liveParsed ? (
           <>
             {/* Note Toolbar */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#121214] px-4 py-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-2 sm:px-4">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <FileText className="h-4 w-4 shrink-0 text-[#34D399]"/>
-                  <h2 dir="auto" className="truncate text-sm font-semibold text-[#EDEDEF]">
+                  <FileText className="h-4 w-4 shrink-0 text-primary" />
+                  <h2 dir="auto" className="truncate text-sm font-semibold text-foreground">
                     {liveParsed.frontmatter.title}
                   </h2>
                   <span
@@ -713,28 +720,28 @@ export default function VaultConsole() {
                     className={cn(
                       "rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase",
                       liveParsed.frontmatter.confidence === "verified"
-                        ? "border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]"
+                        ? "border-primary/40 bg-primary/10 text-primary"
                         : liveParsed.frontmatter.confidence === "deprecated"
-                          ? "border-[#F87171]/35 bg-[#F87171]/10 text-[#F87171]"
-                          : "border-white/15 bg-white/5 text-ink-muted"
+                          ? "border-accent-danger/40 bg-accent-danger/10 text-accent-danger"
+                          : "border-border-subtle bg-surface-elevated text-muted-foreground"
                     )}
                   >
                     {liveParsed.frontmatter.confidence}
                   </span>
                   {isDirty && (
-                    <span className="font-mono text-[9px] text-[#F59E0B]">
+                    <span className="font-mono text-[9px] text-accent-warning">
                       {isFa ? "● ذخیره نشده" : "● Unsaved"}
                     </span>
                   )}
                 </div>
                 {(liveParsed.frontmatter.aliases.length > 0 ||
                   liveParsed.frontmatter.tags.length > 0) && (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[9px] text-ink-muted">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[9px] text-muted-foreground">
                     {liveParsed.frontmatter.aliases.map((a) => (
                       <span
                         key={a}
                         dir="auto"
-                        className="rounded border border-white/10 bg-[#0A0A0C] px-1.5 py-0.5"
+                        className="rounded border border-border-subtle bg-surface-subtle px-1.5 py-0.5 text-ink-secondary"
                       >
                         alias: {a}
                       </span>
@@ -742,7 +749,7 @@ export default function VaultConsole() {
                     {liveParsed.frontmatter.tags.map((t) => (
                       <span
                         key={t}
-                        className="rounded bg-[#38BDF8]/10 px-1.5 py-0.5 text-[#38BDF8]"
+                        className="rounded border border-accent-secondary/30 bg-accent-secondary/10 px-1.5 py-0.5 text-accent-secondary"
                       >
                         #{t}
                       </span>
@@ -751,8 +758,8 @@ export default function VaultConsole() {
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 font-mono text-[10px]">
-                <div className="inline-flex rounded border border-white/10 bg-[#0A0A0C] p-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                <div className="inline-flex rounded border border-border-subtle bg-surface-elevated p-0.5">
                   {(
                     [
                       { id: "edit", icon: Pencil, fa: "ویرایش", en: "Edit" },
@@ -765,10 +772,10 @@ export default function VaultConsole() {
                       type="button"
                       onClick={() => setEditorMode(m.id)}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded px-2 py-1 transition-colors cursor-pointer",
+                        "inline-flex items-center gap-1 rounded px-2 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer",
                         editorMode === m.id
-                          ? "bg-[#34D399]/15 text-[#34D399]"
-                          : "text-ink-muted hover:text-[#EDEDEF]"
+                          ? "bg-accent text-primary font-semibold"
+                          : "text-muted-foreground hover:text-foreground"
                       )}
                     >
                       <m.icon className="h-3 w-3" />
@@ -781,9 +788,9 @@ export default function VaultConsole() {
                   type="button"
                   disabled={!isDirty || isSaving}
                   onClick={() => void handleSave()}
-                  className="inline-flex items-center gap-1 rounded border border-[#34D399]/45 bg-[#34D399]/15 px-2.5 py-1 font-semibold text-[#34D399] hover:bg-[#34D399]/25 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded border border-primary/45 bg-primary/10 px-2.5 py-1 font-semibold text-primary transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40 cursor-pointer"
                 >
-                  {isSaving ? <Loader2 className="h-3 w-3 animate-spin"/> : <Save className="h-3 w-3"/>}
+                  {isSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
                   <span>{isFa ? "ذخیره" : "Save"}</span>
                 </button>
 
@@ -792,14 +799,14 @@ export default function VaultConsole() {
                     <button
                       type="button"
                       onClick={() => void handleDelete()}
-                      className="rounded border border-[#F87171]/50 bg-[#F87171]/20 px-2 py-1 text-[#F87171] cursor-pointer"
+                      className="rounded border border-accent-danger/50 bg-accent-danger/10 px-2 py-1 font-semibold text-accent-danger transition-colors hover:bg-accent-danger/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
                     >
                       {isFa ? "تایید حذف" : "Confirm"}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(false)}
-                      className="rounded border border-white/10 px-2 py-1 text-ink-muted cursor-pointer"
+                      className="rounded border border-border-strong bg-surface-elevated px-2 py-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
                     >
                       {isFa ? "لغو" : "Cancel"}
                     </button>
@@ -808,22 +815,23 @@ export default function VaultConsole() {
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(true)}
+                    aria-label={isFa ? "حذف یادداشت" : "Delete note"}
                     title={isFa ? "حذف یادداشت" : "Delete note"}
-                    className="rounded border border-white/10 bg-[#0A0A0C] p-1.5 text-ink-muted hover:border-[#F87171]/45 hover:text-[#F87171] cursor-pointer"
+                    className="rounded border border-border-subtle bg-surface-elevated p-1.5 text-muted-foreground transition-colors hover:border-accent-danger/45 hover:text-accent-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
                   >
-                    <Trash2 className="h-3.5 w-3.5"/>
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
             </div>
 
             {/* Editor & Preview Surface */}
-            <div className="flex min-h-0 flex-1 overflow-hidden">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row">
               {(editorMode === "edit" || editorMode === "split") && (
                 <div
                   className={cn(
                     "flex min-h-0 flex-1 flex-col",
-                    editorMode === "split" && "border-e border-white/10"
+                    editorMode === "split" && "border-b border-border-subtle sm:border-b-0 sm:border-e"
                   )}
                 >
                   <textarea
@@ -833,14 +841,15 @@ export default function VaultConsole() {
                       setDraftMarkdown(e.target.value);
                       setIsDirty(true);
                     }}
+                    aria-label={isFa ? "ویرایشگر متن یادداشت" : "Markdown note editor"}
                     spellCheck={false}
-                    className="h-full w-full flex-1 resize-none bg-[#0A0A0C] p-4 font-mono text-xs leading-6 text-[#EDEDEF] outline-none"
+                    className="h-full w-full flex-1 resize-none bg-canvas p-4 font-mono text-xs leading-6 text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
                   />
                 </div>
               )}
 
               {(editorMode === "preview" || editorMode === "split") && (
-                <div className="min-h-0 flex-1 overflow-y-auto bg-[#0D0D10] p-5">
+                <div className="min-h-0 flex-1 overflow-y-auto bg-surface p-4 sm:p-5">
                   <VaultMarkdownPreview
                     body={liveParsed.body}
                     aliasMap={vault?.aliasMap ?? {}}
@@ -852,7 +861,7 @@ export default function VaultConsole() {
             </div>
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center font-mono text-xs text-ink-muted">
+          <div className="flex flex-1 items-center justify-center p-4 text-center font-mono text-xs text-muted-foreground">
             {isLoading
               ? isFa
                 ? "در حال خواندن خزانه از دیسک..."
@@ -865,32 +874,32 @@ export default function VaultConsole() {
       </main>
 
       {/* RIGHT PANE: Backlinks & Zero-VRAM Local Graph */}
-      <aside className="hidden w-80 shrink-0 flex-col border-s border-white/10 bg-[#0E0E11] xl:flex">
-        <div className="grid grid-cols-2 gap-1 border-b border-white/10 bg-[#121214] p-1.5 font-mono text-[10px]">
+      <aside className="hidden w-80 shrink-0 flex-col border-s border-border-subtle bg-surface xl:flex">
+        <div className="grid grid-cols-2 gap-1 border-b border-border-subtle bg-surface-elevated p-1.5 font-mono text-[10px]">
           <button
             type="button"
             onClick={() => setRightTab("links")}
             className={cn(
-              "inline-flex items-center justify-center gap-1 rounded py-1.5 transition-colors cursor-pointer",
+              "inline-flex items-center justify-center gap-1 rounded py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer",
               rightTab === "links"
-                ? "bg-[#34D399]/15 font-semibold text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-accent font-semibold text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
-            <Link2 className="h-3 w-3"/>
+            <Link2 className="h-3 w-3" />
             <span>{isFa ? "لینک‌ها و بک‌لینک" : "Links & Backlinks"}</span>
           </button>
           <button
             type="button"
             onClick={() => setRightTab("graph")}
             className={cn(
-              "inline-flex items-center justify-center gap-1 rounded py-1.5 transition-colors cursor-pointer",
+              "inline-flex items-center justify-center gap-1 rounded py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer",
               rightTab === "graph"
-                ? "bg-[#34D399]/15 font-semibold text-[#34D399]"
-                : "text-ink-muted hover:text-[#EDEDEF]"
+                ? "bg-accent font-semibold text-primary"
+                : "text-muted-foreground hover:text-foreground"
             )}
           >
-            <Network className="h-3 w-3"/>
+            <Network className="h-3 w-3" />
             <span>{isFa ? "گراف محلی" : "Local Graph"}</span>
           </button>
         </div>
@@ -899,7 +908,7 @@ export default function VaultConsole() {
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 font-mono text-[11px]">
             {/* Outgoing Links */}
             <section className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-ink-muted">
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                 {isFa ? "لینک‌های خروجی" : "Outgoing Links"} ({activeNote?.links.length ?? 0})
               </div>
               {activeNote && activeNote.links.length > 0 ? (
@@ -915,17 +924,17 @@ export default function VaultConsole() {
                           void handleCreateNote(lk.target, "note");
                         }
                       }}
-                      className="flex w-full items-center justify-between gap-2 rounded border border-white/10 bg-[#121214] px-2 py-1.5 text-start hover:border-[#34D399]/40 cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 rounded border border-border-subtle bg-surface-subtle px-2 py-1.5 text-start transition-colors hover:border-primary/40 hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
                     >
-                      <span dir="auto" className="truncate text-[#EDEDEF]">
+                      <span dir="auto" className="truncate text-foreground">
                         [[{lk.target}]]
                       </span>
                       <span
                         className={cn(
                           "shrink-0 rounded px-1 py-0.5 text-[9px]",
                           lk.resolved
-                            ? "bg-[#34D399]/15 text-[#34D399]"
-                            : "bg-[#F59E0B]/15 text-[#F59E0B]"
+                            ? "bg-primary/10 text-primary"
+                            : "bg-accent-warning/10 text-accent-warning"
                         )}
                       >
                         {lk.resolved ? (isFa ? "متصل" : "OPEN") : isFa ? "+ ساخت" : "+ CREATE"}
@@ -934,7 +943,7 @@ export default function VaultConsole() {
                   ))}
                 </div>
               ) : (
-                <div className="text-[10px] text-ink-muted">
+                <div className="text-[10px] text-muted-foreground">
                   {isFa ? "لینک خروجی ثبت نشده است." : "No outgoing wikilinks."}
                 </div>
               )}
@@ -942,7 +951,7 @@ export default function VaultConsole() {
 
             {/* Incoming Backlinks */}
             <section className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider text-ink-muted">
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                 {isFa ? "بک‌لینک‌های ورودی" : "Backlinks"} ({activeBacklinks.length})
               </div>
               {activeBacklinks.length > 0 ? (
@@ -952,13 +961,13 @@ export default function VaultConsole() {
                       key={`${bl.sourceSlug}-${bl.line}-${idx}`}
                       type="button"
                       onClick={() => setSelectedSlug(bl.sourceSlug)}
-                      className="block w-full rounded border border-white/10 bg-[#121214] p-2 text-start hover:border-[#34D399]/40 cursor-pointer"
+                      className="block w-full rounded border border-border-subtle bg-surface-subtle p-2 text-start transition-colors hover:border-primary/40 hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span dir="auto" className="truncate font-semibold text-[#34D399]">
+                        <span dir="auto" className="truncate font-semibold text-primary">
                           {bl.sourceTitle}
                         </span>
-                        <span className="text-[9px] text-ink-muted">L{bl.line}</span>
+                        <span className="text-[9px] text-muted-foreground">L{bl.line}</span>
                       </div>
                       <p dir="auto" className="mt-1 line-clamp-2 font-sans text-[10px] text-ink-secondary">
                         {bl.snippet}
@@ -967,7 +976,7 @@ export default function VaultConsole() {
                   ))}
                 </div>
               ) : (
-                <div className="text-[10px] text-ink-muted">
+                <div className="text-[10px] text-muted-foreground">
                   {isFa ? "هنوز یادداشتی به این صفحه ارجاع نداده است." : "No incoming backlinks yet."}
                 </div>
               )}
@@ -976,7 +985,7 @@ export default function VaultConsole() {
             {/* Evidence Refs */}
             {liveParsed && liveParsed.frontmatter.evidence_refs.length > 0 && (
               <section className="space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wider text-ink-muted">
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   {isFa ? "شواهد و منابع" : "Evidence Refs"} ({liveParsed.frontmatter.evidence_refs.length})
                 </div>
                 <div className="space-y-1">
@@ -984,7 +993,7 @@ export default function VaultConsole() {
                     <div
                       key={ref}
                       dir="ltr"
-                      className="truncate rounded border border-white/10 bg-[#0A0A0C] px-2 py-1 text-[10px] text-ink-secondary"
+                      className="truncate rounded border border-border-subtle bg-canvas px-2 py-1 text-[10px] text-ink-secondary"
                       title={ref}
                     >
                       {ref}
@@ -996,8 +1005,8 @@ export default function VaultConsole() {
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 font-mono text-[10px]">
-              <span className="text-ink-muted">
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5 font-mono text-[10px]">
+              <span className="text-muted-foreground">
                 {isFa ? "گراف محلی (Zero-VRAM)" : "Local Ego Graph"}
               </span>
               <div className="inline-flex gap-1">
@@ -1007,10 +1016,10 @@ export default function VaultConsole() {
                     type="button"
                     onClick={() => setGraphHops(h)}
                     className={cn(
-                      "rounded border px-1.5 py-0.5 cursor-pointer",
+                      "rounded border px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer",
                       graphHops === h
-                        ? "border-[#34D399]/50 bg-[#34D399]/15 text-[#34D399]"
-                        : "border-white/10 text-ink-muted hover:text-[#EDEDEF]"
+                        ? "border-primary/45 bg-accent text-primary"
+                        : "border-border-subtle text-muted-foreground hover:border-border-strong hover:text-foreground"
                     )}
                   >
                     {h}-Hop
@@ -1018,8 +1027,9 @@ export default function VaultConsole() {
                 ))}
               </div>
             </div>
-            <div dir="ltr" className="min-h-0 flex-1 bg-[#0A0A0C]">
+            <div dir="ltr" className="min-h-0 flex-1 bg-canvas">
               <ReactFlow
+                className="azark-flow"
                 nodes={egoFlow.nodes}
                 edges={egoFlow.edges}
                 fitView
@@ -1033,7 +1043,7 @@ export default function VaultConsole() {
                 }}
                 proOptions={{ hideAttribution: true }}
               >
-                <Background color="#27272A" gap={18} size={1} variant={BackgroundVariant.Dots} />
+                <Background color="var(--border-subtle)" gap={18} size={1} variant={BackgroundVariant.Dots} />
                 <Controls showInteractive={false} />
               </ReactFlow>
             </div>

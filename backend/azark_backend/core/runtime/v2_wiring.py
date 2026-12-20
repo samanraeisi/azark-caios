@@ -56,6 +56,7 @@ class V2DefenseRuntime:
         bitemporal_memory: Any = None,
         nightly_evolution: Any = None,
         ifc_guard: Any = None,
+        perception_guard: Any = None,
     ) -> None:
         self._env: Optional[Mapping[str, str]] = env
         self.workspace = (
@@ -180,6 +181,18 @@ class V2DefenseRuntime:
             except Exception as exc:
                 logger.warning("IFCRuntimeGuard unavailable during wiring: %s", exc)
                 self.ifc_guard = None
+
+        # -- Phase 5 desktop-perception handle (additive, disabled by default) --
+        if perception_guard is not None:
+            self.perception_guard: Any = perception_guard
+        else:
+            try:
+                from core.perception.perception_guard import get_perception_guard
+
+                self.perception_guard = get_perception_guard()
+            except Exception as exc:
+                logger.warning("PerceptionGuard unavailable during wiring: %s", exc)
+                self.perception_guard = None
 
     # -- environment helpers ---------------------------------------------------
 
@@ -391,6 +404,48 @@ class V2DefenseRuntime:
             "ifc_lineage": ifc_status,
         }
 
+    def _desktop_perception_status(self) -> dict[str, Any]:
+        """Truthful additive status for the Phase 5 desktop-perception guard."""
+        guard = getattr(self, "perception_guard", None)
+        if guard is None:
+            return {
+                "available": False,
+                "degraded": True,
+                "enabled": False,
+                "kill_switch_engaged": False,
+                "chain_valid": False,
+            }
+        try:
+            snap = guard.status_snapshot()
+            return {
+                "available": True,
+                "enabled": bool(snap.get("enabled", False)),
+                "kill_switch_engaged": bool(snap.get("kill_switch_engaged", False)),
+                "chain_valid": bool(snap.get("chain_valid", False)),
+                "total_observations": int(snap.get("total_observations", 0)),
+                "denied_count": int(snap.get("denied_count", 0)),
+                "audit_entries": int(snap.get("audit_entries", 0)),
+                "max_observations_per_minute": int(
+                    snap.get("max_observations_per_minute", 0)
+                ),
+                "providers_configured": {
+                    str(kind): bool(configured)
+                    for kind, configured in dict(
+                        snap.get("providers_configured", {})
+                    ).items()
+                },
+            }
+        except Exception as exc:
+            logger.warning("PerceptionGuard status check failed: %s", exc)
+            return {
+                "available": False,
+                "degraded": True,
+                "enabled": False,
+                "kill_switch_engaged": False,
+                "chain_valid": False,
+                "error": type(exc).__name__,
+            }
+
     def defense_status(self) -> dict[str, Any]:
         """Exact v2.0 defense-status contract consumed by the frontend (+ additive phase3_4_engines)."""
         nightly_enabled = self._nightly_enabled()
@@ -437,6 +492,7 @@ class V2DefenseRuntime:
                 },
             },
             "phase3_4_engines": self._phase3_4_engines_status(),
+            "desktop_perception": self._desktop_perception_status(),
         }
 
     get_status = defense_status
@@ -460,6 +516,7 @@ def get_v2_defense_runtime(
     bitemporal_memory: Any = None,
     nightly_evolution: Any = None,
     ifc_guard: Any = None,
+    perception_guard: Any = None,
 ) -> V2DefenseRuntime:
     """Return the singleton runtime, (re)building it when overrides are given."""
     global _DEFAULT_RUNTIME
@@ -475,6 +532,7 @@ def get_v2_defense_runtime(
         or bitemporal_memory is not None
         or nightly_evolution is not None
         or ifc_guard is not None
+        or perception_guard is not None
     )
     with _RUNTIME_LOCK:
         if _DEFAULT_RUNTIME is None or overrides_given:
@@ -490,6 +548,7 @@ def get_v2_defense_runtime(
                 bitemporal_memory=bitemporal_memory,
                 nightly_evolution=nightly_evolution,
                 ifc_guard=ifc_guard,
+                perception_guard=perception_guard,
             )
         return _DEFAULT_RUNTIME
 

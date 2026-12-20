@@ -165,6 +165,10 @@ test("shell chrome and mounted workspace surfaces do not regress to hardcoded da
     "components/models/ModelsConsole.tsx",
     "components/security/SentinelConsole.tsx",
     "components/memory/MemoryConsole.tsx",
+    "components/atlas/AtlasConsole.tsx",
+    "components/graph/CodebaseTree2D.tsx",
+    "components/vault/VaultConsole.tsx",
+    "components/operator/PlaybookToolboxPanel.tsx",
     "components/telemetry/SystemPulseMonitor.tsx",
     "app/page.tsx",
   ];

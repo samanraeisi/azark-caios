@@ -194,7 +194,12 @@ def test_defense_status_exact_schema_and_dynamic_fields(tmp_path: Path) -> None:
     runtime = _runtime(tmp_path)
     status = get_v2_defense_status(runtime)
     assert "phase3_4_engines" in status
-    assert {k: v for k, v in status.items() if k != "phase3_4_engines"} == _expected_status(bwrap_available=shutil.which("bwrap") is not None)
+    assert "desktop_perception" in status
+    assert {
+        k: v
+        for k, v in status.items()
+        if k not in ("phase3_4_engines", "desktop_perception")
+    } == _expected_status(bwrap_available=shutil.which("bwrap") is not None)
 
     dynamic = _runtime(
         tmp_path,
@@ -251,6 +256,9 @@ def test_v2_defense_status_endpoint_fail_closed_and_exact_schema(_endpoint_env: 
     )
     assert authorized.status_code == 200
     assert "phase3_4_engines" in authorized.json()
-    assert {k: v for k, v in authorized.json().items() if k != "phase3_4_engines"} == _expected_status(
-        bwrap_available=shutil.which("bwrap") is not None
-    )
+    assert "desktop_perception" in authorized.json()
+    assert {
+        k: v
+        for k, v in authorized.json().items()
+        if k not in ("phase3_4_engines", "desktop_perception")
+    } == _expected_status(bwrap_available=shutil.which("bwrap") is not None)

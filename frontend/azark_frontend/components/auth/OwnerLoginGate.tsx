@@ -62,8 +62,12 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        const saved = window.localStorage.getItem("azark_locale");
-        if (saved === "en" || saved === "fa") setLocale(saved);
+        const saved = window.localStorage.getItem("azark_ui_locale");
+        if (saved === "en" || saved === "fa") {
+          setLocale(saved);
+          document.documentElement.lang = saved;
+          document.documentElement.dir = saved === "fa" ? "rtl" : "ltr";
+        }
       } catch {
         return;
       }
@@ -74,8 +78,10 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
   const toggleLocale = () => {
     setLocale((prev) => {
       const next: GateLocale = prev === "fa" ? "en" : "fa";
+      document.documentElement.lang = next;
+      document.documentElement.dir = next === "fa" ? "rtl" : "ltr";
       try {
-        window.localStorage.setItem("azark_locale", next);
+        window.localStorage.setItem("azark_ui_locale", next);
       } catch {
         // Ignore
       }
@@ -303,7 +309,7 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
           <button
             type="button"
             onClick={toggleLocale}
-            className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-canvas px-2 py-1 font-mono text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground cursor-pointer"
+            className="inline-flex min-h-8 min-w-8 items-center justify-center gap-1 rounded-lg border border-border-subtle bg-canvas px-2.5 py-1 font-mono text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
           >
             <Globe className="h-3 w-3" />
             <span>{isFa ? "EN" : "فا"}</span>
@@ -393,21 +399,21 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
                 <input
                   id="setup-passphrase"
                   type={showPassphrase ? "text" : "password"}
-                  dir="ltr"
+                  dir={isFa ? "rtl" : "ltr"}
                   autoComplete="new-password"
                   minLength={16}
                   maxLength={1024}
                   required
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-border-subtle bg-canvas pe-10 ps-3 font-mono text-xs outline-none transition focus:border-primary/60"
+                  className="h-10 w-full rounded-lg border border-border-subtle bg-canvas pe-11 ps-3 text-start font-mono text-xs outline-none transition focus:border-primary/60"
                   placeholder={isFa ? "حداقل ۱۶ کاراکتر متنوع" : "Minimum 16 distinct characters"}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassphrase((v) => !v)}
-                  className="absolute end-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                  aria-label="Toggle visibility"
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
+                  aria-label={isFa ? "نمایش یا پنهان‌سازی عبارت عبور" : "Toggle passphrase visibility"}
                 >
                   {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -515,21 +521,21 @@ export default function OwnerLoginGate({ children }: OwnerLoginGateProps) {
               <input
                 id="owner-passphrase"
                 type={showPassphrase ? "text" : "password"}
-                dir="ltr"
+                dir={isFa ? "rtl" : "ltr"}
                 autoComplete="current-password"
                 minLength={16}
                 maxLength={1024}
                 required
                 value={passphrase}
                 onChange={(event) => setPassphrase(event.target.value)}
-                className="h-11 w-full rounded-lg border border-border-subtle bg-canvas pe-10 ps-3 text-sm outline-none transition focus:border-primary/60 focus:ring-2 focus:ring-primary/15"
+                className="h-11 w-full rounded-lg border border-border-subtle bg-canvas pe-11 ps-3 text-start text-sm outline-none transition focus:border-primary/60 focus:ring-2 focus:ring-primary/15"
                 placeholder={isFa ? "عبارت عبور ثبت‌شده را وارد کنید" : "Enter the configured local passphrase"}
               />
               <button
                 type="button"
                 onClick={() => setShowPassphrase((v) => !v)}
-                className="absolute end-3 top-3 text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label="Toggle visibility"
+                className="absolute end-1.5 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-elevated hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary cursor-pointer"
+                aria-label={isFa ? "نمایش یا پنهان‌سازی عبارت عبور" : "Toggle passphrase visibility"}
               >
                 {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
