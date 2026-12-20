@@ -2,7 +2,7 @@
 
 Verifies that `.github/workflows/ci.yml` remains structurally valid across
 Ubuntu and Windows backend jobs and the frontend check job, enforces strict
-OSS hygiene scanning, includes all verified offline Phase 3-5, P1 audit,
+OSS hygiene scanning, includes all verified offline Phase 3-6, P1 audit,
 durability, and defense suites, and only explicitly lists test files that
 exist on disk.
 """
@@ -35,6 +35,11 @@ REQUIRED_OFFLINE_GROUPS = (
     "backend/azark_backend/tests/core/test_p5_perception_integration.py",
     "backend/azark_backend/tests/core/test_p5_perception_sensors.py",
     "backend/azark_backend/tests/core/test_p5_screen_capture.py",
+    # Phase 6: worker boundary, trajectory learning, skill crystallization
+    "backend/azark_backend/tests/core/test_p6_acie_worker_adapter.py",
+    "backend/azark_backend/tests/core/test_p6_acie_trajectory_learning.py",
+    "backend/azark_backend/tests/core/test_p6_acie_skill_crystallizer.py",
+    "backend/azark_backend/tests/core/test_p6_acie_integration.py",
     # P1 audit remediations
     "backend/azark_backend/tests/core/test_p1_audit_durability.py",
     "backend/azark_backend/tests/core/test_p1_audit_founder_promotion.py",

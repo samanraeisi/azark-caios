@@ -471,6 +471,32 @@ class V2DefenseRuntime:
                 "error": type(exc).__name__,
             }
 
+    def _acie_status(self) -> dict[str, Any]:
+        """Report the governed skill catalog without weakening status on failure."""
+        try:
+            from core.acie.skill_crystallizer import get_acie_catalog
+
+            snapshot = get_acie_catalog().status_snapshot()
+            return {
+                "available": True,
+                "degraded": False,
+                "proposal_count": int(snapshot.get("proposal_count", 0)),
+                "promoted_count": int(snapshot.get("promoted_count", 0)),
+                "min_evidence_count": int(snapshot.get("min_evidence_count", 3)),
+                "founder_gate_required": True,
+            }
+        except Exception as exc:
+            logger.warning("ACIE governed skill catalog status check failed: %s", exc)
+            return {
+                "available": False,
+                "degraded": True,
+                "proposal_count": 0,
+                "promoted_count": 0,
+                "min_evidence_count": 3,
+                "founder_gate_required": True,
+                "error": type(exc).__name__,
+            }
+
     def defense_status(self) -> dict[str, Any]:
         """Exact v2.0 defense-status contract consumed by the frontend (+ additive phase3_4_engines)."""
         nightly_enabled = self._nightly_enabled()
@@ -518,6 +544,7 @@ class V2DefenseRuntime:
             },
             "phase3_4_engines": self._phase3_4_engines_status(),
             "desktop_perception": self._desktop_perception_status(),
+            "acie": self._acie_status(),
         }
 
     get_status = defense_status

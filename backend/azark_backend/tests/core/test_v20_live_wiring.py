@@ -195,10 +195,12 @@ def test_defense_status_exact_schema_and_dynamic_fields(tmp_path: Path) -> None:
     status = get_v2_defense_status(runtime)
     assert "phase3_4_engines" in status
     assert "desktop_perception" in status
+    assert "acie" in status
+    assert status["acie"]["founder_gate_required"] is True
     assert {
         k: v
         for k, v in status.items()
-        if k not in ("phase3_4_engines", "desktop_perception")
+        if k not in ("phase3_4_engines", "desktop_perception", "acie")
     } == _expected_status(bwrap_available=shutil.which("bwrap") is not None)
 
     dynamic = _runtime(
@@ -257,10 +259,12 @@ def test_v2_defense_status_endpoint_fail_closed_and_exact_schema(_endpoint_env: 
     assert authorized.status_code == 200
     assert "phase3_4_engines" in authorized.json()
     assert "desktop_perception" in authorized.json()
+    assert "acie" in authorized.json()
+    assert authorized.json()["acie"]["founder_gate_required"] is True
     assert {
         k: v
         for k, v in authorized.json().items()
-        if k not in ("phase3_4_engines", "desktop_perception")
+        if k not in ("phase3_4_engines", "desktop_perception", "acie")
     } == _expected_status(
         bwrap_available=shutil.which("bwrap") is not None,
         backend_mode="sqlite",

@@ -44,6 +44,7 @@ from api.v1.hardware_router import router as hardware_router
 from api.v1.memory_router import router as memory_router
 from api.v1.evolution_router import router as evolution_router
 from api.v1.perception_router import router as perception_router
+from api.v1.acie_router import router as acie_router
 from api.v1.system_router import router as system_router
 from api.v1.redesign_router import router as redesign_router
 from api.v1.distillation_router import router as distillation_router
@@ -288,6 +289,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_router)
     app.include_router(evolution_router)
     app.include_router(perception_router)
+    app.include_router(acie_router)
     app.include_router(permissions_router)
     app.include_router(nomad_router)
     app.include_router(tools_router)
