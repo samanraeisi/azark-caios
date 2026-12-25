@@ -12,7 +12,7 @@ and passed during the live smoke run on this host.
 
 | Status | Meaning |
 |---|---|
-| `runtime-verified` | Exercised live and passed in the deployment smoke run (`scripts/verify_linux_deployment_smoke.py --shutdown`, 2026-12-25, all 7 stages PASS) |
+| `runtime-verified` | Exercised live and passed in the deployment smoke run (2026-12-25, 7/7 PASS) and/or the Phase 1 runtime acceptance run (2026-12-26, 7/7 PASS incl. startup/shutdown) — see per-row evidence |
 | `wired` | Integrated into a live request/execution path (router, BFF route, CLI, gateway composition, service unit) and covered by automated tests in CI Run #39, but not exercised live in the smoke run |
 | `implemented` | Production code exists and is unit-tested offline, but is not (yet) on a live path or was not exercised end-to-end |
 | `roadmap-only` | Design/documentation intent only; no complete implementation in the tree |
@@ -54,6 +54,41 @@ Offline backing for the runner itself:
 (report schema, redaction, live-listener and `--unshare-net` fail-closed stages;
 19 cross-platform tests, enforced in `.github/workflows/ci.yml` on both Ubuntu
 and Windows).
+
+## Phase 1 runtime acceptance evidence (2026-12-26)
+
+Command: `./backend/azark_backend/.venv/bin/python scripts/verify_phase1_runtime_acceptance.py --shutdown --json`
+Result: **PASS (exit 0), 7/7 stages** (re-verified live after fixing the
+`PostgresMissionStore` connection-pool leak). Zero mock shortcuts in the
+persistence/claim/container/lease mechanics; all test data deleted in
+`finally` blocks (verified post-run: `docker ps` empty, no temp dirs left).
+
+| Stage | Status | Elapsed | Observed evidence |
+|---|---|---:|---|
+| `stack_startup` | PASS | 5340 ms | `azark up` rc=0; keyed overview 200; Ollama tags 200; Postgres/Qdrant/Neo4j ports open |
+| `nexus_ollama_inference` | PASS | 20403 ms | Gateway `fast_provider` generated via live Ollama (`azark-4b-artemis-textonly:latest`, installed): status `success`, token `PHASE1_OK` present, latency 6433 ms, eval_count 5. Secondary `gateway.submit(...)` also COMPLETED (route D1, provider `airllm_fast_worker`) |
+| `neo4j_qdrant_persistence` | PASS | 1053 ms | Neo4j bi-temporal fact inserted, store closed/reopened, `query_facts()` found it (count 1), scope nodes deleted. Qdrant: isolated collection upserted + searched (count 1), collection deleted |
+| `mission_worker_postgres_restart` | PASS | 132 ms | Production `PostgresMissionStore` (`max_size=5`, no workaround): enqueued in Postgres → pool/worker disconnected cleanly (**`worker_pool_close_ms=3` ms**, `worker_pool_close_timed_out=false`, `worker_killed_pool_closed=true`) → new store+worker reconnected, claimed via `SKIP LOCKED`, executor called **exactly once**, final state COMPLETED (attempts 1), second tick dispatched none, rows deleted, `worker_b_pool_closed=true`, `cleanup_pool_closed=true` |
+| `hardened_docker_sandbox` | PASS | 580 ms | Real `docker create/start/rm` (image `postgres:16-alpine`): `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--read-only`, `--network=none`, non-root user, workspace `:ro` mount; `.env` mount rejected by guard+prepare; marker printed, workspace write blocked, container removed |
+| `gpu_governor_lease` | PASS | 4638 ms | Holder lease seen (`P2_MISSION`); background waiter queued while held, blocked until release, acquired after release; hardware snapshot RAM 7433 MiB, VRAM used 15 MiB, GPU temp 61.06 °C — all within guardrails (3800 MiB / 2560 MiB / 70 °C) |
+| `clean_shutdown` | PASS | 24667 ms | `azark down` rc=0; ports 8000/3000 closed; `docker ps` 0 running AZARK containers |
+
+Production defect resolution note: `PostgresMissionStore._acquire`
+(`core/operator/durable_queue.py`) previously acquired pooled connections
+without releasing them, causing `pool.close()` to hang and exhausting the
+5-connection pool. **Discovered during Phase 1 live acceptance, fixed, and
+re-verified live with clean pool close**: all async query/transaction paths
+now borrow connections via `@asynccontextmanager _use_connection()` (releasing
+on both success and exception, keeping dedicated `LISTEN/NOTIFY` connections
+separate until `stop_listening()`/`disconnect()`). The 50-connection workaround
+was removed from `scripts/verify_phase1_runtime_acceptance.py`, which now
+fails closed unless `worker_pool_close_timed_out is False`; live re-run stage
+time dropped from `45240 ms` (timeouts) to **`132 ms`** (`worker_pool_close_ms=3` ms).
+
+Offline backing: `backend/azark_backend/tests/core/test_phase1_runtime_acceptance.py`
+and `backend/azark_backend/tests/core/test_p1_durable_queue_pool_leak.py`
+(bounded `max_size=2` sequential/concurrent/error/listener pool-leak regression
+tests; enforced in `.github/workflows/ci.yml` required list on Ubuntu and Windows).
 
 ## Topology
 
@@ -101,21 +136,22 @@ this matrix resolves publicly or to an in-tree artifact.
 | 7 | SQLite long-term memory (re-instantiation persistence) | `runtime-verified` | Smoke stage 4 (isolated prefixed record read back after reopen) |
 | 8 | Bubblewrap `ExecutionSandbox` (net/pid isolation, env scrubbing, `.env` masking) | `runtime-verified` | Smoke stage 5 (real `bwrap --unshare-net` blocked live ephemeral host listener `127.0.0.1:37923`, verified reachable pre-sandbox, secret canary scrubbed); `tests/core/test_p4_hardened_sandbox.py` |
 | 9 | WorkspaceMountGuard sensitive-path classification (cross-platform) | `runtime-verified` | Smoke stage 5 (.env blocked, workspace file allowed); Windows regression suites in `test_p4_hardened_sandbox.py` / `test_p4_sandbox_wiring.py` (P0 fix `c7fdcb0`) |
-| 10 | NexusGateway composition (RAHC routing, provider selection) | `wired` | Instantiated by CLI/API paths; overview `ai_core` live in smoke stage 3; submission path not driven in smoke. CI #39 gateway/RAHC suites |
+| 10 | NexusGateway composition (RAHC routing, provider selection) | `runtime-verified` | Phase 1 stage 1: `gateway.submit(...)` COMPLETED (route D1, provider `airllm_fast_worker`) and gateway `fast_provider` generated via live Ollama (6433 ms). Deep-provider routing not exercised |
 | 11 | Autonomous mission runner (test-gated, rollback, branch isolation) | `wired` | Dry-run slice runtime-verified (stage 6); full apply+commit cycle covered by `test_v12_founder_sandbox.py` protected-mission test on Linux/Windows CI |
-| 12 | Durable mission queue / worker process | `wired` | `core/operator/mission_worker.py`; `tests/core/test_24x7_mission_worker.py` (CI #39). Worker process not started in smoke |
-| 13 | UnifiedGPUGovernor (single-flight leases, VRAM guardrails) | `wired` | `tests/core/test_v22_unified_gpu_governor.py`; CLI `azark gpu` telemetry (`test_azark_cli_v4_unified.py`). No lease contention driven live |
+| 12 | Durable mission queue / worker process | `runtime-verified` | Phase 1 stage 3 (132 ms): production `PostgresMissionStore` (`max_size=5`) enqueue → clean disconnect (`worker_pool_close_ms=3` ms, `worker_pool_close_timed_out=false`) → new worker claimed exactly once (executor calls=1, final COMPLETED, attempts=1, second tick none), rows deleted. Pool-leak defect fixed and re-verified live |
+| 13 | UnifiedGPUGovernor (single-flight leases, VRAM guardrails) | `runtime-verified` | Phase 1 stage 5: holder lease seen, P3 waiter queued+blocked while held (3 s), acquired after release; telemetry RAM 7433 MiB / VRAM 15 MiB / 61.06 °C within guardrails. `tests/core/test_v22_unified_gpu_governor.py` |
 | 14 | PolicyGate HITL approvals (pending → decide) | `wired` | `api/v1/permissions_router.py`, CLI `approvals/approve/reject`; `tests/api/test_permissions_e2e_flow.py` (CI #39). Not driven live in smoke |
 | 15 | Frontend UI (Next.js pages/components, `:3000`) | `wired` | Production server answered 200 in smoke stage 1 (`npm run start` unit); visual/UX quality not evaluated by smoke. Frontend CI job green in Run #39 |
-| 16 | Ollama local inference | `wired` | Provider + `:11434` contract coded; host Ollama was **stopped** during smoke (stage 3), so no live inference claim |
-| 17 | AirLLM deep worker (serialized 27B path) | `wired` | Overview reported `ai_core.state=RUNNING`; no deep inference executed in smoke |
+| 16 | Ollama local inference | `runtime-verified` | Phase 1 stage 1: live `POST /api/generate` via gateway provider (`azark-4b-artemis-textonly:latest` installed), token response in 6433 ms (eval_count 5). Earlier deployment smoke found Ollama stopped — host state differs by run |
+| 17 | AirLLM deep worker (serialized 27B path) | `wired` | Phase 1 submit exercised the **fast** AirLLM worker (route D1, COMPLETED); the serialized deep (27B) worker still has no live inference evidence |
 | 18 | External cloud provider (mode-gated) | `wired` | Gated by inference-mode keys; smoke only observed host mode values — no cloud call made |
 | 19 | Colibri Tier-2 provider (`:8088` deep endpoint) | `wired` | Provider implemented and instantiated in gateway composition (`nexus/application/gateway.py`); **no live `:8088` endpoint exercised** — Tier-2 integration remains `wired`-only, not runtime-verified |
-| 20 | Bitemporal memory graph | `wired` | `core/memory/bitemporal*.py`; `tests/core/test_p2_audit_lifespan_bitemporal.py`, `test_p3_bitemporal_memory.py` (CI #39). Not probed live (stage 4 used SQLite LTM) |
-| 21 | Neo4j graph memory | `wired` | Container started by core profile (smoke stage 1); graph data plane not queried in smoke |
-| 22 | Qdrant semantic memory | `wired` | Container started by core profile; vector data plane not queried in smoke |
-| 23 | PostgreSQL / Redis (Compose data services) | `wired` | Started via `azark up` in smoke stage 1; no SQL/Redis probe performed |
-| 24 | Nightly hardened Docker sandbox controller | `wired` | `AutonomousNightlyController` + hardened `docker create` args; `tests/core/test_p4_sandbox_wiring.py`. Docker-daemon container creation not executed in smoke (stage 5 used bwrap) |
+| 20 | Bitemporal memory graph | `runtime-verified` | Phase 1 stage 2 (Neo4j backend): fact inserted, store closed/reopened, `query_facts()` returned it, scope deleted. SQLite/in-memory backends remain offline-tested (`test_p3_bitemporal_*.py`) |
+| 21 | Neo4j graph memory | `runtime-verified` | Phase 1 stage 2 exercised the live Neo4j bi-temporal fact backend (insert/query/delete under isolated scope). The separate `Neo4jGraphMemory` episodic API was not separately probed |
+| 22 | Qdrant semantic memory | `runtime-verified` | Phase 1 stage 2: isolated collection created (dim 8), point upserted, vector search found it (score threshold 0), collection deleted |
+| 23 | PostgreSQL (Compose data service) | `runtime-verified` | Phase 1 stage 3: live enqueue/claim/complete/delete against `azark_missions` via production `PostgresMissionStore` (`max_size=5`, clean close in 3 ms, rows deleted, queue payload restored) |
+| 23b | Redis (Compose data service) | `wired` | Container starts with core profile; no Redis probe performed in either live run |
+| 24 | Nightly hardened Docker sandbox controller | `runtime-verified` | Phase 1 stage 4: real `docker create/start/rm` via controller (read-only rootfs+mount, `--network none`, cap-drop ALL, non-root), `.env` mount rejected, container removed. Image used: `postgres:16-alpine` (local) |
 | 25 | Perception guard (kill-switch, audit chain, sensors) | `wired` | `api/v1/perception_router.py` + BFF routes + CLI; `tests/core/test_p5_perception_*.py` (CI #39). Live sensor capture not probed in smoke |
 | 26 | ACIE skill crystallizer/catalog + signed promotion | `wired` | `api/v1/acie_router.py` + BFF/CLI surfaces; `tests/core/test_p6_acie_*.py` (CI #39). Promotion crypto shares the FounderGate machinery runtime-verified in stage 6, but the ACIE endpoint itself was not driven live |
 | 27 | Distillation pipeline (collector/store/evaluator/registry) | `wired` | Routers + CLI `distillation` status wired to `/training/runs`; `tests/core/test_distillation_*.py`, `test_v20_distillation_4b.py` (CI #39) |
@@ -128,23 +164,20 @@ this matrix resolves publicly or to an in-tree artifact.
 | 34 | WebSocket shell sessions | `wired` | `api/v1/websocket_router.py` + BFF handshake; `tests/api/test_websocket*.py`, `test_ws_*.py` (CI #39). Not driven live in smoke |
 | 35 | Haven mobile prototype (`haven_mobile/`) | `implemented` (Prototype) | `haven_mobile/` contains 54 files (React Native + Android/iOS project scaffolds, `src/core/llm/`, manifest tests); **no approved model entries, bundled model weights, or end-to-end mobile runtime execution** are verified or present yet |
 | 36 | Deployment smoke runner + redacted report | `runtime-verified` | This run: 7/7 PASS (live host-listener + `--unshare-net` proof), exit 0; offline schema/fail-closed tests enforced in CI (`tests/core/test_deployment_smoke_script.py`, 19 tests) |
+| 37 | Phase 1 runtime acceptance runner + redacted report | `runtime-verified` | Phase 1 run 2026-12-26: 7/7 PASS (inference/persistence/worker/docker/GPU live), exit 0; offline tests enforced in CI (`tests/core/test_phase1_runtime_acceptance.py`) |
 
 ## Explicitly not runtime-verified
 
-- **Ollama local inference** — provider wired and `:11434` contract checked,
-  but Ollama was stopped on this host during smoke (stage 3); AirLLM and
-  cloud inference requests were likewise not executed (rows 16–18).
-- **Live Neo4j / Qdrant (and Postgres / Redis) data planes** — containers
-  start with the core profile; no live reads/writes were probed (rows 21–23).
-- **Worker restart recovery** — durable mission queue/worker is wired and
-  tested offline, but the worker process was not started or killed/recovered
-  during the smoke run (row 12).
-- **Hardened Docker Sandbox container execution** — bwrap isolation is
-  runtime-verified against a live host listener; the hardened-Docker nightly
-  path is wired and unit-tested (row 24).
+- **Redis data plane** — container starts with the core profile; no Redis
+  read/write was probed in either live run (row 23b). (Postgres, Neo4j
+  bi-temporal facts, and Qdrant vectors **are** now runtime-verified via
+  Phase 1 stages 2–3, rows 20–23.)
+- **AirLLM deep (27B) worker + cloud inference** — Phase 1 exercised Ollama
+  and the AirLLM **fast** worker (D1); no deep/cloud inference executed
+  (rows 17–18).
 - **Full Cognitive Learning Loop** — perception, ACIE crystallization,
   bitemporal promotion, and nightly evolution are wired/tested offline, but
-  not executed end-to-end as a live closed loop (rows 20, 25–26).
+  not executed end-to-end as a live closed loop (rows 25–26).
 - **Model-weight training / distillation run** — trainer implemented and
   unit-tested; no real weight-training run evidenced (row 28).
 - **Haven mobile runtime & weights** — `haven_mobile/` is an implemented
@@ -165,4 +198,8 @@ this matrix resolves publicly or to an in-tree artifact.
 PYTHONPATH=backend/azark_backend ./backend/azark_backend/.venv/bin/pytest \
   backend/azark_backend/tests/core/test_deployment_smoke_script.py \
   backend/azark_backend/tests/core/test_no_production_mocks.py -q
+
+# Phase 1 runtime acceptance (live Ollama/Neo4j/Qdrant/Postgres/Docker/GPU):
+./backend/azark_backend/.venv/bin/python \
+  scripts/verify_phase1_runtime_acceptance.py --shutdown --json
 ```
