@@ -654,15 +654,33 @@ def wait_for_readiness(
     payload: Dict[str, Any] = {"ready": False, "containers": {}, "backend": False, "frontend": None}
     while True:
         container_states = {name: _docker_container_health(name) for name in containers}
+        backend_endpoint = ""
         ok_gw, _, _ = _probe_http(
             "http://127.0.0.1:8000/health", timeout=1.5, headers=headers
         )
-        if not ok_gw:
+        if ok_gw:
+            backend_endpoint = "/health"
+        else:
             ok_gw, _, _ = _probe_http(
                 "http://127.0.0.1:8000/api/v1/health", timeout=1.5, headers=headers
             )
+            if ok_gw:
+                backend_endpoint = "/api/v1/health"
+        if not ok_gw:
+            ok_gw, gw_code, _ = _probe_http(
+                "http://127.0.0.1:8000/api/v1/overview",
+                timeout=1.5,
+                headers=headers,
+                ok_codes=(200, 401),
+            )
+            if ok_gw and gw_code in (200, 401):
+                backend_endpoint = "/api/v1/overview"
+            else:
+                ok_gw = False
         payload["containers"] = container_states
         payload["backend"] = bool(ok_gw)
+        if backend_endpoint:
+            payload["backend_endpoint"] = backend_endpoint
         if expect_frontend:
             front_ok, _, _ = _probe_http("http://127.0.0.1:3000/", timeout=1.5)
             payload["frontend"] = bool(front_ok)
@@ -679,7 +697,13 @@ def wait_for_readiness(
 def print_readiness_payload(payload: Dict[str, Any]) -> None:
     for name, state in sorted((payload.get("containers") or {}).items()):
         print(f"• {C_BOLD}container {name}:{C_RESET} {state}")
-    print(f"• {C_BOLD}backend http://127.0.0.1:8000/health:{C_RESET} {'ready' if payload.get('backend') else 'not ready'}")
+    endpoint = str(payload.get("backend_endpoint") or "/health")
+    backend_label = (
+        f"http://127.0.0.1:8000 ({endpoint})"
+        if endpoint != "/health"
+        else "http://127.0.0.1:8000/health"
+    )
+    print(f"• {C_BOLD}backend {backend_label}:{C_RESET} {'ready' if payload.get('backend') else 'not ready'}")
     if payload.get("frontend") is not None:
         print(f"• {C_BOLD}frontend http://127.0.0.1:3000:{C_RESET} {'ready' if payload.get('frontend') else 'not ready'}")
 

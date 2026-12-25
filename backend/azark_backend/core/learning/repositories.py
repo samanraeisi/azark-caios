@@ -1,7 +1,7 @@
 import logging
 import uuid
 from typing import Dict, List, Optional
-from core.learning.schemas import LearningArtifact, LearningState
+from core.learning.schemas import LearningArtifact, LearningState, LearningType
 
 logger = logging.getLogger("LearningRepository")
 
@@ -25,6 +25,17 @@ class InMemoryLearningRepository:
     def get_all_active(self) -> List[LearningArtifact]:
         """Fetches all currently ACTIVE knowledge for injection into the Compound Engine."""
         return [a for a in self._storage.values() if a.validation_status == LearningState.ACTIVE]
+
+    async def get_active_knowledge(
+        self, learning_type: Optional[LearningType] = None
+    ) -> List[LearningArtifact]:
+        """Async contract matching PersistentLearningRepository and CompoundEngine."""
+        return [
+            a
+            for a in self._storage.values()
+            if a.validation_status == LearningState.ACTIVE
+            and (learning_type is None or a.type == learning_type)
+        ]
         
     def get_by_type(self, artifact_type: str) -> List[LearningArtifact]:
         """Fetches artifacts by their classification type."""
