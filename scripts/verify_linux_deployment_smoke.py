@@ -43,6 +43,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -668,6 +669,71 @@ def stage_memory_persistence(ctx: SmokeContext) -> StageResult:
 # ---------------------------------------------------------------------------
 
 
+class _LocalProbeListener:
+    """Ephemeral 127.0.0.1:0 TCP listener for proving real bwrap --unshare-net isolation."""
+
+    def __init__(self) -> None:
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name != "nt":
+            self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(16)
+        self._sock.settimeout(0.2)
+        self.host = "127.0.0.1"
+        self.port = int(self._sock.getsockname()[1])
+        self._stop = threading.Event()
+        self._thread = threading.Thread(
+            target=self._serve, name="azark-smoke-tcp-probe", daemon=True
+        )
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _addr = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                conn.sendall(b"AZARK_HOST_LISTENER\n")
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def start(self) -> "_LocalProbeListener":
+        self._thread.start()
+        return self
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=1.0)
+
+    def __enter__(self) -> "_LocalProbeListener":
+        return self.start()
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        self.close()
+
+
+def probe_tcp_host_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
+    """Pre-sandbox control check: confirm the host can reach its live listener."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            banner = sock.recv(64)
+            return b"AZARK_HOST_LISTENER" in banner
+    except OSError:
+        return False
+
+
 @_timed(STAGE_SANDBOX)
 def stage_sandbox_isolation(ctx: SmokeContext) -> StageResult:
     ctx.ensure_backend_path()
@@ -692,46 +758,124 @@ def stage_sandbox_isolation(ctx: SmokeContext) -> StageResult:
         guard_blocked = True
 
     python_bin = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
-    probe_code = (
-        "import socket; print('AZARK_SMOKE_OK');"
-        "s=socket.socket(); s.settimeout(2);"
-        "print('NET_BLOCKED' if s.connect_ex(('127.0.0.1', 9)) != 0 else 'NET_OPEN')"
-    )
-    sandbox = ExecutionSandbox(
-        ws, environ={"AZARK_SMOKE_SECRET": "smoke-value", "SMOKE_SAFE": "1"}
-    )
-    command = sandbox.build_command([python_bin, "-c", probe_code])
-    metadata = sandbox.last_command_metadata or {}
-    scrubbed_env = sandbox.build_environment()
-    res = run_process(
-        list(command), timeout=30.0, cwd=str(ws), env=scrubbed_env
-    )
+    with _LocalProbeListener() as listener:
+        # Step A: pre-sandbox control check from host process outside bwrap.
+        host_listener_reachable = bool(
+            probe_tcp_host_reachable(listener.host, listener.port, timeout=1.0)
+        )
+        if not host_listener_reachable:
+            evidence = {
+                "guard_allowed_workspace_file": bool(guard_allowed),
+                "guard_blocked_env": bool(guard_blocked),
+                "sensitive_path_blocked": bool(guard_blocked),
+                "bwrap_used": False,
+                "bwrap_executed": False,
+                "network_isolated": False,
+                "unshare_net_flag": False,
+                "unshare_net_present": False,
+                "host_listener_port": listener.port,
+                "host_listener_reachable": False,
+                "secret_env_scrubbed": False,
+                "run_returncode": None,
+                "marker_seen": False,
+                "network_probe_blocked": False,
+            }
+            return StageResult(
+                STAGE_SANDBOX,
+                FAIL,
+                0,
+                evidence,
+                "pre-sandbox control check failed: live host TCP listener unreachable",
+            )
+
+        # Step B: probe live host listener + secret canary from inside real bwrap.
+        probe_code = (
+            "import os, socket; print('AZARK_SMOKE_OK');"
+            "print('SECRET_LEAKED' if 'AZARK_SMOKE_SECRET' in os.environ else 'SECRET_SCRUBBED');"
+            "s=socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.settimeout(2);"
+            f"rc=s.connect_ex(('127.0.0.1', {listener.port})); s.close();"
+            "print('NET_BLOCKED' if rc != 0 else 'NET_OPEN')"
+        )
+        sandbox = ExecutionSandbox(
+            ws, environ={"AZARK_SMOKE_SECRET": "smoke-value", "SMOKE_SAFE": "1"}
+        )
+        command = list(sandbox.build_command([python_bin, "-c", probe_code]))
+        metadata = sandbox.last_command_metadata or {}
+        scrubbed_env = sandbox.build_environment()
+        bwrap_in_argv = bool(command) and Path(str(command[0])).name.lower() in {
+            "bwrap",
+            "bwrap.exe",
+        }
+        unshare_net_present = "--unshare-net" in command
+        secret_env_present_before = "AZARK_SMOKE_SECRET" not in scrubbed_env
+
+        if not bwrap_in_argv:
+            evidence = {
+                "guard_allowed_workspace_file": bool(guard_allowed),
+                "guard_blocked_env": bool(guard_blocked),
+                "sensitive_path_blocked": bool(guard_blocked),
+                "bwrap_used": False,
+                "bwrap_executed": False,
+                "network_isolated": bool(metadata.get("network_isolated")),
+                "unshare_net_flag": unshare_net_present,
+                "unshare_net_present": unshare_net_present,
+                "host_listener_port": listener.port,
+                "host_listener_reachable": True,
+                "secret_env_scrubbed": secret_env_present_before,
+                "run_returncode": None,
+                "marker_seen": False,
+                "network_probe_blocked": False,
+            }
+            return StageResult(
+                STAGE_SANDBOX,
+                FAIL,
+                0,
+                evidence,
+                "hardened sandbox did not execute via bubblewrap",
+            )
+
+        res = run_process(command, timeout=30.0, cwd=str(ws), env=scrubbed_env)
+
     stdout = getattr(res, "stdout", "") or ""
+    returncode = int(getattr(res, "returncode", 1))
+    marker_seen = "AZARK_SMOKE_OK" in stdout
+    net_blocked = "NET_BLOCKED" in stdout and "NET_OPEN" not in stdout
+    secret_scrubbed = secret_env_present_before and "SECRET_LEAKED" not in stdout
+    bwrap_executed = bool(bwrap_in_argv and returncode == 0 and marker_seen)
     evidence = {
         "guard_allowed_workspace_file": bool(guard_allowed),
         "guard_blocked_env": bool(guard_blocked),
-        "bwrap_used": bool(command) and str(command[0]).endswith("bwrap"),
+        "sensitive_path_blocked": bool(guard_blocked),
+        "bwrap_used": bool(bwrap_in_argv),
+        "bwrap_executed": bool(bwrap_executed),
         "network_isolated": bool(metadata.get("network_isolated")),
-        "unshare_net_flag": "--unshare-net" in command,
-        "secret_env_scrubbed": "AZARK_SMOKE_SECRET" not in scrubbed_env,
-        "run_returncode": int(getattr(res, "returncode", 1)),
-        "marker_seen": "AZARK_SMOKE_OK" in stdout,
-        "network_probe_blocked": "NET_BLOCKED" in stdout,
+        "unshare_net_flag": bool(unshare_net_present),
+        "unshare_net_present": bool(unshare_net_present),
+        "host_listener_port": listener.port,
+        "host_listener_reachable": bool(host_listener_reachable),
+        "secret_env_scrubbed": bool(secret_scrubbed),
+        "run_returncode": returncode,
+        "marker_seen": bool(marker_seen),
+        "network_probe_blocked": bool(net_blocked),
     }
+    # Step C: strict fail-closed PASS condition.
     ok = (
-        evidence["guard_allowed_workspace_file"]
-        and evidence["guard_blocked_env"]
-        and evidence["marker_seen"]
+        evidence["guard_allowed_workspace_file"] is True
+        and evidence["sensitive_path_blocked"] is True
+        and evidence["bwrap_executed"] is True
+        and evidence["unshare_net_present"] is True
+        and evidence["host_listener_reachable"] is True
+        and evidence["network_probe_blocked"] is True
+        and evidence["secret_env_scrubbed"] is True
+        and evidence["marker_seen"] is True
         and evidence["run_returncode"] == 0
-        and evidence["secret_env_scrubbed"]
-        and (evidence["network_isolated"] or not evidence["bwrap_used"])
     )
     return StageResult(
         STAGE_SANDBOX,
         PASS if ok else FAIL,
         0,
         evidence,
-        None if ok else "hardened sandbox probe failed",
+        None if ok else "hardened sandbox isolation probe failed",
     )
 
 
