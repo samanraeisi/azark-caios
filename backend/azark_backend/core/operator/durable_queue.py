@@ -37,9 +37,10 @@ import logging
 import os
 import re
 from abc import ABC, abstractmethod
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -510,33 +511,40 @@ class PostgresMissionStore(DurableMissionStore):
             return True
         except Exception as exc:
             logger.warning("Could not connect to PostgreSQL mission store: %s", exc)
+            pool = self.pool
             self.pool = None
+            if pool is not None:
+                try:
+                    await pool.close()
+                except Exception:
+                    pass
             return False
 
     async def disconnect(self) -> None:
         await self.stop_listening()
         if self.pool is not None:
-            await self.pool.close()
+            pool = self.pool
             self.pool = None
+            await pool.close()
 
     async def ensure_schema(self, conn: Any = None) -> None:
-        conn = await self._acquire(conn)
-        await self._await(conn.execute(SCHEMA_SQL))
+        async with self._use_connection(conn) as resolved:
+            await self._await(resolved.execute(SCHEMA_SQL))
 
     # -- whole-queue state (async) ----------------------------------------------
 
     async def load_state_async(self, state_model: Any = None, conn: Any = None) -> Any:
         model = self._resolve_state_model(state_model)
-        conn = await self._acquire(conn)
-        queue_row = await self._fetchrow(conn, QUEUE_STATE_SELECT_SQL)
-        queue_payload: Dict[str, Any] = _row_payload(_row_get(queue_row, "payload")) if queue_row else {}
-        task_rows = await self._fetch(conn, MISSION_SELECT_ALL_SQL) or []
-        tasks = []
-        for row in task_rows:
-            payload = _row_payload(_row_get(row, "record_payload"))
-            if payload:
-                tasks.append(self._task_from_payload(payload))
-        checkpoint_rows = await self._fetch(conn, CHECKPOINT_SELECT_ALL_SQL) or []
+        async with self._use_connection(conn) as resolved:
+            queue_row = await self._fetchrow(resolved, QUEUE_STATE_SELECT_SQL)
+            queue_payload: Dict[str, Any] = _row_payload(_row_get(queue_row, "payload")) if queue_row else {}
+            task_rows = await self._fetch(resolved, MISSION_SELECT_ALL_SQL) or []
+            tasks = []
+            for row in task_rows:
+                payload = _row_payload(_row_get(row, "record_payload"))
+                if payload:
+                    tasks.append(self._task_from_payload(payload))
+            checkpoint_rows = await self._fetch(resolved, CHECKPOINT_SELECT_ALL_SQL) or []
         self._overlay_checkpoints(tasks, checkpoint_rows)
         return model(
             paused=bool(queue_payload.get("paused", False)),
@@ -548,22 +556,22 @@ class PostgresMissionStore(DurableMissionStore):
         )
 
     async def save_state_async(self, state: Any, conn: Any = None, *, notify: bool = True) -> None:
-        conn = await self._acquire(conn)
-        await self._await(conn.execute(SCHEMA_SQL))
-        queue_payload = {
-            "paused": state.paused,
-            "heartbeat_at": state.heartbeat_at,
-            "last_observer_tick_at": state.last_observer_tick_at,
-            "observer_cycles": state.observer_cycles,
-            "last_observer_error": state.last_observer_error,
-        }
-        await self._await(conn.execute(QUEUE_STATE_UPSERT_SQL, _canonical_json(queue_payload)))
-        for task in state.tasks:
-            await self._upsert_task(conn, task)
-            for checkpoint in getattr(task, "checkpoints", []) or []:
-                await self._upsert_checkpoint_row(conn, task.id, checkpoint)
-        if notify:
-            await self.notify_mission_event(conn, payload="saved")
+        async with self._use_connection(conn) as resolved:
+            await self._await(resolved.execute(SCHEMA_SQL))
+            queue_payload = {
+                "paused": state.paused,
+                "heartbeat_at": state.heartbeat_at,
+                "last_observer_tick_at": state.last_observer_tick_at,
+                "observer_cycles": state.observer_cycles,
+                "last_observer_error": state.last_observer_error,
+            }
+            await self._await(resolved.execute(QUEUE_STATE_UPSERT_SQL, _canonical_json(queue_payload)))
+            for task in state.tasks:
+                await self._upsert_task(resolved, task)
+                for checkpoint in getattr(task, "checkpoints", []) or []:
+                    await self._upsert_checkpoint_row(resolved, task.id, checkpoint)
+            if notify:
+                await self.notify_mission_event(resolved, payload="saved")
 
     async def upsert_mission(self, conn: Any, task: Any) -> None:
         await self._upsert_task(conn, task)
@@ -619,8 +627,8 @@ class PostgresMissionStore(DurableMissionStore):
         conn: Any = None,
     ) -> StepCheckpoint:
         checkpoint = make_checkpoint(step_id, status, result=result, result_hash=result_hash, error=error)
-        resolved = await self._acquire(conn)
-        await self._upsert_checkpoint_row(resolved, task_id, checkpoint)
+        async with self._use_connection(conn) as resolved:
+            await self._upsert_checkpoint_row(resolved, task_id, checkpoint)
         return checkpoint
 
     async def load_checkpoints(self, conn: Any, task_id: str) -> List[StepCheckpoint]:
@@ -656,8 +664,8 @@ class PostgresMissionStore(DurableMissionStore):
         ``RUNNING`` happen inside one CTE + UPDATE ... RETURNING statement,
         so concurrent workers can never double-claim a mission.
         """
-        resolved = await self._acquire(conn)
-        row = await self._fetchrow(resolved, CLAIM_NEXT_TASK_SQL, "RUNNING")
+        async with self._use_connection(conn) as resolved:
+            row = await self._fetchrow(resolved, CLAIM_NEXT_TASK_SQL, "RUNNING")
         if not row:
             return None
         task_id = str(_row_get(row, "task_id") or "")
@@ -710,15 +718,24 @@ class PostgresMissionStore(DurableMissionStore):
         then falls back to the slow safety poll). Works with asyncpg
         listeners (``add_listener``) and plain/mock connections.
         """
-        resolved = await self._acquire(conn)
-        await self._await(resolved.execute(build_listen_sql()))
-        self._wakeup_event = asyncio.Event()
-        await self._register_listener(resolved, handler)
-        try:
-            await asyncio.wait_for(self._wakeup_event.wait(), timeout=self._resolve_timeout(timeout))
-            return True
-        except asyncio.TimeoutError:
-            return False
+        owns_listener = conn is None and self._connection is None
+        async with self._use_connection(conn) as resolved:
+            await self._await(resolved.execute(build_listen_sql()))
+            self._wakeup_event = asyncio.Event()
+            await self._register_listener(resolved, handler)
+            try:
+                await asyncio.wait_for(
+                    self._wakeup_event.wait(), timeout=self._resolve_timeout(timeout)
+                )
+                return True
+            except asyncio.TimeoutError:
+                return False
+            finally:
+                if owns_listener:
+                    try:
+                        await self._await(resolved.execute(build_unlisten_sql()))
+                    except Exception:
+                        pass
 
     async def start_listening(self, handler: Optional[Callable[[str, Any], Any]] = None) -> bool:
         """Attach a dedicated pooled connection and LISTEN (best effort).
@@ -806,27 +823,52 @@ class PostgresMissionStore(DurableMissionStore):
     async def notify_mission_event(
         self, conn: Any = None, task_id: str = "", payload: str = ""
     ) -> bool:
-        try:
-            resolved = await self._acquire(conn)
-        except RuntimeError:
+        if conn is None and self._connection is None and self.pool is None:
             return False
         body = payload or _canonical_json({"task_id": task_id, "at": _utc_now_iso()})
-        await self._await(resolved.execute(NOTIFY_SQL, MISSION_EVENTS_CHANNEL, body))
+        async with self._use_connection(conn) as resolved:
+            await self._await(resolved.execute(NOTIFY_SQL, MISSION_EVENTS_CHANNEL, body))
         return True
 
     # -- internal helpers -------------------------------------------------------------
 
-    async def _acquire(self, conn: Any = None) -> Any:
+    @asynccontextmanager
+    async def _use_connection(self, conn: Any = None) -> AsyncIterator[Any]:
+        """Borrow a caller/dedicated connection or acquire-and-release from the pool.
+
+        Guarantees pooled connections are returned on both success and
+        exceptions, while never releasing a caller-supplied or dedicated
+        listener connection.
+        """
         if conn is not None:
-            return conn
+            yield conn
+            return
         if self._connection is not None:
-            return self._connection
-        if self.pool is not None:
-            return await self.pool.acquire()
-        raise RuntimeError(
-            "PostgresMissionStore has no connection: pass conn, inject a pool, "
-            "or call connect() with AZARK_DURABLE_STORE=postgres + DATABASE_URL."
-        )
+            yield self._connection
+            return
+        if self.pool is None:
+            raise RuntimeError(
+                "PostgresMissionStore has no connection: pass conn, inject a pool, "
+                "or call connect() with AZARK_DURABLE_STORE=postgres + DATABASE_URL."
+            )
+        acquire = self.pool.acquire()
+        if hasattr(acquire, "__aenter__") and hasattr(acquire, "__aexit__"):
+            async with acquire as acquired:
+                yield acquired
+            return
+        acquired = await self._await(acquire)
+        try:
+            yield acquired
+        finally:
+            release = getattr(self.pool, "release", None)
+            if callable(release):
+                try:
+                    await self._await(release(acquired))
+                except Exception:
+                    logger.warning(
+                        "Failed to release PostgreSQL pooled connection.",
+                        exc_info=True,
+                    )
 
     @staticmethod
     async def _await(value: Any) -> Any:
