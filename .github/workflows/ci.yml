@@ -72,6 +72,7 @@ jobs:
               "backend/azark_backend/tests/core/test_p1_audit_memory_sandbox.py",
               "backend/azark_backend/tests/core/test_p2_audit_ci_coverage.py",
               "backend/azark_backend/tests/core/test_phase2_learning_loop.py",
+              "backend/azark_backend/tests/core/test_phase3_model_evolution.py",
               "backend/azark_backend/tests/core/test_p3_bitemporal_memory.py",
               "backend/azark_backend/tests/core/test_p3_bitemporal_wiring.py",
               "backend/azark_backend/tests/core/test_p3_nightly_evolution.py",

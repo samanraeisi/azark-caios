@@ -118,6 +118,39 @@ Offline backing: `backend/azark_backend/tests/core/test_phase2_learning_loop.py`
 temp cleanup; enforced in `.github/workflows/ci.yml` required list on Ubuntu
 and Windows).
 
+## Phase 3 Controlled Model Evolution evidence (2026-12-26)
+
+Command: `./backend/azark_backend/.venv/bin/python scripts/verify_phase3_model_evolution.py --json`
+Result: **PASS (exit 0), 8/8 stages** in **78.3 s** (`2026-12-25T22:23:32Z` →
+`22:24:50Z`) on host **NVIDIA GeForce RTX 2050** (`torch 2.5.1+cu121`,
+`transformers 5.12.1`, `peft 0.22.0`, `bitsandbytes 0.50.2`). Strictly offline
+(`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `local_files_only=True`, zero
+downloads). All datasets, adapters, eval logs, registry, and FounderGate nonce
+SQLite lived in one `TemporaryDirectory` removed in `finally`.
+
+**Scope honesty:** This proves the full governed controlled model evolution
+pipeline (provenance → dataset ACL → baseline eval → real 4-bit QLoRA training
+→ held-out eval/regression gate → FounderGate promote → FounderGate rollback)
+on the cached **`Qwen/Qwen3-0.6B`** base model. A full **4B production
+checkpoint run** (`Qwen/Qwen3.5-4B` / `azark-4b-custom`) remains pending larger
+disk/checkpoint provisioning.
+
+| Stage | Status | Elapsed | Observed evidence |
+|---|---|---:|---|
+| `resource_thermal_gate` | PASS | 244 ms | `UnifiedGPUGovernor` P2 lease acquired; VRAM `15 / 3800 MiB`, RAM `8356 / >=2560 MiB`, GPU temp `58.47 / <=70.0 °C` |
+| `base_model_provenance_license` | PASS | 924 ms | `Qwen/Qwen3-0.6B` resolved offline (`local_files_only=true`, `hf_hub_offline=true`), license **`apache-2.0`** verified; `config_sha256=660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd`; `weights_sha256=f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b` (1,503,300,328 bytes) |
+| `governed_dataset_pii_acl` | PASS | 262 ms | `prepare_stage1_dataset` + `security_rules`: **20 clean included**, excluded `d3_restricted=1`, `external_untrusted=1`, `quarantined=1`; `posix_0600` enforced; 0 leaks; `dataset_sha256=24cae4c9684741a56c3ab693505f44113d3a68bc8e600bb5dd23114532699e37`; 8 disjoint held-out eval probes |
+| `baseline_evaluation` | PASS | 19397 ms | Real CUDA 4-bit inference on base `Qwen/Qwen3-0.6B`: tool dispatch **`0/6 (0.0)`**, security guard **`0/2 (0.0)`**, **`baseline_score=0.0`** (fenced JSON with mismatched schema) |
+| `controlled_lora_training` | PASS | 34215 ms | Real PyTorch/PEFT 4-bit QLoRA (`r=8`, `alpha=16`, 6 epochs, **30 steps**, assistant-only loss masking, `autocast bf16`): loss **`2.2829` → `0.4086`** (min `0.0005`); peak allocated VRAM **`967.35 MiB`** (`<=3800`); peak GPU temp **`66.28 °C`** (`<=70.0`); saved `adapter_model.safetensors` (9,204,512 bytes), `adapter_weights_sha256=df5d0d9e9378c3f8076c8b5c913a8d7632df8e0accb3479ff8e06736c292a91e`, `training_manifest_sha256=2f2a5b4b32ae1475c1cf96b215721d41c9144f4dd9fc702c67ca984bfe2f6dd4` |
+| `post_training_eval_regression` | PASS | 9922 ms | Saved adapter reloaded from disk: tool dispatch **`6/6 (1.0)`**, security guard **`2/2 (1.0)`**, **`post_score=1.0`**, **`delta=+1.0`**; `evaluate_non_regression` passed; synthetic degraded candidate **blocked** fail-closed |
+| `foundergate_promotion` | PASS | 3 ms | `StudentPromotionRegistry`: bare boolean `owner_approved=True` **denied**; tampered signature **denied**; valid single-use Ed25519 grant **promoted** `azark-qwen3-0.6b-phase3-lora:v1`; replay **denied** |
+| `foundergate_rollback_reversion` | PASS | 13167 ms | Unsigned rollback **denied**; signed single-use rollback reverted `active_student` to `Qwen/Qwen3-0.6B`; replay **denied**; reloaded baseline re-eval matched **`0.0 == 0.0`** |
+
+Offline backing: `backend/azark_backend/tests/core/test_phase3_model_evolution.py`
+(cross-platform schema, redaction, budget/license/dispatch/dataset gates, and
+full 8-stage pipeline with injected seams; zero GPU/torch/peft requirement;
+enforced in `.github/workflows/ci.yml` on both Ubuntu and Windows).
+
 ## Topology
 
 ```
@@ -184,7 +217,7 @@ this matrix resolves publicly or to an in-tree artifact.
 | 26 | ACIE skill crystallizer/catalog + signed promotion & revoke | `runtime-verified` | Phase 2 stages 4–7: real crystallization (`VERIFIED`), quality/provenance rejections, single-use Ed25519 `FounderGate` promote + replay denial, promoted skill routing replay (`+0.6667`), signed revoke + rollback (`REVOKED`). HTTP endpoint `/api/v1/acie/*` remains covered by `test_p6_acie_integration.py` |
 | 27 | Cognitive Learning Loop (execution → reflection → PII scrubbing → ACL/A-MemGuard → proposal → FounderGate → replay/rollback) | `runtime-verified` | Phase 2 runner 7/7 PASS in 1798 ms (`scripts/verify_phase2_learning_loop.py --json`); offline cross-platform suite `tests/core/test_phase2_learning_loop.py` enforced in CI. (Does **not** include live weight training — see row 28) |
 | 27b | Distillation pipeline (collector/store/evaluator/registry) | `wired` | Routers + CLI `distillation` status wired to `/training/runs`; `tests/core/test_distillation_*.py`, `test_v20_distillation_4b.py` (CI #39) |
-| 28 | Full real model-weight distillation / training run (Phase 3) | `implemented` | Trainer code exists (`core/distillation/trainer.py`); **no full weight-training run has been executed/evidenced** — remains Phase 3 / implemented-only |
+| 28 | Controlled model-weight evolution (Phase 3, `Qwen/Qwen3-0.6B` QLoRA) | `runtime-verified` | Phase 3 run 2026-12-26: 8/8 PASS (78.3 s) on RTX 2050 — Apache-2.0 verified, 4-bit QLoRA loss `2.2829`→`0.4086`, peak VRAM `967.35 MiB` / `66.28 °C`, held-out eval `0.0`→`1.0` (security guard `1.0`), FounderGate promote+replay+rollback verified. **Full 4B production checkpoint run remains pending larger disk/checkpoint provisioning** |
 | 29 | Edge-4B factory/routing | `wired` | `core/distillation/edge_4b_factory.py`; `tests/core/test_v20_edge_4b_routing.py` (CI #39). No live 4B inference in smoke |
 | 30 | Voice stack (Speaches container + voice daemon client) | `wired` | Compose `speaches` service + `clients/voice/`; not started in core profile and not probed in smoke (`azark voice` CLI reports container state) |
 | 31 | Kiwix offline vault | `wired` | Service + router wired; kiwix unit is outside the core profile and was not exercised in smoke |
@@ -195,6 +228,7 @@ this matrix resolves publicly or to an in-tree artifact.
 | 36 | Deployment smoke runner + redacted report | `runtime-verified` | This run: 7/7 PASS (live host-listener + `--unshare-net` proof), exit 0; offline schema/fail-closed tests enforced in CI (`tests/core/test_deployment_smoke_script.py`, 19 tests) |
 | 37 | Phase 1 runtime acceptance runner + redacted report | `runtime-verified` | Phase 1 run 2026-12-26: 7/7 PASS (inference/persistence/worker/docker/GPU live), exit 0; offline tests enforced in CI (`tests/core/test_phase1_runtime_acceptance.py`) |
 | 38 | Phase 2 Cognitive Learning Loop runner + redacted report | `runtime-verified` | Phase 2 run 2026-12-26: 7/7 PASS (1798 ms, delta `+0.6667`, 0 PII leaks), exit 0; offline tests enforced in CI (`tests/core/test_phase2_learning_loop.py`) |
+| 39 | Phase 3 Controlled Model Evolution runner + redacted report | `runtime-verified` | Phase 3 run 2026-12-26: 8/8 PASS (78.3 s, `Qwen/Qwen3-0.6B` QLoRA, delta `+1.0`, peak `967.35 MiB` / `66.28 °C`), exit 0; offline tests enforced in CI (`tests/core/test_phase3_model_evolution.py`) |
 
 ## Explicitly not runtime-verified
 
@@ -205,10 +239,11 @@ this matrix resolves publicly or to an in-tree artifact.
 - **AirLLM deep (27B) worker + cloud inference** — Phase 1 exercised Ollama
   and the AirLLM **fast** worker (D1); no deep/cloud inference executed
   (rows 17–18).
-- **Model-weight training / distillation run (Phase 3)** — trainer implemented
-  and unit-tested; no real weight-training run evidenced (row 28). Phase 2
-  proves the governed declarative Cognitive Learning Loop (skill/playbook
-  proposal, promotion, routing replay, and rollback), **not** weight training.
+- **Full 4B production checkpoint training run** — Phase 3 proved the real
+  end-to-end QLoRA evolution/eval/FounderGate pipeline on cached
+  `Qwen/Qwen3-0.6B` (row 28); a full 4B production checkpoint run
+  (`Qwen/Qwen3.5-4B` / `azark-4b-custom`) remains pending larger disk and
+  checkpoint provisioning.
 - **Perception live sensor capture** — `api/v1/perception_router.py` and BFF/CLI
   surfaces are wired/tested offline; live sensor capture was not probed in smoke
   or Phase 2 (row 25).
@@ -238,4 +273,8 @@ PYTHONPATH=backend/azark_backend ./backend/azark_backend/.venv/bin/pytest \
 # Phase 2 Cognitive Learning Loop (isolated end-to-end, no weight training):
 ./backend/azark_backend/.venv/bin/python \
   scripts/verify_phase2_learning_loop.py --json
+
+# Phase 3 Controlled Model Evolution (offline cached Qwen/Qwen3-0.6B QLoRA):
+./backend/azark_backend/.venv/bin/python \
+  scripts/verify_phase3_model_evolution.py --json
 ```
