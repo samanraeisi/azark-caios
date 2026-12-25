@@ -90,6 +90,34 @@ and `backend/azark_backend/tests/core/test_p1_durable_queue_pool_leak.py`
 (bounded `max_size=2` sequential/concurrent/error/listener pool-leak regression
 tests; enforced in `.github/workflows/ci.yml` required list on Ubuntu and Windows).
 
+## Phase 2 Cognitive Learning Loop evidence (2026-12-26)
+
+Command: `./backend/azark_backend/.venv/bin/python scripts/verify_phase2_learning_loop.py --json`
+Result: **PASS (exit 0), 7/7 stages** in **1798 ms** (`2026-12-25T22:00:56Z` →
+`22:00:58Z`). All state (temp workspace, pytest logs, learning artifact store,
+trajectory JSONL, bi-temporal SQLite, FounderGate nonce SQLite, draft
+quarantine, and active skill catalog) ran inside one temporary directory removed
+in `finally`. **Does not claim Phase 3 model-weight training.**
+
+| Stage | Status | Elapsed | Observed evidence |
+|---|---|---:|---|
+| `task_execution` | PASS | 1096 ms | Real cache-free `pytest` against isolated target: baseline rc=1 (**1 passed / 2 failed**, score `0.3333`); 3 verified runs all green (**3/3 passed**, score `1.0`, observed delta `+0.6667`) |
+| `outcome_reflection` | PASS | 84 ms | `core/learning/ci_feedback.py` recorded `ANTI_PATTERN` + linked `SUCCESS_PATTERN` (`fixed_failure_id`, both `PENDING_VALIDATION`) and reloaded from `PersistentLearningRepository` (count 2); `StructuredReflection` produced recommendation |
+| `trajectory_memory_pii` | PASS | 54 ms | `TrajectorySegmenter` + `ExperienceConsolidator` scrubbed EN/FA PII & secret canaries (**6 redactions, 0 leaks**, classes `EMAIL`, `IRANIAN_BANKING`, `NATIONAL_ID`, `PHONE`, `PII`, `SECRET`); poisoned trajectory quarantined (3 verified / 4 total); `MemoryWriteGate` blocked secret+injection; `BiTemporalGraphStore` SQLite persisted across reopen; `RetrievalACL` + `A-MemGuard` admitted 3 (`consensus_score=1.0`), quarantined poison, blocked over-ceiling `top_k` |
+| `quality_provenance_gate` | PASS | 0 ms | `SkillCrystallizer` + `IndependentSkillVerifier` (`min_evidence=3`, `min_quality=0.75`, `min_improvement=0.05`) rejected insufficient evidence, low quality, untrusted, quarantined, cross-scope, forbidden exec, and marginal improvement; valid evidence passed (`VERIFIED`, score `1.0`) |
+| `skill_playbook_proposal` | PASS | 7 ms | `GovernedSkillCatalog` produced `VERIFIED` proposal (`promoted_count=0`); `CompoundEngine` produced quarantined `SKILL.md` draft (`PENDING_OWNER_APPROVAL`, `is_active=false`); `SkillRegistry`/`SkillRouter` routed **0** skills pre-approval |
+| `owner_review_foundergate` | PASS | 3 ms | Bare boolean `owner_approved=True` **denied**; tampered signature **denied**; valid single-use Ed25519 `FounderGate` grant **promoted** (`PROMOTED`, `promoted_count=1`); replay of consumed grant **denied**; paired draft installed (`APPROVED`) only after promotion |
+| `evaluation_replay_rollback` | PASS | 549 ms | Post-promotion replay routed promoted skill (`ci_fix_test_config_loader_py_test_none_input_ret`) via `SkillRegistry` + `SkillRouter` + `compile_meta_skill` (`0.3333` → `1.0`, **delta `+0.6667`** >= `0.05`). Unsigned revoke **denied**; signed single-use revoke transitioned to `REVOKED` (`promoted_count=0`, `revoked_count=1`); revoke replay **denied**; post-revoke routing **0** skills; target reverted cleanly (`0.3333` == baseline) |
+
+Read-only discovery notes (non-blocking legacy wiring issues observed, left untouched outside this loop):
+- `core/learning/resolution.py:6` imports `core.learning.repository` instead of `core.learning.repositories`.
+- `core/learning/repositories.py` (`InMemoryLearningRepository`) does not implement `async get_active_knowledge(learning_type)` expected by `CompoundEngine`; `PersistentLearningRepository` (`core/learning/ci_feedback.py`) implements it and is what Phase 2 exercises end-to-end.
+
+Offline backing: `backend/azark_backend/tests/core/test_phase2_learning_loop.py`
+(cross-platform schema, bilingual canary redaction, fail-closed full loop, and
+temp cleanup; enforced in `.github/workflows/ci.yml` required list on Ubuntu
+and Windows).
+
 ## Topology
 
 ```
@@ -153,9 +181,10 @@ this matrix resolves publicly or to an in-tree artifact.
 | 23b | Redis (Compose data service) | `wired` | Container starts with core profile; no Redis probe performed in either live run |
 | 24 | Nightly hardened Docker sandbox controller | `runtime-verified` | Phase 1 stage 4: real `docker create/start/rm` via controller (read-only rootfs+mount, `--network none`, cap-drop ALL, non-root), `.env` mount rejected, container removed. Image used: `postgres:16-alpine` (local) |
 | 25 | Perception guard (kill-switch, audit chain, sensors) | `wired` | `api/v1/perception_router.py` + BFF routes + CLI; `tests/core/test_p5_perception_*.py` (CI #39). Live sensor capture not probed in smoke |
-| 26 | ACIE skill crystallizer/catalog + signed promotion | `wired` | `api/v1/acie_router.py` + BFF/CLI surfaces; `tests/core/test_p6_acie_*.py` (CI #39). Promotion crypto shares the FounderGate machinery runtime-verified in stage 6, but the ACIE endpoint itself was not driven live |
-| 27 | Distillation pipeline (collector/store/evaluator/registry) | `wired` | Routers + CLI `distillation` status wired to `/training/runs`; `tests/core/test_distillation_*.py`, `test_v20_distillation_4b.py` (CI #39) |
-| 28 | Full real model-weight distillation training run | `implemented` | Trainer code exists (`core/distillation/trainer.py`); **no full training run has been executed/evidenced** — remains implemented-only |
+| 26 | ACIE skill crystallizer/catalog + signed promotion & revoke | `runtime-verified` | Phase 2 stages 4–7: real crystallization (`VERIFIED`), quality/provenance rejections, single-use Ed25519 `FounderGate` promote + replay denial, promoted skill routing replay (`+0.6667`), signed revoke + rollback (`REVOKED`). HTTP endpoint `/api/v1/acie/*` remains covered by `test_p6_acie_integration.py` |
+| 27 | Cognitive Learning Loop (execution → reflection → PII scrubbing → ACL/A-MemGuard → proposal → FounderGate → replay/rollback) | `runtime-verified` | Phase 2 runner 7/7 PASS in 1798 ms (`scripts/verify_phase2_learning_loop.py --json`); offline cross-platform suite `tests/core/test_phase2_learning_loop.py` enforced in CI. (Does **not** include live weight training — see row 28) |
+| 27b | Distillation pipeline (collector/store/evaluator/registry) | `wired` | Routers + CLI `distillation` status wired to `/training/runs`; `tests/core/test_distillation_*.py`, `test_v20_distillation_4b.py` (CI #39) |
+| 28 | Full real model-weight distillation / training run (Phase 3) | `implemented` | Trainer code exists (`core/distillation/trainer.py`); **no full weight-training run has been executed/evidenced** — remains Phase 3 / implemented-only |
 | 29 | Edge-4B factory/routing | `wired` | `core/distillation/edge_4b_factory.py`; `tests/core/test_v20_edge_4b_routing.py` (CI #39). No live 4B inference in smoke |
 | 30 | Voice stack (Speaches container + voice daemon client) | `wired` | Compose `speaches` service + `clients/voice/`; not started in core profile and not probed in smoke (`azark voice` CLI reports container state) |
 | 31 | Kiwix offline vault | `wired` | Service + router wired; kiwix unit is outside the core profile and was not exercised in smoke |
@@ -165,6 +194,7 @@ this matrix resolves publicly or to an in-tree artifact.
 | 35 | Haven mobile prototype (`haven_mobile/`) | `implemented` (Prototype) | `haven_mobile/` contains 54 files (React Native + Android/iOS project scaffolds, `src/core/llm/`, manifest tests); **no approved model entries, bundled model weights, or end-to-end mobile runtime execution** are verified or present yet |
 | 36 | Deployment smoke runner + redacted report | `runtime-verified` | This run: 7/7 PASS (live host-listener + `--unshare-net` proof), exit 0; offline schema/fail-closed tests enforced in CI (`tests/core/test_deployment_smoke_script.py`, 19 tests) |
 | 37 | Phase 1 runtime acceptance runner + redacted report | `runtime-verified` | Phase 1 run 2026-12-26: 7/7 PASS (inference/persistence/worker/docker/GPU live), exit 0; offline tests enforced in CI (`tests/core/test_phase1_runtime_acceptance.py`) |
+| 38 | Phase 2 Cognitive Learning Loop runner + redacted report | `runtime-verified` | Phase 2 run 2026-12-26: 7/7 PASS (1798 ms, delta `+0.6667`, 0 PII leaks), exit 0; offline tests enforced in CI (`tests/core/test_phase2_learning_loop.py`) |
 
 ## Explicitly not runtime-verified
 
@@ -175,11 +205,13 @@ this matrix resolves publicly or to an in-tree artifact.
 - **AirLLM deep (27B) worker + cloud inference** — Phase 1 exercised Ollama
   and the AirLLM **fast** worker (D1); no deep/cloud inference executed
   (rows 17–18).
-- **Full Cognitive Learning Loop** — perception, ACIE crystallization,
-  bitemporal promotion, and nightly evolution are wired/tested offline, but
-  not executed end-to-end as a live closed loop (rows 25–26).
-- **Model-weight training / distillation run** — trainer implemented and
-  unit-tested; no real weight-training run evidenced (row 28).
+- **Model-weight training / distillation run (Phase 3)** — trainer implemented
+  and unit-tested; no real weight-training run evidenced (row 28). Phase 2
+  proves the governed declarative Cognitive Learning Loop (skill/playbook
+  proposal, promotion, routing replay, and rollback), **not** weight training.
+- **Perception live sensor capture** — `api/v1/perception_router.py` and BFF/CLI
+  surfaces are wired/tested offline; live sensor capture was not probed in smoke
+  or Phase 2 (row 25).
 - **Haven mobile runtime & weights** — `haven_mobile/` is an implemented
   prototype scaffold (54 files) without approved model entries, bundled
   weights, or end-to-end mobile runtime verification (row 35).
@@ -202,4 +234,8 @@ PYTHONPATH=backend/azark_backend ./backend/azark_backend/.venv/bin/pytest \
 # Phase 1 runtime acceptance (live Ollama/Neo4j/Qdrant/Postgres/Docker/GPU):
 ./backend/azark_backend/.venv/bin/python \
   scripts/verify_phase1_runtime_acceptance.py --shutdown --json
+
+# Phase 2 Cognitive Learning Loop (isolated end-to-end, no weight training):
+./backend/azark_backend/.venv/bin/python \
+  scripts/verify_phase2_learning_loop.py --json
 ```
