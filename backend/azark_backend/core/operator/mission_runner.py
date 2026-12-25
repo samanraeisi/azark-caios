@@ -958,7 +958,10 @@ class AutonomousMissionRunner:
                     )
 
             try:
-                abs_target.write_text(candidate_code, encoding="utf-8")
+                # Byte-exact write: Path.write_text translates LF -> CRLF on
+                # Windows, which would corrupt the candidate manifest hash
+                # and force a retry against the single-use Founder grant.
+                abs_target.write_bytes(candidate_code.encode("utf-8"))
             except Exception as exc:
                 abs_target.write_bytes(original_bytes)
                 attempts.append(

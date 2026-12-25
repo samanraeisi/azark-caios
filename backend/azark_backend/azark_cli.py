@@ -1975,8 +1975,8 @@ def collect_gpu_payload() -> Dict[str, Any]:
     except Exception as exc:
         governor_payload = {"available": False, "error": str(exc)}
     gpu = _gpu_payload()
-    temp_c: Optional[int] = None
-    util_pct: Optional[int] = None
+    temp_c: Optional[float] = None
+    util_pct: Optional[float] = None
     tele = _safe_run(
         [
             "nvidia-smi",
@@ -1988,11 +1988,13 @@ def collect_gpu_payload() -> Dict[str, Any]:
     tele_out = (getattr(tele, "stdout", "") or "").strip()
     if getattr(tele, "returncode", 1) == 0 and tele_out:
         parts = [p.strip() for p in tele_out.splitlines()[0].split(",")]
-        digits = [[c for c in part if c.isdigit() or c == "-"] for part in parts]
         try:
-            if len(parts) >= 2 and digits[0] and digits[1]:
-                temp_c = int("".join(digits[0]))
-                util_pct = int("".join(digits[1]))
+            if len(parts) >= 2:
+                temp_match = re.search(r"-?\d+(?:\.\d+)?", parts[0])
+                util_match = re.search(r"-?\d+(?:\.\d+)?", parts[1])
+                if temp_match and util_match:
+                    temp_c = float(temp_match.group(0))
+                    util_pct = float(util_match.group(0))
         except ValueError:
             temp_c, util_pct = None, None
     free_ram = _free_ram_bytes()

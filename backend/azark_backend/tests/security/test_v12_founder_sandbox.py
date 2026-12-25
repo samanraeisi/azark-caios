@@ -142,6 +142,117 @@ def test_protected_mission_write_verify_commit_uses_chained_founder_grant(
     assert report.commit_sha
 
 
+def test_protected_mission_survives_windows_text_newline_translation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Regression for the windows-latest failure (run #38).
+
+    On Windows, ``Path.write_text`` translates ``\\n`` to ``\\r\\n``. The
+    candidate file then failed the byte-exact manifest re-hash, attempt 1
+    rolled back, and attempt 2 re-entered the write boundary with the
+    already-consumed Founder grant (``Founder approval has already been
+    consumed``). This test simulates Windows text-mode translation on any
+    host (with ``HOME`` unset and an isolated security-state DB) and
+    requires a first-attempt commit with byte-exact LF content. Single-use
+    replay rejection itself is verified again at the end.
+    """
+    import core.operator.mission_runner as mission_runner_module
+
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.delenv("USERPROFILE", raising=False)
+    monkeypatch.setenv(
+        "AZARK_SECURITY_STATE_DB", str(tmp_path / "security-state.sqlite3")
+    )
+
+    target_path = "core/operator/mission_runner.py"
+    _init_repo(tmp_path, target_path)
+
+    fixed_now = datetime.now(timezone.utc)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now if tz else fixed_now.replace(tzinfo=None)
+
+    monkeypatch.setattr(mission_runner_module, "datetime", FixedDatetime)
+    mission_id = fixed_now.strftime("msn-%Y%m%d-%H%M%S")
+    candidate = "VALUE = 2\n"
+    arguments = {
+        "file_path": target_path,
+        "operation": "mission_apply_and_commit",
+        "branch": "azark/mission-founder-v12",
+        "task_id": mission_id,
+        "candidate_sha256": hashlib.sha256(candidate.encode("utf-8")).hexdigest(),
+    }
+    _registry, _gate, approval, _content, private_key = _founder_approval(
+        action="mission_apply_and_commit",
+        target=target_path,
+        arguments=arguments,
+        content=candidate,
+        mission_id=mission_id,
+    )
+    public_key = tmp_path / "founder-public.pem"
+    from core.security.founder_gate import FOUNDER_ID_ENV, FOUNDER_PUBLIC_KEY_ENV
+
+    monkeypatch.setenv(FOUNDER_ID_ENV, "founder-test")
+    public_key.write_bytes(
+        private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    )
+    monkeypatch.setenv(FOUNDER_PUBLIC_KEY_ENV, str(public_key))
+    runner = AutonomousMissionRunner(
+        repo_root=tmp_path,
+        backend_root=tmp_path,
+        lock_path=tmp_path / "mission.lock",
+        llm_caller=lambda _model, _prompt: ("```python\nVALUE = 2\n```", 50.0),
+        gpu_temp_override_c=55.0,
+    )
+
+    real_write_text = Path.write_text
+
+    def windows_write_text(self, data, encoding=None, errors=None, newline=None):
+        # Simulate Windows text-mode newline translation (LF -> CRLF).
+        if isinstance(data, str):
+            data = data.replace("\n", "\r\n")
+        return real_write_text(self, data, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "write_text", windows_write_text)
+    try:
+        report = runner.execute_mission(
+            MissionSpec(
+                goal="Update protected value",
+                target_file=target_path,
+                founder_approval=approval.model_dump(mode="json"),
+            ),
+            fixed_now + timedelta(minutes=5),
+        )
+    finally:
+        monkeypatch.setattr(Path, "write_text", real_write_text)
+
+    assert report.status == "committed", report.reason
+    assert len(report.attempts) == 1 and report.attempts[0].status == "passed"
+    assert report.commit_sha
+    # Byte-exact: no CRLF translation may leak into the committed content.
+    assert (tmp_path / target_path).read_bytes() == candidate.encode("utf-8")
+
+    # Single-use replay protection is intact: re-presenting the consumed
+    # approval at the FounderGate must still be denied.
+    replay_gate = FounderGate.from_env(runner.gate.registry)
+    replayed, replay_error = replay_gate.verify_and_consume(
+        approval,
+        action="mission_apply_and_commit",
+        target_scope=target_path,
+        action_fingerprint=founder_action_fingerprint(
+            "mission_apply_and_commit", target_path, arguments
+        ),
+        expected_manifest_hash=hashlib.sha256(candidate.encode("utf-8")).hexdigest(),
+    )
+    assert not replayed
+    assert "already been consumed" in (replay_error or "")
+
+
 def test_founder_grant_rejects_missing_approval_replay_and_manifest_tampering(
     tmp_path: Path,
 ):

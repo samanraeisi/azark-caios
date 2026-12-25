@@ -537,6 +537,40 @@ def test_gpu_payload_guardrails(cli, monkeypatch, capsys) -> None:
     assert "queue_depth" in payload["governor"] or "available" in payload["governor"]
 
 
+def test_gpu_decimal_temperature_parsing(cli, monkeypatch, capsys) -> None:
+    """Decimal nvidia-smi temperatures must parse as floats, not digit-joined ints.
+
+    Regression: ``"55.09"`` previously became ``5509`` (dot stripped),
+    falsely tripping the 70C guardrail on Windows telemetry.
+    """
+    tele_out = {"value": "55.09, 40\n"}
+
+    def handler(argv):
+        joined = " ".join(argv)
+        if "temperature.gpu" in joined:
+            return _proc(tele_out["value"])
+        if argv[0] == "nvidia-smi":
+            return _proc("NVIDIA Test GPU, 1000, 8000\n")
+        return _proc("")
+
+    monkeypatch.setattr(cli, "_run_process", _fake_runner(handler))
+    monkeypatch.setattr(cli, "_free_ram_bytes", lambda: 4096 * 1024 * 1024)
+    for name in ("AZARK_VRAM_BUDGET_MIB", "AZARK_MIN_FREE_RAM_MIB", "AZARK_MAX_GPU_TEMP_C"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert cli.cmd_gpu(["status", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["gpu_temp_c"] == 55.09
+    assert payload["gpu_temp_c"] != 5509
+    assert payload["checks"]["temp_within_limit"] is True
+
+    tele_out["value"] = "75.5, 40\n"
+    assert cli.cmd_gpu(["status", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["gpu_temp_c"] == 75.5
+    assert payload["checks"]["temp_within_limit"] is False
+
+
 def test_distillation_status_endpoint(cli, monkeypatch, capsys) -> None:
     recorder = _api_recorder(
         {"/api/v1/distillation/training/runs": {"active_student": None, "baseline_model": "base-1", "runs": [{}, {}]}}
