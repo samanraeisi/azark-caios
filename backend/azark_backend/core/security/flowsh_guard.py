@@ -28,7 +28,7 @@ import tempfile
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 __all__ = [
@@ -1401,6 +1401,9 @@ class FlowshCommandGuard:
 # ---------------------------------------------------------------------------
 
 
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
 @dataclass(frozen=True)
 class StagedWrite:
     relative_path: str
@@ -1440,17 +1443,85 @@ class StagedWorkspaceGate:
     # -- staging ------------------------------------------------------------
 
     def _safe_relative_path(self, relative_path: str | Path) -> str:
-        raw = str(relative_path).strip()
-        if not raw or Path(raw).is_absolute():
+        raw_full = str(relative_path)
+        if "\x00" in raw_full:
+            raise ValueError(f"Staged path must not contain NUL bytes: {relative_path!r}")
+        raw = raw_full.strip()
+        if not raw:
             raise ValueError(f"Staged path must be relative: {relative_path!r}")
-        normalized = os.path.normpath(raw.replace("\\", "/"))
-        if normalized in {".", ".."} or normalized.startswith("../") or normalized.startswith("/") or "/../" in f"/{normalized}/":
-            raise ValueError(f"Staged path escapes the staging layer: {relative_path!r}")
-        return normalized
+        if (
+            raw.startswith(("/", "\\"))
+            or _WINDOWS_DRIVE_RE.match(raw) is not None
+            or Path(raw).is_absolute()
+            or PurePosixPath(raw).is_absolute()
+            or PureWindowsPath(raw).is_absolute()
+            or bool(PureWindowsPath(raw).drive)
+        ):
+            raise ValueError(f"Staged path must be relative: {relative_path!r}")
+        raw_parts = re.split(r"[\\/]+", raw)
+        clean_parts: List[str] = []
+        for part in raw_parts:
+            if part in {"", "."}:
+                continue
+            if part == "..":
+                raise ValueError(f"Staged path escapes the staging layer: {relative_path!r}")
+            clean_parts.append(part)
+        if not clean_parts:
+            raise ValueError(f"Staged path must be relative: {relative_path!r}")
+        return "/".join(clean_parts)
+
+    @staticmethod
+    def _validate_contained_path(
+        root: Path,
+        candidate: Path,
+        *,
+        relative_path: Optional[str] = None,
+    ) -> Tuple[Optional[Path], Optional[str]]:
+        """Verify ``candidate`` and every symlink component stay inside ``root``."""
+        try:
+            root_resolved = root.resolve()
+        except (OSError, RuntimeError) as exc:
+            return None, f"root could not be resolved: {exc}"
+
+        try:
+            candidate_resolved = candidate.resolve()
+        except (OSError, RuntimeError) as exc:
+            return None, f"path could not be resolved: {exc}"
+
+        if not candidate_resolved.is_relative_to(root_resolved):
+            return None, f"resolved path {candidate_resolved} escapes {root_resolved}"
+
+        walk_parts: Tuple[str, ...]
+        if relative_path is not None:
+            walk_parts = tuple(p for p in relative_path.split("/") if p and p != ".")
+        else:
+            try:
+                walk_parts = candidate.relative_to(root_resolved).parts
+            except ValueError:
+                try:
+                    walk_parts = candidate.relative_to(root).parts
+                except ValueError:
+                    return None, f"path {candidate} is not under {root_resolved}"
+
+        current = root_resolved
+        for part in walk_parts:
+            current = current / part
+            try:
+                if current.is_symlink():
+                    link_target = current.resolve()
+                    if not link_target.is_relative_to(root_resolved):
+                        return (
+                            None,
+                            f"symlink component {current} escapes {root_resolved} to {link_target}",
+                        )
+            except (OSError, RuntimeError) as exc:
+                return None, f"symlink component check failed for {current}: {exc}"
+
+        return candidate_resolved, None
 
     def _is_protected_relative(self, relative_path: str) -> bool:
         lowered = relative_path.lower()
-        candidate = self.workspace / Path(relative_path)
+        candidate = self.workspace.joinpath(*relative_path.split("/"))
         if _is_protected_path(candidate.resolve()):
             return True
         return any(
@@ -1486,6 +1557,16 @@ class StagedWorkspaceGate:
     ) -> StagedWrite:
         """Write into the staging layer and record its effective IFC label."""
         rel = self._safe_relative_path(relative_path)
+        rel_parts = rel.split("/")
+        staging_root = self.staging_dir.resolve()
+        staged_path = staging_root.joinpath(*rel_parts)
+        staged_resolved, escape_reason = self._validate_contained_path(
+            staging_root, staged_path, relative_path=rel
+        )
+        if escape_reason is not None or staged_resolved is None:
+            raise ValueError(
+                f"FLOWSH_STAGING_ESCAPE: staged path escapes staging directory: {relative_path!r} ({escape_reason})"
+            )
         data = content.encode("utf-8") if isinstance(content, str) else bytes(content)
         effective = self.session_label.join(
             coerce_security_label(session_label) if session_label is not None else SecurityLabel()
@@ -1505,12 +1586,11 @@ class StagedWorkspaceGate:
             effective = effective.join(
                 SecurityLabel(data=DataLabel.D3, trust=TrustLabel.TRUSTED_OWNER)
             )
-        staged_path = self.staging_dir / Path(rel)
         self._atomic_write_bytes(staged_path, data)
         record = StagedWrite(
             relative_path=rel,
             staged_path=staged_path,
-            target_path=self.workspace / Path(rel),
+            target_path=self.workspace.resolve().joinpath(*rel_parts),
             label=effective,
             source_paths=tuple(sources),
             content_sha256=hashlib.sha256(data).hexdigest(),
@@ -1555,23 +1635,58 @@ class StagedWorkspaceGate:
 
     def check_record(self, record: StagedWrite) -> List[str]:
         violations: List[str] = []
-        target = record.target_path.resolve()
         try:
-            target.relative_to(self.workspace)
-        except ValueError:
-            return [f"FLOWSH_STAGING_ESCAPE: staged target escapes workspace: {record.relative_path}"]
-        if self._is_protected_relative(record.relative_path):
+            rel = self._safe_relative_path(record.relative_path)
+        except ValueError as exc:
+            return [f"FLOWSH_STAGING_ESCAPE: invalid staged relative path: {exc}"]
+
+        rel_parts = rel.split("/")
+        staging_root = self.staging_dir.resolve()
+        staged_resolved, staged_err = self._validate_contained_path(
+            staging_root, record.staged_path
+        )
+        if staged_err is not None or staged_resolved is None:
+            return [
+                f"FLOWSH_STAGING_ESCAPE: staged source escapes staging directory: {rel} ({staged_err})"
+            ]
+        expected_staged = staging_root.joinpath(*rel_parts)
+        _, rel_staged_err = self._validate_contained_path(
+            staging_root, expected_staged, relative_path=rel
+        )
+        if rel_staged_err is not None:
+            return [
+                f"FLOWSH_STAGING_ESCAPE: staged source escapes staging directory: {rel} ({rel_staged_err})"
+            ]
+
+        workspace_root = self.workspace.resolve()
+        target, target_err = self._validate_contained_path(
+            workspace_root, record.target_path
+        )
+        if target_err is not None or target is None:
+            return [
+                f"FLOWSH_STAGING_ESCAPE: staged target escapes workspace: {rel} ({target_err})"
+            ]
+        expected_target = workspace_root.joinpath(*rel_parts)
+        _, rel_target_err = self._validate_contained_path(
+            workspace_root, expected_target, relative_path=rel
+        )
+        if rel_target_err is not None:
+            return [
+                f"FLOWSH_STAGING_ESCAPE: staged target escapes workspace: {rel} ({rel_target_err})"
+            ]
+
+        if self._is_protected_relative(rel):
             if is_tainted_label(record.label):
                 violations.append(
-                    f"FLOWSH_TAINTED_PROTECTED_WRITE: tainted write to protected path {record.relative_path}"
+                    f"FLOWSH_TAINTED_PROTECTED_WRITE: tainted write to protected path {rel}"
                 )
             else:
                 violations.append(
-                    f"FLOWSH_PROTECTED_WRITE: staged write targets protected path {record.relative_path}"
+                    f"FLOWSH_PROTECTED_WRITE: staged write targets protected path {rel}"
                 )
         if record.label.data == DataLabel.D3 and _is_public_artifact(target):
             violations.append(
-                f"FLOWSH_D3_PUBLIC_LEAKAGE: D3 content would land in public artifact {record.relative_path}"
+                f"FLOWSH_D3_PUBLIC_LEAKAGE: D3 content would land in public artifact {rel}"
             )
         return violations
 
@@ -1583,15 +1698,15 @@ class StagedWorkspaceGate:
 
     def commit(self) -> List[StagedWrite]:
         """Apply staged writes only when the IFC check is fully clean."""
-        records = self.staged_writes()
-        violations = self.violations()
-        if violations:
-            raise FlowshViolationError(
-                "Staged workspace IFC check failed: " + "; ".join(violations),
-                violations=violations,
-            )
         committed: List[StagedWrite] = []
         with self._lock:
+            records = self.staged_writes()
+            violations = self.violations()
+            if violations:
+                raise FlowshViolationError(
+                    "Staged workspace IFC check failed: " + "; ".join(violations),
+                    violations=violations,
+                )
             for record in records:
                 data = record.staged_path.read_bytes()
                 self._atomic_write_bytes(record.target_path, data)

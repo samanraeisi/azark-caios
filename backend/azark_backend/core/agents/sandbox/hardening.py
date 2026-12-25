@@ -57,6 +57,14 @@ _SENSITIVE_WINDOWS_PREFIXES = (
 _SENSITIVE_WINDOWS_COMPONENTS = ("system32", "windows")
 _DOCKER_SOCKET_WINDOWS = "\\\\.\\pipe\\docker_engine"
 
+# Cross-platform sensitive components: evaluated on BOTH POSIX and Windows
+# style paths (either separator, case-insensitive) so a secret-bearing
+# location can never slip through by changing separator style or host OS.
+_SENSITIVE_COMPONENTS_ALWAYS = (".ssh", ".gnupg", ".aws", ".kube", ".git")
+_SAFE_ENV_TEMPLATES = frozenset({".env.example", ".env.sample"})
+_PRIVATE_KEY_COMPONENTS = frozenset({"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"})
+_PRIVATE_KEY_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
 
 class ResourceLimits(BaseModel):
     """Container resource limits with enforced hard caps (fail-closed on violation)."""
@@ -212,25 +220,58 @@ class WorkspaceMountGuard:
     def _has_traversal(parts: Sequence[str]) -> bool:
         return any(p == ".." for p in parts)
 
+    @staticmethod
+    def _normalized_components(raw: str, parts: Sequence[str]) -> List[str]:
+        """Lowercased components splitting on BOTH ``/`` and ``\\\\`` separators."""
+        split_raw = [c.lower() for c in str(raw).replace("\\", "/").split("/")]
+        parsed = [str(p).lower().replace("\\", "/") for p in parts]
+        merged: List[str] = []
+        for chunk in split_raw + parsed:
+            for piece in chunk.split("/"):
+                if piece and piece != ".":
+                    merged.append(piece)
+        return merged
+
     def _is_sensitive(self, raw: str, parts: Sequence[str], is_windows: bool) -> bool:
-        lower = raw.lower()
+        raw_text = str(raw)
+        lower = raw_text.lower()
+        normalized = raw_text.replace("\\", "/")
+        norm_lower = normalized.lower()
         if is_windows:
             for prefix in _SENSITIVE_WINDOWS_PREFIXES:
                 if lower.startswith(prefix.lower()):
                     return True
-            comps = {p.lower() for p in parts}
-            if comps & set(_SENSITIVE_WINDOWS_COMPONENTS):
+                if norm_lower.startswith(prefix.lower().replace("\\", "/")):
+                    return True
+            if _DOCKER_SOCKET_WINDOWS.lower() in lower or "//./pipe/docker_engine" in norm_lower:
                 return True
-            if _DOCKER_SOCKET_WINDOWS.lower() in lower:
-                return True
-            return False
         for prefix in _SENSITIVE_POSIX_PREFIXES:
-            if lower.startswith(prefix):
+            if norm_lower.startswith(prefix):
                 return True
-        if lower in _SENSITIVE_POSIX_EXACT:
+        if norm_lower.rstrip("/") in _SENSITIVE_POSIX_EXACT or lower in _SENSITIVE_POSIX_EXACT:
             return True
-        comps = {p.lower() for p in parts}
-        if comps & set(_SENSITIVE_POSIX_COMPONENTS):
+        if "/var/run/docker.sock" in norm_lower:
+            return True
+
+        comps = self._normalized_components(raw_text, parts)
+        comp_set = set(comps)
+        if comp_set & set(_SENSITIVE_COMPONENTS_ALWAYS):
+            return True
+        if comp_set & set(_SENSITIVE_POSIX_COMPONENTS):
+            return True
+        for comp in comps:
+            if comp == ".env":
+                return True
+            if comp.startswith(".env.") and comp not in _SAFE_ENV_TEMPLATES:
+                return True
+            if comp in _PRIVATE_KEY_COMPONENTS:
+                return True
+            if comp.endswith(_PRIVATE_KEY_SUFFIXES) and not comp.endswith(".pub"):
+                return True
+        for index in range(len(comps) - 1):
+            if comps[index] == ".git" and comps[index + 1] in {"config", "hooks"}:
+                return True
+        if is_windows and comp_set & set(_SENSITIVE_WINDOWS_COMPONENTS):
             return True
         return False
 

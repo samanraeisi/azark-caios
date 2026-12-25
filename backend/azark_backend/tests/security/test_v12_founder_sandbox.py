@@ -18,6 +18,7 @@ from core.security.execution_context import TrustedExecutionRegistry
 from core.security.founder_gate import (
     FounderApprovalArtifact,
     FounderGate,
+    canonicalize_target_scope,
     founder_action_fingerprint,
 )
 from core.security.sandbox import ExecutionSandbox
@@ -221,6 +222,137 @@ def test_founder_grant_rejects_missing_approval_replay_and_manifest_tampering(
     )
     assert not replayed
     registry.close()
+
+
+def test_backslash_windows_scope_canonicalizes_to_signed_slash_artifact():
+    """Windows-style scopes must match the slash-separated signed artifact.
+
+    Canonicalization is separator-only: a genuinely different scope is
+    still denied (exact-scope security is not loosened).
+    """
+    action = "mission_apply_and_commit"
+    posix_target = "core/operator/mission_runner.py"
+    windows_target = "core\\operator\\mission_runner.py"
+    content = "VALUE = 2\n"
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    assert canonicalize_target_scope(windows_target) == posix_target
+    assert canonicalize_target_scope("./core/operator/mission_runner.py") == posix_target
+    assert canonicalize_target_scope("core//operator/./mission_runner.py") == posix_target
+
+    posix_arguments = {"file_path": posix_target, "task_id": "mission-test"}
+    windows_arguments = {"file_path": windows_target, "task_id": "mission-test"}
+    assert founder_action_fingerprint(action, windows_target, windows_arguments) == (
+        founder_action_fingerprint(action, posix_target, posix_arguments)
+    )
+
+    # Signed artifact uses slash form; presentation uses Windows backslashes.
+    registry, gate, approval, _, _ = _founder_approval(
+        action=action,
+        target=posix_target,
+        arguments=posix_arguments,
+        content=content,
+        mission_id="mission-test",
+    )
+    ok, error = gate.verify_and_consume(
+        approval,
+        action=action,
+        target_scope=windows_target,
+        action_fingerprint=founder_action_fingerprint(action, windows_target, windows_arguments),
+        expected_manifest_hash=digest,
+    )
+    assert ok, error
+    registry.close()
+
+    # Redundant "./" presentation also canonicalizes to the signed scope.
+    registry, gate, approval, _, _ = _founder_approval(
+        action=action,
+        target=posix_target,
+        arguments=posix_arguments,
+        content=content,
+        mission_id="mission-test",
+    )
+    ok, error = gate.verify_and_consume(
+        approval,
+        action=action,
+        target_scope="./core/operator/mission_runner.py",
+        action_fingerprint=founder_action_fingerprint(
+            action, "./core/operator/mission_runner.py", posix_arguments
+        ),
+        expected_manifest_hash=digest,
+        consume=False,
+    )
+    assert ok, error
+    registry.close()
+
+    # A different protected scope is still denied.
+    registry, gate, approval, _, _ = _founder_approval(
+        action=action,
+        target=posix_target,
+        arguments=posix_arguments,
+        content=content,
+        mission_id="mission-test",
+    )
+    denied, error = gate.verify_and_consume(
+        approval,
+        action=action,
+        target_scope="core\\security\\founder_gate.py",
+        action_fingerprint=founder_action_fingerprint(
+            action,
+            "core\\security\\founder_gate.py",
+            {"file_path": "core\\security\\founder_gate.py", "task_id": "mission-test"},
+        ),
+        expected_manifest_hash=digest,
+        consume=False,
+    )
+    assert not denied
+    assert error
+    registry.close()
+
+    # Chained commit bindings store and verify the canonical slash form.
+    registry, gate, approval, _, _ = _founder_approval(
+        action=action,
+        target=posix_target,
+        arguments=posix_arguments,
+        content=content,
+        mission_id="mission-test",
+    )
+    chained, error = gate.issue_chained_commit_grant(
+        approval,
+        action=action,
+        target_scope=windows_target,
+        action_fingerprint=founder_action_fingerprint(action, windows_target, windows_arguments),
+        expected_manifest_hash=digest,
+        mission_id="mission-test",
+    )
+    assert chained is not None, error
+    assert chained.protected_paths == (posix_target,)
+    allowed, error = gate.verify_chained_commit_grant(
+        chained,
+        mission_id="mission-test",
+        protected_path=windows_target,
+        expected_manifest_hash=digest,
+    )
+    assert allowed, error
+    registry.close()
+
+
+def test_resolve_repo_relative_returns_posix_scope(tmp_path: Path):
+    target = tmp_path / "core" / "operator" / "mission_runner.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("VALUE = 1\n", encoding="utf-8")
+    runner = AutonomousMissionRunner(
+        repo_root=tmp_path,
+        backend_root=tmp_path,
+        lock_path=tmp_path / "mission.lock",
+        llm_caller=lambda _model, _prompt: ("", 0.0),
+        gpu_temp_override_c=55.0,
+    )
+    _abs, rel = runner._resolve_repo_relative("core/operator/mission_runner.py")
+    assert rel == "core/operator/mission_runner.py"
+    assert "\\" not in rel
+    _abs2, rel2 = runner._resolve_repo_relative("./core/operator/mission_runner.py")
+    assert rel2 == "core/operator/mission_runner.py"
 
 
 def test_sandbox_builds_isolated_command_and_strips_credentials(tmp_path: Path):

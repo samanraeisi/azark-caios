@@ -368,17 +368,22 @@ class AutonomousMissionRunner:
         self._stop_requested = True
 
     def _resolve_repo_relative(self, file_path: str) -> Tuple[Path, str]:
-        """Resolves a path relative to backend_root or repo_root and returns (abs_path, repo_rel_str)."""
+        """Resolves a path relative to backend_root or repo_root and returns (abs_path, repo_rel_posix).
+
+        The relative scope is always slash-separated POSIX form so Founder
+        fingerprints/scopes match signed artifacts identically on POSIX and
+        Windows (where ``str(Path)`` would use backslashes).
+        """
         raw = Path(file_path)
         candidates = [raw] if raw.is_absolute() else [self.backend_root / raw, self.repo_root / raw]
         for cand in candidates:
             resolved = cand.resolve()
             if resolved.is_relative_to(self.repo_root) and resolved.exists():
-                return resolved, str(resolved.relative_to(self.repo_root))
+                return resolved, resolved.relative_to(self.repo_root).as_posix()
         fallback = (self.backend_root / raw).resolve()
         if not fallback.is_relative_to(self.repo_root):
             raise ValueError(f"Target path escapes repository root: {file_path}")
-        return fallback, str(fallback.relative_to(self.repo_root))
+        return fallback, fallback.relative_to(self.repo_root).as_posix()
 
     def _collect_ast_outline(self, abs_file: Path) -> str:
         """Uses symlink-safe .venv/bin/ast-grep to build a concise symbol outline for the model."""

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
+import core.perception.screen_capture as screen_capture
 from core.perception.screen_capture import (
     CaptureArtifact,
     CaptureConsentError,
@@ -136,6 +137,7 @@ def test_missing_backend_fails_closed_with_unavailable() -> None:
 
 
 def test_missing_backend_when_host_probe_finds_nothing(monkeypatch) -> None:
+    monkeypatch.setattr(screen_capture.sys, "platform", "linux")
     monkeypatch.setattr(
         "core.perception.screen_capture.shutil.which", lambda name, **kw: None
     )
@@ -145,6 +147,12 @@ def test_missing_backend_when_host_probe_finds_nothing(monkeypatch) -> None:
     assert guard.available is False
     with pytest.raises(CaptureUnavailableError):
         guard.capture(_request())
+
+
+def test_windows_imagegrab_backend_detection_is_preserved(monkeypatch) -> None:
+    monkeypatch.setattr(screen_capture.sys, "platform", "win32")
+
+    assert screen_capture._detect_default_capture_fn() is screen_capture._windows_pil_capture
 
 
 def test_construction_does_not_capture_and_capture_is_single_shot() -> None:

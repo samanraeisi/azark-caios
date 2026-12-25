@@ -6,7 +6,7 @@ build_hardened_docker_args, scrub_sandbox_env, and SandboxRuntimeGate.
 """
 
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 import pytest
@@ -246,6 +246,103 @@ def test_workspace_mount_guard_blocks_windows_system32(tmp_path: Path):
         guard.validate("C:\\Windows\\System32")
     with pytest.raises(SandboxPolicyError):
         guard.validate("\\Windows\\System32")
+
+
+# --------------------------------------------------------------------------
+# Cross-platform sensitive-path classification (Windows regression, P0):
+# sensitive components must be rejected on POSIX AND Windows style paths,
+# with either separator and any casing; safe env templates stay allowed.
+# --------------------------------------------------------------------------
+
+_WINDOWS_SENSITIVE_PATHS = (
+    "C:\\workspace\\.env",
+    "C:\\workspace\\.env.local",
+    "C:\\workspace\\.env.production",
+    "c:\\users\\dev\\.ssh\\id_rsa",
+    "C:\\Users\\dev\\.ssh\\id_ed25519",
+    "C:\\workspace\\.aws\\credentials",
+    "C:\\workspace\\.gnupg\\private-keys-v1.d\\k",
+    "c:\\workspace\\.ENV",
+    "C:/workspace/.ssh/id_ed25519",
+    "C:/workspace/.env.local",
+    "\\\\server\\share\\.env",
+    "workspace\\sub\\.env",
+    ".env.production",
+    "repo\\.git\\config",
+    "repo\\.git\\hooks\\pre-commit",
+    "C:\\workspace\\.kube\\config",
+    "C:\\workspace\\id_rsa",
+    "C:\\workspace\\server.key",
+    "C:\\workspace\\cert.pem",
+    "C:\\Windows\\System32",
+)
+
+
+@pytest.mark.parametrize("raw", _WINDOWS_SENSITIVE_PATHS)
+def test_workspace_mount_guard_blocks_windows_sensitive_paths(tmp_path: Path, raw: str):
+    guard = WorkspaceMountGuard(tmp_path)
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        guard.validate(raw)
+
+
+@pytest.mark.parametrize("raw", _WINDOWS_SENSITIVE_PATHS)
+def test_is_sensitive_true_for_pure_windows_paths(tmp_path: Path, raw: str):
+    # Direct classification check via PureWindowsPath parts (host-independent).
+    guard = WorkspaceMountGuard(tmp_path)
+    parsed = PureWindowsPath(raw)
+    assert guard._is_sensitive(str(parsed), list(parsed.parts), True) is True
+
+
+@pytest.mark.parametrize(
+    "rel",
+    (".aws", ".env.local", ".gnupg", ".kube", "id_rsa", "key.pem", "id_ed25519"),
+)
+def test_workspace_mount_guard_blocks_posix_sensitive_components(tmp_path: Path, rel: str):
+    guard = WorkspaceMountGuard(tmp_path)
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        guard.validate(str(tmp_path / rel))
+
+
+def test_workspace_mount_guard_blocks_git_config_and_hooks(tmp_path: Path):
+    guard = WorkspaceMountGuard(tmp_path)
+    for rel in (".git/config", ".git/hooks/pre-commit"):
+        with pytest.raises(SandboxPolicyError, match="sensitive"):
+            guard.validate(str(tmp_path / rel))
+
+
+@pytest.mark.parametrize("safe_name", (".env.example", ".env.sample"))
+def test_workspace_mount_guard_allows_safe_env_templates(tmp_path: Path, safe_name: str):
+    guard = WorkspaceMountGuard(tmp_path)
+    target = tmp_path / safe_name
+    target.write_text("EXAMPLE=1\n", encoding="utf-8")
+    parsed = PureWindowsPath(safe_name)
+    assert guard._is_sensitive(str(parsed), list(parsed.parts), True) is False
+    result = guard.validate(str(target))
+    assert result.is_relative_to(tmp_path.resolve())
+
+
+def test_workspace_mount_guard_blocks_symlink_to_sensitive_inside_workspace(tmp_path: Path):
+    guard = WorkspaceMountGuard(tmp_path)
+    (tmp_path / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".env.example").write_text("EXAMPLE=1\n", encoding="utf-8")
+    innocent_env_link = tmp_path / "notes.txt"
+    innocent_ssh_link = tmp_path / "docs_link"
+    safe_link = tmp_path / "readme_link.txt"
+    try:
+        innocent_env_link.symlink_to(tmp_path / ".env")
+        innocent_ssh_link.symlink_to(tmp_path / ".ssh")
+        safe_link.symlink_to(tmp_path / ".env.example")
+    except OSError:
+        pytest.skip("symlinks unavailable on this platform")
+
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        guard.validate(str(innocent_env_link))
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        guard.validate(str(innocent_ssh_link))
+    # A symlink to a safe template inside the workspace remains allowed.
+    result = guard.validate(str(safe_link))
+    assert result.name == ".env.example"
 
 
 def test_workspace_mount_guard_blocks_real_symlink_escape(tmp_path: Path):

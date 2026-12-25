@@ -298,6 +298,54 @@ def test_nightly_controller_blocks_symlink_escape_and_symlink_to_dotenv(tmp_path
         WorkspaceMountGuard(tmp_path).validate(dotenv_link)
 
 
+_WINDOWS_SENSITIVE_MOUNTS = (
+    "C:\\workspace\\.env",
+    "C:\\workspace\\.env.local",
+    "C:\\Users\\dev\\.ssh\\id_rsa",
+    "C:\\workspace\\.aws\\credentials",
+    "C:/workspace/.gnupg/private-keys-v1.d\\k",
+    "c:\\workspace\\.ENV",
+    "repo\\.git\\config",
+    "C:\\workspace\\id_ed25519",
+    "C:\\workspace\\server.key",
+)
+
+
+@pytest.mark.parametrize("bad_mount", _WINDOWS_SENSITIVE_MOUNTS)
+def test_nightly_controller_blocks_windows_sensitive_mounts(tmp_path: Path, bad_mount: str):
+    # Docker mount construction must never be reached for sensitive mounts.
+    runner = _RecordingRunner()
+    ctrl = AutonomousNightlyController(repo_root=tmp_path, container_runner=runner)
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        ctrl.prepare_hardened_docker_command(["python3", "-V"], mount_path=bad_mount)
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    "bad_changed",
+    ("..\\outside.py", "sub\\.env", ".env.local", "core\\..\\.ssh\\id_rsa"),
+)
+def test_verification_gate_blocks_windows_style_paths(tmp_path: Path, bad_changed: str):
+    ctrl = AutonomousNightlyController(repo_root=tmp_path)
+    with pytest.raises(SandboxPolicyError):
+        ctrl.run_verification_gate([bad_changed], [])
+
+
+def test_nightly_controller_blocks_symlink_to_ssh_dir(tmp_path: Path):
+    ctrl = AutonomousNightlyController(repo_root=tmp_path)
+    ssh_dir = tmp_path / ".ssh"
+    ssh_dir.mkdir()
+    link = tmp_path / "innocent_dir"
+    try:
+        link.symlink_to(ssh_dir)
+    except OSError:
+        pytest.skip("Symlink creation requires elevated privileges on this platform.")
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        ctrl.prepare_hardened_docker_command(["python3", "-V"], mount_path=link)
+    with pytest.raises(SandboxPolicyError, match="sensitive"):
+        WorkspaceMountGuard(tmp_path).validate(link)
+
+
 def test_verification_gate_blocks_traversal_dotenv_and_symlink(tmp_path: Path):
     ctrl = AutonomousNightlyController(repo_root=tmp_path)
     with pytest.raises(SandboxPolicyError):

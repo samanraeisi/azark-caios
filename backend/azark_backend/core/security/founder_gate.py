@@ -18,7 +18,7 @@ from uuid import UUID
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from core.security.execution_context import TrustedExecutionRegistry
 
@@ -47,6 +47,44 @@ FOUNDER_MUTATION_TOOLS = frozenset(
     }
 )
 
+# Argument keys whose values are repository paths and must be canonicalized
+# to slash-separated POSIX form before fingerprinting (Windows parity).
+PATH_ARGUMENT_KEYS = frozenset(
+    {"file_path", "relative_path", "target_path", "target_scope", "protected_path", "path"}
+)
+
+
+def canonicalize_target_scope(scope: str) -> str:
+    """Canonicalize a repo-relative scope to slash-separated POSIX form.
+
+    Converts backslashes to forward slashes and removes redundant ``./``
+    segments (via :class:`~pathlib.PurePosixPath`) so a scope constructed on
+    Windows matches the exact slash-separated scope covered by a signed
+    Founder artifact. ``..`` segments are preserved (never silently
+    resolved), and an empty scope is returned unchanged.
+    """
+    text = str(scope)
+    if not text.strip():
+        return text
+    return PurePosixPath(text.replace("\\", "/")).as_posix()
+
+
+def _canonicalize_path_arguments(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Canonicalize known path-valued arguments for fingerprint stability."""
+    canonical: Dict[str, Any] = {}
+    for key, value in dict(arguments).items():
+        if key in PATH_ARGUMENT_KEYS and isinstance(value, str):
+            canonical[key] = canonicalize_target_scope(value)
+        elif isinstance(value, dict):
+            canonical[key] = _canonicalize_path_arguments(value)
+        elif isinstance(value, list):
+            canonical[key] = [
+                _canonicalize_path_arguments(v) if isinstance(v, dict) else v for v in value
+            ]
+        else:
+            canonical[key] = value
+    return canonical
+
 
 class FounderApprovalArtifact(BaseModel):
     """Signed, expiring approval for one exact protected operation and manifest."""
@@ -62,6 +100,11 @@ class FounderApprovalArtifact(BaseModel):
     issued_at: datetime
     expires_at: datetime
     signature: str = Field(min_length=1, max_length=256)
+
+    @field_validator("target_scope", mode="before")
+    @classmethod
+    def _canonical_scope(cls, value: Any) -> Any:
+        return canonicalize_target_scope(value) if isinstance(value, str) else value
 
     def signing_payload(self) -> bytes:
         """Returns the canonical UTF-8 payload covered by the founder signature."""
@@ -86,6 +129,16 @@ class ChainedFounderCommitGrant(BaseModel):
     approval_nonce: UUID
     signature: str = Field(pattern=r"^[0-9a-f]{64}$")
 
+    @field_validator("protected_paths", mode="before")
+    @classmethod
+    def _canonical_protected_paths(cls, value: Any) -> Any:
+        if isinstance(value, (list, tuple)):
+            return tuple(
+                canonicalize_target_scope(item) if isinstance(item, str) else item
+                for item in value
+            )
+        return value
+
     def signing_payload(self) -> bytes:
         payload = self.model_dump(mode="json", exclude={"signature"})
         return json.dumps(
@@ -103,8 +156,8 @@ def founder_action_fingerprint(
 ) -> str:
     payload = {
         "action": action,
-        "target_scope": target_scope,
-        "arguments": arguments,
+        "target_scope": canonicalize_target_scope(target_scope),
+        "arguments": _canonicalize_path_arguments(arguments),
     }
     encoded = json.dumps(
         payload,
@@ -207,6 +260,7 @@ class FounderGate:
         expected_manifest_hash: str,
         consume: bool = True,
     ) -> Tuple[bool, Optional[str]]:
+        canonical_target = canonicalize_target_scope(target_scope)
         artifact: Optional[FounderApprovalArtifact] = None
         reason = "Founder approval is missing or malformed."
         try:
@@ -218,16 +272,19 @@ class FounderGate:
             artifact = None
 
         if artifact is None:
-            self._audit(action, target_scope, None, "denied")
+            self._audit(action, canonical_target, None, "denied")
             return False, reason
         if self.public_key is None or not self.founder_id:
-            self._audit(action, target_scope, artifact.grant_id, "denied")
+            self._audit(action, canonical_target, artifact.grant_id, "denied")
             return False, "Founder Gate is not configured."
 
         now = datetime.now(timezone.utc)
         if artifact.founder_id != self.founder_id:
             reason = "Founder identity does not match the configured owner."
-        elif artifact.action != action or artifact.target_scope != target_scope:
+        elif (
+            artifact.action != action
+            or canonicalize_target_scope(artifact.target_scope) != canonical_target
+        ):
             reason = "Founder approval action or target scope does not match."
         elif not hmac.compare_digest(artifact.action_fingerprint, action_fingerprint):
             reason = "Founder approval action fingerprint does not match."
@@ -254,10 +311,10 @@ class FounderGate:
                 if consume and not self.registry.consume_once("founder", str(artifact.grant_id)):
                     reason = "Founder approval has already been consumed."
                 else:
-                    self._audit(action, target_scope, artifact.grant_id, "granted")
+                    self._audit(action, canonical_target, artifact.grant_id, "granted")
                     return True, None
 
-        self._audit(action, target_scope, artifact.grant_id, "denied")
+        self._audit(action, canonical_target, artifact.grant_id, "denied")
         return False, reason
 
     def issue_chained_commit_grant(
@@ -291,7 +348,7 @@ class FounderGate:
             return None, "Founder approval is missing or malformed."
         unsigned = ChainedFounderCommitGrant(
             mission_id=mission_id,
-            protected_paths=(target_scope,),
+            protected_paths=(canonicalize_target_scope(target_scope),),
             manifest_hash=expected_manifest_hash,
             phases=("write", "verify", "commit"),
             approval_nonce=artifact.grant_id,
@@ -323,7 +380,7 @@ class FounderGate:
             return False, "Chained Founder commit grant is missing or malformed."
         if (
             parsed.mission_id != mission_id
-            or parsed.protected_paths != (protected_path,)
+            or parsed.protected_paths != (canonicalize_target_scope(protected_path),)
             or parsed.phases != ("write", "verify", "commit")
             or not hmac.compare_digest(parsed.manifest_hash, expected_manifest_hash)
         ):
@@ -347,7 +404,7 @@ class FounderGate:
         status_value: str,
     ) -> None:
         safe_action = action.replace("\n", "").replace("\r", "")[:160]
-        safe_target = target_scope.replace("\n", "").replace("\r", "")[:1024]
+        safe_target = canonicalize_target_scope(target_scope).replace("\n", "").replace("\r", "")[:1024]
         logger.info(
             "Founder Gate audit action=%s target=%s grant_id=%s status=%s",
             safe_action,

@@ -10,6 +10,7 @@ import logging
 import sqlite3
 import threading
 from enum import Enum
+from pathlib import PurePosixPath
 from typing import Any, Dict, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,6 +41,21 @@ class ApprovalSource(str, Enum):
     UNTRUSTED_MODEL = "UNTRUSTED_MODEL"          # Explicitly rejected
 
 
+# Argument keys whose string values are repository paths; canonicalized to
+# slash-separated POSIX form so fingerprints match across POSIX/Windows.
+_PATH_ARG_KEYS = frozenset(
+    {"file_path", "relative_path", "target_path", "target_scope", "protected_path", "path"}
+)
+
+
+def canonicalize_scope_path(scope: str) -> str:
+    """Canonicalize a repo-relative path scope to slash-separated POSIX form."""
+    text = str(scope)
+    if not text.strip():
+        return text
+    return PurePosixPath(text.replace("\\", "/")).as_posix()
+
+
 def generate_action_fingerprint(
     task_id: str,
     action_id: str,
@@ -50,11 +66,13 @@ def generate_action_fingerprint(
     Generates a deterministic SHA-256 fingerprint binding tool name, normalized arguments,
     task_id, and action_id. Prevents argument tampering and cross-action replay.
     """
-    def _canonicalize(val: Any) -> Any:
+    def _canonicalize(val: Any, key: Optional[str] = None) -> Any:
         if isinstance(val, dict):
-            return {k: _canonicalize(v) for k, v in sorted(val.items())}
+            return {k: _canonicalize(v, str(k)) for k, v in sorted(val.items())}
         elif isinstance(val, list):
-            return [_canonicalize(v) for v in val]
+            return [_canonicalize(v, key) for v in val]
+        elif isinstance(val, str) and key in _PATH_ARG_KEYS:
+            return canonicalize_scope_path(val)
         return val
 
     clean_args = _canonicalize(arguments)
@@ -120,7 +138,10 @@ class ApprovalGrant(BaseModel):
             logger.warning(f"Action mismatch: Grant bound to {self.task_id}:{self.action_id}, presented for {task_id}:{action_id}.")
             return False, "Task/Action ID binding mismatch."
 
-        if self.target_path is not None and target_path != self.target_path:
+        if self.target_path is not None and (
+            target_path is None
+            or canonicalize_scope_path(str(target_path)) != canonicalize_scope_path(self.target_path)
+        ):
             logger.warning(
                 "Target path mismatch: Grant bound to '%s', presented for '%s'.",
                 self.target_path,
@@ -171,7 +192,7 @@ class TrustedExecutionRegistry:
             task_id=task_id,
             action_id=action_id,
             agent_id=agent_id,
-            target_path=target_path,
+            target_path=canonicalize_scope_path(target_path) if isinstance(target_path, str) else target_path,
             branch=branch,
             action_fingerprint=fingerprint,
             source=source,
@@ -362,6 +383,8 @@ class TrustedExecutionContext(BaseModel):
         if self.tool_name != tool_name:
             return False, "TrustedExecutionContext tool name mismatch."
         effective_target = target_path if target_path is not None else self.target_path
+        if isinstance(effective_target, str):
+            effective_target = canonicalize_scope_path(effective_target)
         effective_branch = branch if branch is not None else self.branch
         recomputed_fp = generate_action_fingerprint(self.task_id, self.action_id, tool_name, arguments)
         if self.action_fingerprint != recomputed_fp:
@@ -383,6 +406,7 @@ class TrustedExecutionContext(BaseModel):
                 or arguments.get("path")
                 or ""
             )
+        scope = canonicalize_scope_path(scope)
         if founder_gate_required(tool_name, arguments, scope):
             operation = str(
                 arguments.get("operation")

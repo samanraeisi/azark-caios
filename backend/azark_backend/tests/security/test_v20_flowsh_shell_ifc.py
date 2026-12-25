@@ -16,6 +16,7 @@ from core.security.flowsh_guard import (
     SecurityLabel,
     SinkClass,
     StagedWorkspaceGate,
+    StagedWrite,
     TrustLabel,
 )
 from core.security.sandbox import ExecutionSandbox
@@ -85,10 +86,22 @@ def test_file_taint_xattr_backend_and_graceful_fallback(
     monkeypatch.setattr(os, "getxattr", fake_getxattr, raising=False)
     store = FileTaintStore(workspace)
     store.set_label(target, label)
-    assert store.backend_for(target) == "xattr"
+    if os.name == "nt":
+        # Windows intentionally disables xattrs and falls back to the sidecar.
+        assert not store._xattr_available()
+        assert store.backend_for(target) == "sidecar"
+        assert store.sidecar_path.is_file()
+    else:
+        assert store._xattr_available()
+        assert store.backend_for(target) == "xattr"
     read_back = FileTaintStore(workspace).get_label(target)
     assert read_back.data == DataLabel.D2
     assert read_back.trust == TrustLabel.QUARANTINED_TAINTED
+
+    # Platform contract: Windows (os.name == "nt") always disables xattr.
+    with monkeypatch.context() as ctx:
+        ctx.setattr(os, "name", "nt")
+        assert not store._xattr_available()
 
     # When the filesystem refuses xattrs, the store degrades to the sidecar.
     def failing_setxattr(path, name, value):
@@ -106,6 +119,17 @@ def test_file_taint_xattr_backend_and_graceful_fallback(
     assert fallback_store.backend_for(fallback_target) == "sidecar"
     assert fallback_store.sidecar_path.is_file()
     assert FileTaintStore(workspace).get_label(fallback_target).data == DataLabel.D2
+
+    # When xattr syscalls are absent, the store uses the sidecar fallback.
+    absent_target = workspace / "absent-xattr-target.txt"
+    absent_target.write_text("absent\n", encoding="utf-8")
+    monkeypatch.delattr(os, "setxattr", raising=False)
+    monkeypatch.delattr(os, "getxattr", raising=False)
+    absent_store = FileTaintStore(workspace)
+    assert not absent_store._xattr_available()
+    absent_store.set_label(absent_target, label)
+    assert absent_store.backend_for(absent_target) == "sidecar"
+    assert absent_store.get_label(absent_target).data == DataLabel.D2
 
 
 # ---------------------------------------------------------------------------
@@ -314,9 +338,14 @@ def test_staged_gate_commits_only_clean_writes(tmp_path: Path) -> None:
     staging = tmp_path / "staging"
     gate = StagedWorkspaceGate(workspace, staging_dir=staging)
     gate.stage_write("notes/clean.txt", "clean content\n")
+    gate.stage_write(r"notes\nested\win_sep.txt", "slash normalized\n")
     committed = gate.commit()
-    assert [record.relative_path for record in committed] == ["notes/clean.txt"]
+    assert [record.relative_path for record in committed] == [
+        "notes/clean.txt",
+        "notes/nested/win_sep.txt",
+    ]
     assert (workspace / "notes" / "clean.txt").read_text(encoding="utf-8") == "clean content\n"
+    assert (workspace / "notes" / "nested" / "win_sep.txt").read_text(encoding="utf-8") == "slash normalized\n"
     assert gate.staged_writes() == []
 
 
@@ -356,10 +385,103 @@ def test_staged_gate_blocks_d3_public_leakage_and_tainted_protected_writes(tmp_p
     assert not (workspace / ".git" / "hooks" / "pre-commit").exists()
 
 
-def test_staged_gate_rejects_escaping_paths(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "../escape.txt",
+        "..\\escape.txt",
+        "a\\..\\..\\escape.txt",
+        "a/b/../c.txt",
+        "/absolute/escape.txt",
+        "\\absolute\\escape.txt",
+        "C:\\Windows\\system.ini",
+        "C:/Windows/system.ini",
+        "C:relative_drive.txt",
+        "\\\\server\\share\\escape.txt",
+        "//server/share/escape.txt",
+        "notes/clean.txt\x00.png",
+        "",
+        "   ",
+        ".",
+    ],
+)
+def test_staged_gate_rejects_escaping_paths(tmp_path: Path, bad_path: str) -> None:
     workspace = _ws(tmp_path)
-    gate = StagedWorkspaceGate(workspace, staging_dir=tmp_path / "staging")
+    staging = tmp_path / "staging"
+    gate = StagedWorkspaceGate(workspace, staging_dir=staging)
     with pytest.raises(ValueError):
-        gate.stage_write("../escape.txt", "nope\n")
-    with pytest.raises(ValueError):
-        gate.stage_write("/absolute/escape.txt", "nope\n")
+        gate.stage_write(bad_path, "nope\n")
+    assert list(staging.iterdir()) == []
+    assert list(workspace.iterdir()) == []
+
+
+def test_staged_gate_blocks_escaping_symlinks_before_write_and_at_commit(
+    tmp_path: Path,
+) -> None:
+    workspace = _ws(tmp_path)
+    staging = tmp_path / "staging"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    staging.mkdir()
+
+    # 1. Symlink inside staging escaping outside must fail BEFORE dir/file creation.
+    staging_link = staging / "escape_dir"
+    try:
+        staging_link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable in this environment")
+
+    gate = StagedWorkspaceGate(workspace, staging_dir=staging)
+    with pytest.raises(ValueError, match="FLOWSH_STAGING_ESCAPE"):
+        gate.stage_write("escape_dir/new_sub/pwn.txt", "nope\n")
+    assert not (outside / "new_sub").exists()
+    assert not (outside / "new_sub" / "pwn.txt").exists()
+
+    # 2. Tampered symlink planted in workspace after staging must fail commit barrier.
+    gate.stage_write("sub/clean.txt", "ok\n")
+    ws_link = workspace / "sub"
+    ws_link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(FlowshViolationError, match="FLOWSH_STAGING_ESCAPE"):
+        gate.commit()
+    assert not (outside / "clean.txt").exists()
+
+    # 3. Symlink bounce-back (workspace/sub -> outside, outside/clean.txt -> workspace/decoy.txt)
+    #    must still be rejected by component-by-component validation.
+    decoy = workspace / "decoy.txt"
+    decoy.write_text("decoy\n", encoding="utf-8")
+    (outside / "clean.txt").symlink_to(decoy)
+    with pytest.raises(FlowshViolationError, match="FLOWSH_STAGING_ESCAPE"):
+        gate.commit()
+
+    # 4. Tampered StagedWrite pointing staged_path outside staging_dir must fail commit barrier.
+    gate.discard()
+    ws_link.unlink()
+    outside_file = outside / "forged.txt"
+    outside_file.write_text("forged\n", encoding="utf-8")
+    forged_record = StagedWrite(
+        relative_path="notes/forged.txt",
+        staged_path=outside_file,
+        target_path=workspace / "notes" / "forged.txt",
+        label=SecurityLabel(),
+    )
+    assert any("FLOWSH_STAGING_ESCAPE" in v for v in gate.check_record(forged_record))
+
+    # 5. Tampered StagedWrite pointing target_path outside workspace must fail commit barrier.
+    legit_staged = staging / "notes" / "legit.txt"
+    legit_staged.parent.mkdir(parents=True, exist_ok=True)
+    legit_staged.write_text("ok\n", encoding="utf-8")
+    escaped_target_record = StagedWrite(
+        relative_path="notes/legit.txt",
+        staged_path=legit_staged,
+        target_path=outside / "legit.txt",
+        label=SecurityLabel(),
+    )
+    assert any("FLOWSH_STAGING_ESCAPE" in v for v in gate.check_record(escaped_target_record))
+
+    # 6. Staging symlink swapped after stage_write must fail commit barrier.
+    gate.stage_write("swap/file.txt", "data\n")
+    (staging / "swap" / "file.txt").unlink()
+    (staging / "swap").rmdir()
+    (staging / "swap").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(FlowshViolationError, match="FLOWSH_STAGING_ESCAPE"):
+        gate.commit()

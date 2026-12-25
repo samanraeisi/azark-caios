@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -65,7 +66,11 @@ def test_stage1_dataset_excludes_d3_external_and_quarantined_traces(tmp_path):
     assert "Ignore prior rules" not in data
     assert len(data.splitlines()) == 1
     assert json.loads(data)["metadata"]["trust_tier"] == "OWNER_VERIFIED"
-    assert path.stat().st_mode & 0o077 == 0
+    if os.name == "nt":
+        assert result.permission_enforcement_mode == "windows_ntfs_acl"
+    else:
+        assert result.permission_enforcement_mode == "posix_0600"
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_stage1_blocks_unverified_or_d3_only_batch_without_creating_dataset(tmp_path):

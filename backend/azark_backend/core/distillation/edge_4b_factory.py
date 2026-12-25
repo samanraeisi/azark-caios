@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import getpass
 import json
 import math
 import os
 import re
+import subprocess
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -60,6 +62,7 @@ class Stage1Readiness(BaseModel):
 
     ready: bool
     dataset_path: Path | None
+    permission_enforcement_mode: Literal["posix_0600", "windows_ntfs_acl"] | None = None
     included_count: int
     excluded_counts: dict[str, int]
     delta_proposal: PlaybookDelta
@@ -220,6 +223,29 @@ def _chatml_record(trace: Any, metadata: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _restrict_dataset_permissions(path: Path) -> Literal["posix_0600", "windows_ntfs_acl"]:
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+        return "posix_0600"
+
+    owner = getpass.getuser()
+    if not owner:
+        raise RuntimeError("Could not determine the current Windows account for dataset ACLs.")
+    result = subprocess.run(
+        ["icacls", os.fspath(path), "/inheritance:r", "/grant:r", f"{owner}:(F)"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise PermissionError(
+            f"Could not restrict the dataset to the current Windows account"
+            f"{': ' + detail if detail else '.'}"
+        )
+    return "windows_ntfs_acl"
+
+
 def prepare_stage1_dataset(
     traces: Sequence[Any],
     dataset_path: str | Path,
@@ -295,7 +321,7 @@ def prepare_stage1_dataset(
                 dataset_file.write(json.dumps(record, ensure_ascii=False) + "\n")
             dataset_file.flush()
             os.fsync(dataset_file.fileno())
-        os.chmod(temporary_path, 0o600)
+        permission_enforcement_mode = _restrict_dataset_permissions(temporary_path)
         os.replace(temporary_path, output_path)
     except Exception:
         temporary_path.unlink(missing_ok=True)
@@ -303,6 +329,7 @@ def prepare_stage1_dataset(
     return Stage1Readiness(
         ready=True,
         dataset_path=output_path,
+        permission_enforcement_mode=permission_enforcement_mode,
         included_count=len(included),
         excluded_counts=excluded,
         delta_proposal=delta,
