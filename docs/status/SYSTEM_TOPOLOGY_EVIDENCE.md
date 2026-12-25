@@ -1,6 +1,6 @@
 # AZARK CAIOS — System Topology Evidence Matrix
 
-Date: 2026-12-25 · Repository HEAD: `0a0c262` · CI baseline: Run #39 (`3db2535`, green on Ubuntu + Windows + Frontend)
+Date: 2026-12-25 · Public baseline: `samanraeisi/azark-caios` `main` (synced commit `512ae0b`) · CI baseline: Run #39+ (`3db2535`, green on Ubuntu + Windows + Frontend)
 
 This document is the evidence-backed topology record for Audit P2 items #10
 (live deployment smoke) and #12 (one topology document). Every component
@@ -25,13 +25,13 @@ back down to zero background load. Per-stage evidence (non-sensitive):
 
 | Stage | Status | Elapsed | Observed evidence |
 |---|---|---:|---|
-| `stack_startup` | PASS | 4648 ms | `azark up --no-wait` rc=0; `GET /api/v1/overview` (keyed) 200 via fallback probe (`/health` answered 404); frontend `:3000` 200; unauthenticated overview **401** |
-| `bff_owner_auth` | PASS | 4619 ms | Isolated temp owner store on an ephemeral-port dev server: unauth session 503 (needs-setup, fail-closed) → setup 201 + cookie → session 200 authenticated → protected `/api/overview` **200** → logout 200 → revoked session **401**. Real owner store untouched |
-| `model_route_contract` | PASS | 174 ms | Overview 200, `ai_core.state=RUNNING`; Ollama **stopped** on this host (reported gracefully, not required); inference mode observed from host config |
-| `memory_persistence` | PASS | 133 ms | Prefixed record written to isolated SQLite file, read back after full re-instantiation (1 record) |
-| `sandbox_isolation` | PASS | 115 ms | Real bubblewrap run: guard allowed workspace file, blocked `.env`; marker printed under `--unshare-net`, loopback probe blocked, secret env scrubbed |
-| `mission_foundergate_dry_run` | PASS | 207 ms | Approval-gated dry-run on isolated temp git repo: `dry_run_passed`, seed restored bit-for-bit (rollback); unapproved mission **blocked** by FounderGate |
-| `clean_shutdown` | PASS | 16752 ms | `azark down` rc=0; ports 8000/3000 closed; `docker ps` shows **0 running** AZARK containers |
+| `stack_startup` | PASS | 4759 ms | `azark up --no-wait` rc=0; `GET /api/v1/overview` (keyed) 200 via fallback probe (`/health` answered 404); frontend `:3000` 200; unauthenticated overview **401** |
+| `bff_owner_auth` | PASS | 4870 ms | Isolated temp owner store on an ephemeral-port dev server: unauth session 503 (needs-setup, fail-closed) → setup 201 + cookie → session 200 authenticated → protected `/api/overview` **200** → logout 200 → revoked session **401**. Real owner store untouched |
+| `model_route_contract` | PASS | 240 ms | Overview 200, `ai_core.state=RUNNING`; Ollama **stopped** on this host (reported gracefully, not required); inference mode observed from host config |
+| `memory_persistence` | PASS | 216 ms | Prefixed record written to isolated SQLite file, read back after full re-instantiation (1 record) |
+| `sandbox_isolation` | PASS | 280 ms | Live ephemeral host TCP listener (`127.0.0.1:37923`) verified reachable pre-sandbox (`host_listener_reachable=true`); inside real `bwrap --unshare-net`: `bwrap_executed=true`, `unshare_net_present=true`, live listener connection **blocked** (`network_probe_blocked=true`), secret canary env scrubbed (`secret_env_scrubbed=true`), `.env` blocked by `WorkspaceMountGuard` (`sensitive_path_blocked=true`), workspace file allowed, rc=0 |
+| `mission_foundergate_dry_run` | PASS | 221 ms | Approval-gated dry-run on isolated temp git repo: `dry_run_passed`, seed restored bit-for-bit (rollback); unapproved mission **blocked** by FounderGate |
+| `clean_shutdown` | PASS | 16002 ms | `azark down` rc=0; ports 8000/3000 closed; `docker ps` shows **0 running** AZARK containers |
 
 Notes on honesty of the record:
 
@@ -51,7 +51,9 @@ Notes on honesty of the record:
 
 Offline backing for the runner itself:
 `backend/azark_backend/tests/core/test_deployment_smoke_script.py`
-(report schema, redaction, fail-closed stages; 15 tests).
+(report schema, redaction, live-listener and `--unshare-net` fail-closed stages;
+19 cross-platform tests, enforced in `.github/workflows/ci.yml` on both Ubuntu
+and Windows).
 
 ## Topology
 
@@ -82,8 +84,11 @@ FastAPI backend (:8000)
 
 ## Evidence matrix
 
-Commit for all rows: `0a0c262` unless a CI Run #39 test file is cited
-(Run #39 = `3db2535`, green across Ubuntu/Windows/Frontend).
+Commit provenance: public repository `samanraeisi/azark-caios` `main`
+(synced commit `512ae0b`), CI baseline Run #39+ (`3db2535`, green across
+Ubuntu/Windows/Frontend), plus the live host smoke run documented above.
+Private-branch working SHAs are intentionally omitted so every reference in
+this matrix resolves publicly or to an in-tree artifact.
 
 | # | Component | Status | Evidence |
 |---|---|---|---|
@@ -92,9 +97,9 @@ Commit for all rows: `0a0c262` unless a CI Run #39 test file is cited
 | 3 | BFF owner auth lifecycle (setup/session/logout/revocation) | `runtime-verified` | Smoke stage 2 (isolated store): 503→201→200→protected 200→logout 200→revoked 401 |
 | 4 | BFF security guard (Origin/CSRF integrity, session cookies, tier keys) | `runtime-verified` | Same stage-2 run exercised guard on every request; `lib/bff/securityGuard.ts` |
 | 5 | FounderGate Ed25519 single-use approvals + chained commit grants | `runtime-verified` | Smoke stage 6 (dry-run consume + unapproved blocked); `tests/security/test_v12_founder_sandbox.py`, `tests/core/test_p1_audit_founder_promotion.py` |
-| 6 | TrustedExecutionContext grant fingerprint/consume at write boundary | `runtime-verified` | Consumed live during smoke stage 6 mission; byte-exact write fix `0a0c262` |
+| 6 | TrustedExecutionContext grant fingerprint/consume at write boundary | `runtime-verified` | Consumed live during smoke stage 6 mission (byte-exact write verification on isolated temp repo) |
 | 7 | SQLite long-term memory (re-instantiation persistence) | `runtime-verified` | Smoke stage 4 (isolated prefixed record read back after reopen) |
-| 8 | Bubblewrap `ExecutionSandbox` (net/pid isolation, env scrubbing, `.env` masking) | `runtime-verified` | Smoke stage 5 (real bwrap run, `NET_BLOCKED`); `tests/core/test_p4_hardened_sandbox.py` |
+| 8 | Bubblewrap `ExecutionSandbox` (net/pid isolation, env scrubbing, `.env` masking) | `runtime-verified` | Smoke stage 5 (real `bwrap --unshare-net` blocked live ephemeral host listener `127.0.0.1:37923`, verified reachable pre-sandbox, secret canary scrubbed); `tests/core/test_p4_hardened_sandbox.py` |
 | 9 | WorkspaceMountGuard sensitive-path classification (cross-platform) | `runtime-verified` | Smoke stage 5 (.env blocked, workspace file allowed); Windows regression suites in `test_p4_hardened_sandbox.py` / `test_p4_sandbox_wiring.py` (P0 fix `c7fdcb0`) |
 | 10 | NexusGateway composition (RAHC routing, provider selection) | `wired` | Instantiated by CLI/API paths; overview `ai_core` live in smoke stage 3; submission path not driven in smoke. CI #39 gateway/RAHC suites |
 | 11 | Autonomous mission runner (test-gated, rollback, branch isolation) | `wired` | Dry-run slice runtime-verified (stage 6); full apply+commit cycle covered by `test_v12_founder_sandbox.py` protected-mission test on Linux/Windows CI |
@@ -121,23 +126,32 @@ Commit for all rows: `0a0c262` unless a CI Run #39 test file is cited
 | 32 | n8n automation container + MCP wrappers | `wired` | `docker-compose.automation.yml` + MCP server wrappers; container existed (exited) and was not started by the core profile |
 | 33 | MCP gateway + tool pinning (TOFU hash pins) | `wired` | `core/mcp/`; defense/pinning suites in CI #39 (`test_azark_cli_v2.py` defense surface) |
 | 34 | WebSocket shell sessions | `wired` | `api/v1/websocket_router.py` + BFF handshake; `tests/api/test_websocket*.py`, `test_ws_*.py` (CI #39). Not driven live in smoke |
-| 35 | Haven mobile artifacts | `roadmap-only` | Mentioned in architecture documents only; no mobile client implementation exists under `clients/` (voice only) or the frontend tree |
-| 36 | Deployment smoke runner + redacted report | `runtime-verified` | This run: 7/7 PASS, exit 0; offline schema/fail-closed tests in `tests/core/test_deployment_smoke_script.py` |
+| 35 | Haven mobile prototype (`haven_mobile/`) | `implemented` (Prototype) | `haven_mobile/` contains 54 files (React Native + Android/iOS project scaffolds, `src/core/llm/`, manifest tests); **no approved model entries, bundled model weights, or end-to-end mobile runtime execution** are verified or present yet |
+| 36 | Deployment smoke runner + redacted report | `runtime-verified` | This run: 7/7 PASS (live host-listener + `--unshare-net` proof), exit 0; offline schema/fail-closed tests enforced in CI (`tests/core/test_deployment_smoke_script.py`, 19 tests) |
 
 ## Explicitly not runtime-verified
 
-- **Full model-weight distillation run** — trainer implemented and
-  unit-tested; no real training run evidenced (row 28).
-- **Haven mobile artifacts** — documentation intent only (row 35).
+- **Ollama local inference** — provider wired and `:11434` contract checked,
+  but Ollama was stopped on this host during smoke (stage 3); AirLLM and
+  cloud inference requests were likewise not executed (rows 16–18).
+- **Live Neo4j / Qdrant (and Postgres / Redis) data planes** — containers
+  start with the core profile; no live reads/writes were probed (rows 21–23).
+- **Worker restart recovery** — durable mission queue/worker is wired and
+  tested offline, but the worker process was not started or killed/recovered
+  during the smoke run (row 12).
+- **Hardened Docker Sandbox container execution** — bwrap isolation is
+  runtime-verified against a live host listener; the hardened-Docker nightly
+  path is wired and unit-tested (row 24).
+- **Full Cognitive Learning Loop** — perception, ACIE crystallization,
+  bitemporal promotion, and nightly evolution are wired/tested offline, but
+  not executed end-to-end as a live closed loop (rows 20, 25–26).
+- **Model-weight training / distillation run** — trainer implemented and
+  unit-tested; no real weight-training run evidenced (row 28).
+- **Haven mobile runtime & weights** — `haven_mobile/` is an implemented
+  prototype scaffold (54 files) without approved model entries, bundled
+  weights, or end-to-end mobile runtime verification (row 35).
 - **Colibri Tier-2 integration** — provider wired into gateway composition,
   but the `:8088` deep endpoint was not running/exercised (row 19).
-- **Ollama / AirLLM / cloud inference calls** — gateway contracts wired and
-  overview healthy (`RUNNING`), but no inference request was executed in
-  the smoke run; Ollama was stopped on this host (rows 16–18).
-- **Neo4j/Qdrant/Postgres/Redis data planes** — containers start with the
-  core profile; no live reads/writes were probed (rows 21–23).
-- **Nightly Docker sandbox creation** — bwrap isolation is runtime-verified;
-  the hardened-Docker nightly path is wired and unit-tested (row 24).
 - **Production frontend visual/UX** — `:3000` liveness only (row 15).
 
 ## Reproduction

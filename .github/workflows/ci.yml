@@ -56,6 +56,7 @@ jobs:
           required = [
               "backend/azark_backend/tests/core/test_azark_cli_cross_platform.py",
               "backend/azark_backend/tests/core/test_azark_doctor.py",
+              "backend/azark_backend/tests/core/test_deployment_smoke_script.py",
               "backend/azark_backend/tests/security/test_redaction_and_dns_rebinding.py",
               "backend/azark_backend/tests/core/test_operator_fast_path.py",
               "backend/azark_backend/tests/core/test_operator_english_native.py",

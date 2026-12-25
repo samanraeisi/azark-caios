@@ -215,26 +215,133 @@ def test_stage_memory_persistence_real_sqlite(smoke, ctx) -> None:
     assert (ctx.tmp_root / "memory" / "ltm.sqlite3").exists()
 
 
-# -- stage 5: sandbox probe (mocked runner, real guard) --------------------------
+# -- stage 5: sandbox probe (mocked runner/sandbox, real guard + live listener) -
+
+
+def _patch_fake_sandbox(
+    monkeypatch,
+    *,
+    use_bwrap: bool = True,
+    include_unshare_net: bool = True,
+    leak_secret_env: bool = False,
+):
+    import core.security.sandbox as sandbox_mod
+
+    class _FakeExecutionSandbox:
+        def __init__(self, workspace, environ=None, **_kwargs):
+            self.workspace = workspace
+            self._environ = dict(environ or {})
+            self.last_command_metadata = {}
+
+        def build_command(self, cmd):
+            self.last_command_metadata = {
+                "network_isolated": bool(use_bwrap and include_unshare_net)
+            }
+            if not use_bwrap:
+                return list(cmd)
+            prefix = ["/usr/bin/bwrap"]
+            if include_unshare_net:
+                prefix.append("--unshare-net")
+            return [*prefix, "--", *cmd]
+
+        def build_environment(self):
+            if leak_secret_env:
+                return dict(self._environ)
+            return {
+                k: v for k, v in self._environ.items() if "SECRET" not in k.upper()
+            }
+
+    monkeypatch.setattr(sandbox_mod, "ExecutionSandbox", _FakeExecutionSandbox)
 
 
 def test_stage_sandbox_probe_with_mocked_runner(smoke, ctx, monkeypatch) -> None:
     calls: list[list[str]] = []
+    _patch_fake_sandbox(monkeypatch)
 
     def handler(argv):
-        assert argv[0].endswith("python3") or "bwrap" in str(argv[0])
-        return _proc("AZARK_SMOKE_OK\nNET_BLOCKED\n")
+        assert Path(str(argv[0])).name.lower() in {"bwrap", "bwrap.exe"}
+        assert "--unshare-net" in argv
+        # Must probe the live ephemeral listener, never discarded port 9.
+        probe_src = " ".join(str(part) for part in argv)
+        assert "('127.0.0.1', 9)" not in probe_src
+        assert "AZARK_HOST_LISTENER" not in probe_src
+        return _proc("AZARK_SMOKE_OK\nSECRET_SCRUBBED\nNET_BLOCKED\n")
 
     monkeypatch.setattr(smoke, "run_process", _fake_run_process(calls, handler))
     result = smoke.stage_sandbox_isolation(ctx)
     assert result.status == smoke.PASS, result.evidence
-    assert result.evidence["guard_blocked_env"] is True
     assert result.evidence["guard_allowed_workspace_file"] is True
+    assert result.evidence["guard_blocked_env"] is True
+    assert result.evidence["sensitive_path_blocked"] is True
+    assert result.evidence["bwrap_executed"] is True
+    assert result.evidence["unshare_net_present"] is True
+    assert result.evidence["host_listener_reachable"] is True
+    assert result.evidence["network_probe_blocked"] is True
     assert result.evidence["secret_env_scrubbed"] is True
     assert result.evidence["marker_seen"] is True
+    assert isinstance(result.evidence["host_listener_port"], int)
+    assert result.evidence["host_listener_port"] not in (0, 9)
+
+
+def test_stage_sandbox_fails_when_network_probe_not_blocked(smoke, ctx, monkeypatch) -> None:
+    _patch_fake_sandbox(monkeypatch)
+    monkeypatch.setattr(
+        smoke,
+        "run_process",
+        _fake_run_process([], lambda argv: _proc("AZARK_SMOKE_OK\nSECRET_SCRUBBED\nNET_OPEN\n")),
+    )
+    result = smoke.stage_sandbox_isolation(ctx)
+    assert result.status == smoke.FAIL
+    assert result.evidence["network_probe_blocked"] is False
+
+
+def test_stage_sandbox_fails_when_unshare_net_missing(smoke, ctx, monkeypatch) -> None:
+    _patch_fake_sandbox(monkeypatch, include_unshare_net=False)
+    monkeypatch.setattr(
+        smoke,
+        "run_process",
+        _fake_run_process([], lambda argv: _proc("AZARK_SMOKE_OK\nSECRET_SCRUBBED\nNET_BLOCKED\n")),
+    )
+    result = smoke.stage_sandbox_isolation(ctx)
+    assert result.status == smoke.FAIL
+    assert result.evidence["unshare_net_present"] is False
+
+
+def test_stage_sandbox_fails_when_host_listener_unreachable(smoke, ctx, monkeypatch) -> None:
+    _patch_fake_sandbox(monkeypatch)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(smoke, "probe_tcp_host_reachable", lambda *a, **k: False)
+    monkeypatch.setattr(smoke, "run_process", _fake_run_process(calls))
+    result = smoke.stage_sandbox_isolation(ctx)
+    assert result.status == smoke.FAIL
+    assert result.evidence["host_listener_reachable"] is False
+    assert calls == []
+
+
+def test_stage_sandbox_fails_when_secret_env_not_scrubbed(smoke, ctx, monkeypatch) -> None:
+    _patch_fake_sandbox(monkeypatch, leak_secret_env=True)
+    monkeypatch.setattr(
+        smoke,
+        "run_process",
+        _fake_run_process([], lambda argv: _proc("AZARK_SMOKE_OK\nSECRET_LEAKED\nNET_BLOCKED\n")),
+    )
+    result = smoke.stage_sandbox_isolation(ctx)
+    assert result.status == smoke.FAIL
+    assert result.evidence["secret_env_scrubbed"] is False
+
+
+def test_stage_sandbox_fails_when_bwrap_absent(smoke, ctx, monkeypatch) -> None:
+    _patch_fake_sandbox(monkeypatch, use_bwrap=False)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(smoke, "run_process", _fake_run_process(calls))
+    result = smoke.stage_sandbox_isolation(ctx)
+    assert result.status == smoke.FAIL
+    assert result.evidence["bwrap_executed"] is False
+    assert calls == []
 
 
 def test_stage_sandbox_fails_when_marker_missing(smoke, ctx, monkeypatch) -> None:
+    _patch_fake_sandbox(monkeypatch)
     monkeypatch.setattr(
         smoke, "run_process", _fake_run_process([], lambda argv: _proc("nope\n", returncode=1))
     )
