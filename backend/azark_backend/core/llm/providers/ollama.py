@@ -23,9 +23,7 @@ _THINK_BLOCK_RE = re.compile(
 )
 _THINK_TAG_RE = re.compile(r"</?think\b[^>]*>", flags=re.IGNORECASE)
 FAST_MODEL_FALLBACKS = (
-    "qwen3.5:2b",
     "qwen3:1.7b",
-    "qwen2.5:3b",
     "azark-4b-artemis-textonly:latest",
     "granite4.2:3b",
 )
@@ -47,8 +45,8 @@ FAST_MODEL_ENV = "AZARK_FAST_MODEL"
 DEFAULT_EDGE_4B_MODEL = "azark-4b-artemis-textonly:latest"
 DEFAULT_FAST_MODEL_FALLBACK = "qwen3:1.7b"
 
-# 4 GB VRAM context caps. Hybrid-attention Qwen3.5-4B / Qwen3.5-2B / Artemis
-# models safely address up to 32K; full-GQA / unknown models use a tighter cap.
+# 4 GB VRAM context caps. Hybrid-attention Qwen3.5-4B / Artemis models safely
+# address up to 32K; full-GQA / unknown models use a tighter cap.
 EDGE_4B_NUM_CTX_CAP = 32768
 EDGE_FULL_GQA_NUM_CTX_CAP = 4096
 
@@ -74,7 +72,7 @@ def build_ollama_edge_options(
     """Build 4 GB VRAM-safe Ollama options for edge models.
 
     Caps ``num_ctx`` for 4 GB VRAM (up to 32768 for hybrid-attention Qwen3.5-4B
-    / Qwen3.5-2B models; tighter for full-GQA models) and disables the thinking
+    / edge models; tighter for full-GQA models) and disables the thinking
     preamble when ``structured_json=True`` so constrained JSON tool-call schemas
     are never corrupted by reasoning output.
     """
@@ -85,7 +83,6 @@ def build_ollama_edge_options(
         or "qwen3.5" in model_lower
         or "qwen3:1.7b" in model_lower
         or "qwen3:2b" in model_lower
-        or "qwen3.5:2b" in model_lower
         or "4b" in model_lower
         or "2b" in model_lower
     )

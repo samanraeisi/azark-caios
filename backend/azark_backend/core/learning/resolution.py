@@ -3,7 +3,7 @@ import json
 from typing import List, Optional, Tuple
 
 from core.learning.schemas import LearningArtifact, LearningState, LearningConfidence
-from core.learning.repository import InMemoryLearningRepository
+from core.learning.repositories import InMemoryLearningRepository
 from core.llm.base import BaseLLMProvider
 
 logger = logging.getLogger("ContradictionEngine")

@@ -1,7 +1,7 @@
 """
 AZARK OS — Local Knowledge Base Ingestion & Vector Retrieval (AG10-06).
 Executes 100% offline using Local Persistent Qdrant storage (or local Qdrant HTTP if active)
-and local Ollama embeddings (nomic-embed-text, 768-dim).
+and local Ollama embeddings (qwen3-embedding:0.6b, 1024-dim).
 """
 
 import asyncio
@@ -89,7 +89,7 @@ class LocalKnowledgeBase:
             self._client = None
 
     async def get_embedding(self, text: str) -> List[float]:
-        """Fetches 768-dim vector embedding strictly from local Ollama nomic-embed-text."""
+        """Fetches vector embedding strictly from the configured local Ollama embedding model (default: qwen3-embedding:0.6b, 1024-dim)."""
         if not text or not text.strip():
             raise ValueError("Cannot generate embedding for empty text.")
 
