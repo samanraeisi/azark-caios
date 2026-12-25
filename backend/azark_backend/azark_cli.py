@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """
-AZARK OS — Canonical Unified CLI & Full-Stack Service Launcher (v3.2 Cross-Platform)
+AZARK OS — Canonical Unified CLI & On-Demand Stack Control Plane (v4.0)
+100% on-demand: nothing auto-starts at boot; the stack runs only when the
+operator explicitly runs `azark up` (`start`/`stop` only, never enable).
 Supports:
-  - `azark up` / `azark serve` [-d]         : Launch Backend (8000) + Frontend (3000) + Kiwix (8090)
-  - `azark down` / `azark stop`             : Cleanly stop Backend, Frontend & Kiwix process trees
-  - `azark restart` [-d]                    : Restart full stack cleanly
-  - `azark status`                          : Fast <50ms check of ports, Docker DBs, VRAM & local models
+  - `azark up` [--minimal|--full] [--no-docker] [--with-ollama] [--no-wait]
+              [--json] [-d]               : On-demand core/minimal/full stack launch
+  - `azark down` / `azark stop` [--keep-db]
+              [--battery-save] [--json]   : Zero-footprint stop (services + Docker)
+  - `azark restart` [-d]                  : Restart full stack cleanly
+  - `azark status` [--json]               : Services, Docker, ports, Ollama, RAM/VRAM
   - `azark logs` [target] [-f] [-n 40]      : View or follow backend/frontend/kiwix logs
   - `azark health`                          : Live /api/v1/overview telemetry (CPU/RAM/AirLLM queue)
   - `azark approvals` / `approve` / `reject`: Inspect & decide PolicyGate HITL requests from CLI
   - `azark tasks` / `boost <task_id>`       : List Operator tasks & escalate to 27B Boost
   - `azark net` [status|<profile>|reset]    : Inspect or override Sentinel network profile
   - `azark ci` [--quick] [--no-push]        : Run Sentinel CI verification gate
-  - `azark` / `azark cli`                   : Interactive Hermes & Operator REPL (FA->EN auto)
-  - `azark "<instruction>"`                 : One-shot instruction execution via NexusGateway
+  - `azark mode|perception|acie|gpu|distillation|voice|completion` : subsystem control
+  - `azark` / `azark cli` [--autostart]     : Interactive Hermes & Operator REPL (FA->EN auto)
+  - `azark "<instruction>"` [--autostart]   : One-shot instruction execution via NexusGateway
+Exit codes: 0 ok, 1 runtime error, 2 usage/invalid args, 3 auth/policy denied,
+4 service/backend unreachable.
 """
 
 from __future__ import annotations
@@ -76,8 +83,9 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 LOG_DIR = Path(tempfile.gettempdir())
 PID_STATE_FILE = LOG_DIR / "azark_stack_pids.json"
@@ -103,8 +111,8 @@ BANNER = rf"""{C_CYAN}
    ___  _____  ___  ___  _  __  ____  ____
   / _ \/_  /  / _ |/ _ \/ |/ / / __ \/ __/
  / __ | / /_ / __ / , _/    / / /_/ /\ \\  
-/_/ |_|/___//_/ |_/_/|_/_/|_/  \____/___/  {C_MAGENTA}v3.2 Unified Studio{C_RESET}
-{C_GRAY}Hermes Control Plane • AirLLM / Model Gateway • PolicyGate • FA→EN Auto{C_RESET}
+ /_/ |_|/___//_/ |_/_/|_/_/|_/  \____/___/  {C_MAGENTA}v4.0 On-Demand Control Plane{C_RESET}
+{C_GRAY}100% on-demand stack • Hermes • Model Gateway • PolicyGate • FA→EN Auto{C_RESET}
 """
 
 
@@ -441,17 +449,12 @@ def _stop_stack_detailed(include_docker: bool = False) -> Dict[str, Any]:
 
     docker_stopped = False
     if include_docker and shutil.which("docker"):
-        compose_file = BACKEND_DIR / "docker-compose.yml"
-        if compose_file.exists():
-            res = subprocess.run(
-                ["docker", "compose", "-f", str(compose_file), "stop", "postgres", "qdrant", "neo4j", "speaches"],
-                cwd=str(BACKEND_DIR),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            docker_stopped = res.returncode == 0
-            if docker_stopped:
-                stopped_labels.append("docker-infra")
+        # Stop every AZARK container by name (covers redis + automation
+        # containers that are not part of the main compose project).
+        res = _safe_run(["docker", "stop", *AZARK_DOCKER_CONTAINERS], timeout=30)
+        docker_stopped = getattr(res, "returncode", 1) == 0
+        if docker_stopped:
+            stopped_labels.append("docker-infra")
 
     if not survivors and not lingering_ports:
         try:
@@ -524,6 +527,184 @@ BATTERY_PAUSE_UNITS = ("azark-worker.service", "azark-kiwix.service", "azark-nig
 DOCKER_DB_SERVICES = ("postgres", "qdrant", "neo4j", "speaches")
 ARTEMIS_4B_MODEL = "azark-4b-artemis-textonly:latest"
 
+# ---------------------------------------------------------------------------
+# v4.0 on-demand stack profiles. Lifecycle is start/stop only: no unit or
+# container is ever enabled for boot autostart by this CLI.
+# ---------------------------------------------------------------------------
+CORE_DOCKER_SERVICES = ("postgres", "neo4j", "qdrant", "redis")
+CORE_DOCKER_CONTAINERS = ("azark_postgres", "azark_neo4j", "azark_qdrant", "azark_redis")
+FULL_DOCKER_SERVICES = CORE_DOCKER_SERVICES + ("speaches",)
+AZARK_DOCKER_CONTAINERS = CORE_DOCKER_CONTAINERS + ("azark_speaches", "azark_n8n")
+MINIMAL_SYSTEMD_UNITS = ("azark-backend.service",)
+CORE_SYSTEMD_UNITS = (
+    "azark-backend.service",
+    "azark-worker.service",
+    "azark-frontend.service",
+)
+FULL_SYSTEMD_UNITS = CORE_SYSTEMD_UNITS + ("azark-kiwix.service",)
+STACK_PROFILES: Dict[str, Dict[str, Any]] = {
+    "core": {
+        "systemd_units": CORE_SYSTEMD_UNITS,
+        "docker_services": CORE_DOCKER_SERVICES,
+        "docker_containers": CORE_DOCKER_CONTAINERS,
+        "frontend": True,
+    },
+    "minimal": {
+        "systemd_units": MINIMAL_SYSTEMD_UNITS,
+        "docker_services": ("postgres",),
+        "docker_containers": ("azark_postgres",),
+        "frontend": False,
+    },
+    "full": {
+        "systemd_units": FULL_SYSTEMD_UNITS,
+        "docker_services": FULL_DOCKER_SERVICES,
+        "docker_containers": AZARK_DOCKER_CONTAINERS,
+        "frontend": True,
+    },
+}
+
+
+def resolve_stack_profile(profile: str = "core", *, no_docker: bool = False) -> Dict[str, Any]:
+    """Resolve a named stack profile into concrete units/services (pure)."""
+    name = (profile or "core").strip().lower()
+    if name not in STACK_PROFILES:
+        raise ValueError(f"Unknown stack profile: {profile!r} (expected core, minimal, or full)")
+    spec = dict(STACK_PROFILES[name])
+    spec["name"] = name
+    if no_docker:
+        spec["docker_services"] = ()
+        spec["docker_containers"] = ()
+    return spec
+
+
+def profile_lifecycle_commands(
+    action: str,
+    profile: str = "core",
+    *,
+    no_docker: bool = False,
+) -> List[List[str]]:
+    """Pure command generation for a profiled ``up`` (systemd delegation)."""
+    if action != "up":
+        raise ValueError("profile_lifecycle_commands only supports 'up'")
+    spec = resolve_stack_profile(profile, no_docker=no_docker)
+    commands: List[List[str]] = []
+    if spec["systemd_units"]:
+        commands.append(build_systemctl_argv("start", list(spec["systemd_units"])))
+    if spec["docker_services"]:
+        commands.append(build_docker_compose_argv("up", list(spec["docker_services"])))
+    return commands
+
+
+def down_commands(*, keep_db: bool = False) -> List[List[str]]:
+    """Zero-footprint stop commands: all user units + every AZARK container."""
+    commands: List[List[str]] = [build_systemctl_argv("stop", list(SYSTEMD_ALL_UNITS))]
+    if not keep_db:
+        commands.append(["docker", "stop", *AZARK_DOCKER_CONTAINERS])
+    return commands
+
+
+def _docker_container_health(container: str) -> str:
+    """Best-effort ``docker inspect`` health/status for one container."""
+    if not shutil.which("docker"):
+        return "unavailable"
+    result = _safe_run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
+            container,
+        ],
+        timeout=5,
+    )
+    if getattr(result, "returncode", 1) != 0:
+        return "unavailable"
+    state = (getattr(result, "stdout", "") or "").strip().lower()
+    return state or "unknown"
+
+
+def wait_for_readiness(
+    spec: Optional[Dict[str, Any]] = None,
+    *,
+    timeout_s: Optional[float] = None,
+    poll_s: float = 0.5,
+) -> Dict[str, Any]:
+    """Poll Docker health + backend/frontend HTTP with a bounded deadline.
+
+    Returns a per-component payload; never raises. Under pytest the wait is
+    a single probe pass (no real network loop) unless the operator sets
+    ``AZARK_CLI_ALLOW_READINESS_WAIT=1`` — offline suites stay fast and
+    deterministic while real invocations poll until ready or timeout.
+    """
+    if spec is None:
+        spec = resolve_stack_profile("core")
+    if timeout_s is None:
+        raw_timeout = os.getenv("AZARK_UP_READINESS_TIMEOUT_S", "").strip()
+        try:
+            timeout_s = float(raw_timeout) if raw_timeout else 15.0
+        except ValueError:
+            timeout_s = 15.0
+    looping = os.getenv("PYTEST_CURRENT_TEST") is None or os.getenv(
+        "AZARK_CLI_ALLOW_READINESS_WAIT"
+    ) == "1"
+    headers = _backend_auth_headers()
+    containers = list(spec.get("docker_containers") or ())
+    expect_frontend = bool(spec.get("frontend", True))
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    payload: Dict[str, Any] = {"ready": False, "containers": {}, "backend": False, "frontend": None}
+    while True:
+        container_states = {name: _docker_container_health(name) for name in containers}
+        ok_gw, _, _ = _probe_http(
+            "http://127.0.0.1:8000/health", timeout=1.5, headers=headers
+        )
+        if not ok_gw:
+            ok_gw, _, _ = _probe_http(
+                "http://127.0.0.1:8000/api/v1/health", timeout=1.5, headers=headers
+            )
+        payload["containers"] = container_states
+        payload["backend"] = bool(ok_gw)
+        if expect_frontend:
+            front_ok, _, _ = _probe_http("http://127.0.0.1:3000/", timeout=1.5)
+            payload["frontend"] = bool(front_ok)
+        containers_ready = all(
+            state in {"healthy", "running"} for state in container_states.values()
+        ) if container_states else True
+        payload["ready"] = bool(payload["backend"] and containers_ready and payload["frontend"] is not False)
+        if payload["ready"] or not looping or time.monotonic() >= deadline:
+            break
+        time.sleep(poll_s)
+    return payload
+
+
+def print_readiness_payload(payload: Dict[str, Any]) -> None:
+    for name, state in sorted((payload.get("containers") or {}).items()):
+        print(f"• {C_BOLD}container {name}:{C_RESET} {state}")
+    print(f"• {C_BOLD}backend http://127.0.0.1:8000/health:{C_RESET} {'ready' if payload.get('backend') else 'not ready'}")
+    if payload.get("frontend") is not None:
+        print(f"• {C_BOLD}frontend http://127.0.0.1:3000:{C_RESET} {'ready' if payload.get('frontend') else 'not ready'}")
+
+
+def ensure_ollama_on_demand() -> Dict[str, Any]:
+    """Start Ollama on demand only when inactive; otherwise print a hint.
+
+    Never enables any service and never blocks on a long wait: one bounded
+    ``systemctl --user start`` attempt via the injectable runner seam.
+    """
+    if _is_port_open("127.0.0.1", 11434):
+        print(f"{C_GREEN}[✓] Ollama already reachable on 127.0.0.1:11434.{C_RESET}")
+        return {"reachable": True, "started": False}
+    if detect_systemd_user() and shutil.which("systemctl"):
+        result = _safe_run(["systemctl", "--user", "start", "ollama.service"], timeout=5)
+        if getattr(result, "returncode", 1) == 0:
+            print(f"{C_GREEN}[✓] Ollama start requested (systemd-user, on-demand only).{C_RESET}")
+            return {"reachable": True, "started": True}
+    print(
+        f"{C_YELLOW}[!] Ollama is not running on 127.0.0.1:11434. "
+        f"Start it manually with `systemctl --user start ollama` or `ollama serve`, "
+        f"then re-run `azark up --with-ollama`.{C_RESET}"
+    )
+    return {"reachable": False, "started": False}
+
 
 def _run_process(argv: List[str], timeout: Optional[float] = 10) -> subprocess.CompletedProcess:
     return subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
@@ -536,15 +717,31 @@ def _safe_run(argv: List[str], timeout: Optional[float] = 10) -> subprocess.Comp
         return subprocess.CompletedProcess(list(argv), 127, stdout="", stderr="unavailable")
 
 
-def detect_systemd_user(*, platform_name: Optional[str] = None, runner=None, which=None) -> bool:
+# Standardized process exit codes (v4.0 contract).
+EXIT_OK = 0
+EXIT_RUNTIME_ERROR = 1
+EXIT_USAGE = 2
+EXIT_AUTH_DENIED = 3
+EXIT_UNREACHABLE = 4
+
+
+def detect_systemd_user(platform_name: Optional[str] = None, *, runner=None, which=None) -> bool:
     """True only on Linux hosts with a reachable ``systemctl --user``.
 
-    Windows and non-systemd hosts return False so callers keep the portable
-    subprocess fallback. ``runner``/``which`` are injectable for offline tests.
+    ``platform_name`` defaults to ``sys.platform``; an explicit value always
+    wins over the host ``os.name`` so offline tests can simulate a Linux
+    runner on any host. Windows (any ``win*`` platform) and non-systemd
+    hosts return False so callers keep the portable subprocess fallback.
+    ``runner``/``which`` are injectable for offline tests.
     """
-    name = platform_name or sys.platform
-    if "win" in name or os.name == "nt" or not name.startswith("linux"):
-        return False
+    if platform_name is not None:
+        name = str(platform_name)
+        if name.startswith("win") or "win" in name or not name.startswith("linux"):
+            return False
+    else:
+        name = sys.platform
+        if name.startswith("win") or os.name == "nt" or not name.startswith("linux"):
+            return False
     which_fn = which or shutil.which
     if not which_fn("systemctl"):
         return False
@@ -609,23 +806,134 @@ def _run_lifecycle_commands(commands: Sequence[Sequence[str]]) -> int:
     return 0
 
 
-def lifecycle_up(*, background: bool = False) -> int:
-    if detect_systemd_user():
-        code = _run_lifecycle_commands(lifecycle_commands("up"))
-        if code == 0:
-            print(f"{C_GREEN}[✓] AZARK user services started via systemd.{C_RESET}")
-        return code
-    return run_fullstack_stack(background=background)
+def parse_up_args(args: Sequence[str]) -> Dict[str, Any]:
+    """Parse ``azark up`` flags into a lifecycle options dict (pure)."""
+    opts: Dict[str, Any] = {
+        "background": any(flag in args for flag in ("-d", "--bg", "--daemon")),
+        "profile": "core",
+        "no_docker": False,
+        "with_ollama": False,
+        "no_wait": False,
+        "json_mode": False,
+        "resume": "--resume" in args,
+    }
+    for token in args:
+        if token == "--minimal":
+            opts["profile"] = "minimal"
+        elif token == "--full":
+            opts["profile"] = "full"
+        elif token == "--core":
+            opts["profile"] = "core"
+        elif token.startswith("--profile="):
+            opts["profile"] = token.partition("=")[2].strip().lower() or "core"
+        elif token == "--no-docker":
+            opts["no_docker"] = True
+        elif token == "--with-ollama":
+            opts["with_ollama"] = True
+        elif token == "--no-wait":
+            opts["no_wait"] = True
+        elif token == "--json":
+            opts["json_mode"] = True
+    return opts
 
 
-def lifecycle_down(*, include_docker: bool = False) -> int:
+def parse_down_args(args: Sequence[str]) -> Dict[str, Any]:
+    """Parse ``azark down`` flags into a lifecycle options dict (pure)."""
+    return {
+        "battery_save": "--battery-save" in args,
+        "keep_db": "--keep-db" in args,
+        "json_mode": "--json" in args,
+        "include_docker": any(flag in args for flag in ("--all", "-a", "--docker")),
+    }
+
+
+def lifecycle_up(
+    *,
+    background: bool = False,
+    profile: str = "core",
+    no_docker: bool = False,
+    with_ollama: bool = False,
+    no_wait: bool = False,
+    json_mode: bool = False,
+) -> int:
+    spec = resolve_stack_profile(profile, no_docker=no_docker)
     if detect_systemd_user():
-        code = _run_lifecycle_commands(lifecycle_commands("down", include_docker=include_docker))
-        if code == 0:
+        code = _run_lifecycle_commands(
+            profile_lifecycle_commands("up", profile, no_docker=no_docker)
+        )
+        if code != 0:
+            if json_mode:
+                print(json.dumps({"profile": spec["name"], "started": False, "exit_code": code}, indent=2))
+            return code
+        if spec["name"] == "full" and not no_docker:
+            # Optional automation container: best-effort, never fails the up.
+            _safe_run(["docker", "start", "azark_n8n"], timeout=10)
+        if with_ollama:
+            ensure_ollama_on_demand()
+        readiness: Optional[Dict[str, Any]] = None
+        if not no_wait:
+            readiness = wait_for_readiness(spec)
+            print_readiness_payload(readiness)
+        if json_mode:
+            print(
+                json.dumps(
+                    {
+                        "profile": spec["name"],
+                        "started": True,
+                        "systemd_units": list(spec["systemd_units"]),
+                        "docker_services": list(spec["docker_services"]),
+                        "readiness": readiness,
+                    },
+                    indent=2,
+                    default=str,
+                )
+            )
+        else:
+            print(f"{C_GREEN}[✓] AZARK {spec['name']} stack started via systemd (on-demand).{C_RESET}")
+        return 0
+    if (
+        spec["name"] == "core"
+        and not no_docker
+        and not with_ollama
+        and not no_wait
+        and not json_mode
+    ):
+        return run_fullstack_stack(background=background)
+    return run_fullstack_stack(
+        background=background,
+        profile=spec["name"],
+        no_docker=no_docker,
+        with_ollama=with_ollama,
+        no_wait=no_wait,
+        json_mode=json_mode,
+    )
+
+
+def lifecycle_down(
+    *, include_docker: bool = True, keep_db: bool = False, json_mode: bool = False
+) -> int:
+    effective_docker = bool(include_docker and not keep_db)
+    if detect_systemd_user():
+        code = _run_lifecycle_commands(down_commands(keep_db=not effective_docker))
+        if json_mode:
+            print(
+                json.dumps(
+                    {
+                        "stopped": True,
+                        "docker_stopped": effective_docker,
+                        "exit_code": code,
+                    },
+                    indent=2,
+                )
+            )
+        elif code == 0:
             print(f"{C_GREEN}[✓] AZARK user services stopped via systemd.{C_RESET}")
         return code
-    res = _stop_stack_detailed(include_docker=include_docker)
+    res = _stop_stack_detailed(include_docker=effective_docker)
     detail = f" ({', '.join(res['stopped'])})" if res["stopped"] else ""
+    if json_mode:
+        print(json.dumps({**res, "docker_stopped": effective_docker}, indent=2, default=str))
+        return 1 if res["survivors"] or res["open_ports"] else 0
     if res["survivors"] or res["open_ports"]:
         print(f"{C_RED}[✖] Incomplete stop{detail}. Surviving PIDs={res['survivors']} Open ports={res['open_ports']}{C_RESET}")
         return 1
@@ -633,15 +941,40 @@ def lifecycle_down(*, include_docker: bool = False) -> int:
     return 0
 
 
-def lifecycle_restart(*, background: bool = False) -> int:
+def lifecycle_restart(
+    *,
+    background: bool = False,
+    profile: str = "core",
+    no_docker: bool = False,
+    no_wait: bool = False,
+    json_mode: bool = False,
+) -> int:
+    spec = resolve_stack_profile(profile, no_docker=no_docker)
     if detect_systemd_user():
-        code = _run_lifecycle_commands(lifecycle_commands("restart"))
-        if code == 0:
+        if spec["name"] == "core" and not no_docker and not json_mode:
+            commands = lifecycle_commands("restart")
+        else:
+            commands = [build_systemctl_argv("restart", list(spec["systemd_units"]))]
+            if spec["docker_services"]:
+                commands.append(build_docker_compose_argv("up", list(spec["docker_services"])))
+        code = _run_lifecycle_commands(commands)
+        if json_mode:
+            print(json.dumps({"profile": spec["name"], "restarted": code == 0, "exit_code": code}, indent=2))
+        elif code == 0:
             print(f"{C_GREEN}[✓] AZARK user services restarted via systemd.{C_RESET}")
         return code
     _stop_stack_processes()
     time.sleep(0.4)
-    return run_fullstack_stack(background=background)
+    if spec["name"] == "core" and not no_docker and not no_wait and not json_mode:
+        return run_fullstack_stack(background=background)
+    return run_fullstack_stack(
+        background=background,
+        profile=spec["name"],
+        no_docker=no_docker,
+        with_ollama=False,
+        no_wait=no_wait,
+        json_mode=json_mode,
+    )
 
 
 def lifecycle_battery_save() -> int:
@@ -782,6 +1115,11 @@ def collect_status_payload() -> Dict[str, Any]:
         defense = _v2_defense_status()
     except Exception as exc:
         defense = {"version": "2.0.0-mit", "defenses": {}, "error": str(exc)}
+    free_ram = _free_ram_bytes()
+    ports = {
+        str(port): bool(_is_port_open("127.0.0.1", port))
+        for port in (8000, 3000, 8090, 11434, 18000)
+    }
     return {
         "status": "ok",
         "systemd_user": systemd,
@@ -789,6 +1127,11 @@ def collect_status_payload() -> Dict[str, Any]:
         "docker": {"available": shutil.which("docker") is not None, "running": _docker_running_names()},
         "gpu": _gpu_payload(),
         "ollama": _ollama_payload(),
+        "ports": ports,
+        "inference_mode": _inference_mode_payload(),
+        "ram": {
+            "available_mib": (free_ram // (1024 * 1024)) if free_ram is not None else None,
+        },
         "defense_status": defense,
         "defenses": defense.get("defenses", {}),
     }
@@ -809,6 +1152,21 @@ def print_status_payload(payload: Dict[str, Any]) -> None:
         f"• {C_BOLD}Ollama models:{C_RESET} running={ollama.get('running_models') or []} "
         f"4b={ollama.get('active_4b')} 2b={ollama.get('active_2b')} artemis4b={ollama.get('has_artemis_4b')}"
     )
+    ports = payload.get("ports") or {}
+    if ports:
+        print(
+            f"• {C_BOLD}Ports:{C_RESET} "
+            + ", ".join(f"{port}={'UP' if up else 'DOWN'}" for port, up in sorted(ports.items()))
+        )
+    inference = payload.get("inference_mode") or {}
+    if inference:
+        print(
+            f"• {C_BOLD}Inference mode:{C_RESET} {inference.get('mode')} "
+            f"(external_enabled={inference.get('external_enabled')})"
+        )
+    ram = payload.get("ram") or {}
+    if ram.get("available_mib") is not None:
+        print(f"• {C_BOLD}Available RAM:{C_RESET} {ram.get('available_mib')} MiB")
     print(f"{C_BOLD}=== v2.0 Defense Matrix ==={C_RESET}")
     for pillar, detail in sorted((payload.get("defenses") or {}).items()):
         print(f"• {C_BOLD}{pillar}:{C_RESET} {detail}")
@@ -1296,6 +1654,576 @@ def _api_request(
         raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"Backend unreachable at {base_url} ({exc.reason}). Run `azark up -d` first.") from exc
+
+
+# ---------------------------------------------------------------------------
+# v4.0 subsystem wiring: mode / perception / acie / gpu / distillation /
+# voice / completion. Backend calls go through _api_request and host probes
+# through _safe_run / _probe_http so offline tests can mock every seam.
+# ---------------------------------------------------------------------------
+ALL_SUBCOMMANDS = (
+    "up",
+    "down",
+    "stop",
+    "restart",
+    "status",
+    "health",
+    "logs",
+    "approvals",
+    "approve",
+    "reject",
+    "tasks",
+    "boost",
+    "net",
+    "ci",
+    "doctor",
+    "defense",
+    "mission",
+    "nightly",
+    "skills",
+    "memory",
+    "code",
+    "mode",
+    "perception",
+    "acie",
+    "gpu",
+    "distillation",
+    "voice",
+    "completion",
+    "route",
+    "cli",
+    "autonomous",
+    "hw",
+)
+
+
+def _has_api_key() -> bool:
+    return bool(
+        os.getenv("AZARK_ADMIN_KEY")
+        or os.getenv("AZARK_API_KEY")
+        or os.getenv("AZARK_VIEWER_KEY")
+    )
+
+
+def _api_error_exit_code(exc: Exception) -> int:
+    text = str(exc)
+    lowered = text.lower()
+    if any(token in text for token in ("401", "403")) or "unauthorized" in lowered or "forbidden" in lowered:
+        return EXIT_AUTH_DENIED
+    if "unreachable" in lowered or "connection" in lowered or "timed out" in lowered or "urlopen error" in lowered:
+        return EXIT_UNREACHABLE
+    return EXIT_RUNTIME_ERROR
+
+
+def _parse_env_file(path: Optional[Path] = None) -> Dict[str, str]:
+    target = Path(path) if path is not None else ENV_FILE
+    values: Dict[str, str] = {}
+    try:
+        if target.is_file():
+            for raw_line in target.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                values[key.strip()] = val.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return values
+
+
+def _inference_mode_payload(env_file: Optional[Path] = None) -> Dict[str, Any]:
+    file_values = _parse_env_file(env_file)
+    mode = (
+        file_values.get("AZARK_INFERENCE_MODE")
+        or os.getenv("AZARK_INFERENCE_MODE")
+        or "local_only"
+    ).strip().lower()
+    if mode not in {"local_only", "explicit_cloud_allowed"}:
+        mode = "local_only"
+    raw_enabled = (
+        file_values.get("AZARK_EXTERNAL_INFERENCE_ENABLED")
+        or os.getenv("AZARK_EXTERNAL_INFERENCE_ENABLED")
+        or "false"
+    ).strip().lower()
+    external = raw_enabled in {"1", "true", "yes", "on"}
+    return {
+        "mode": mode,
+        "external_enabled": external,
+        "AZARK_INFERENCE_MODE": mode,
+        "AZARK_EXTERNAL_INFERENCE_ENABLED": "true" if external else "false",
+    }
+
+
+def _write_env_updates(updates: Dict[str, str], env_file: Optional[Path] = None) -> Path:
+    target = Path(env_file) if env_file is not None else ENV_FILE
+    try:
+        lines = (
+            target.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if target.is_file()
+            else []
+        )
+    except OSError:
+        lines = []
+    seen: Set[str] = set()
+    out_lines: List[str] = []
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        key = stripped.partition("=")[0].strip() if "=" in stripped and not stripped.startswith("#") else ""
+        if key and key in updates:
+            out_lines.append(f"{key}={updates[key]}")
+            seen.add(key)
+        else:
+            out_lines.append(raw_line)
+    for key, value in updates.items():
+        if key not in seen:
+            out_lines.append(f"{key}={value}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    if os.name != "nt":
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+    return target
+
+
+def cmd_mode(args: List[str], *, env_file: Optional[Path] = None) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+    if sub in ("local", "cloud"):
+        updates = (
+            {"AZARK_INFERENCE_MODE": "local_only", "AZARK_EXTERNAL_INFERENCE_ENABLED": "false"}
+            if sub == "local"
+            else {
+                "AZARK_INFERENCE_MODE": "explicit_cloud_allowed",
+                "AZARK_EXTERNAL_INFERENCE_ENABLED": "true",
+            }
+        )
+        try:
+            _write_env_updates(updates, env_file)
+        except OSError as exc:
+            print(f"{C_RED}[✖] Could not update env file: {exc}{C_RESET}", file=sys.stderr)
+            return EXIT_RUNTIME_ERROR
+        for key, value in updates.items():
+            os.environ[key] = value
+        payload = _inference_mode_payload(env_file)
+    elif sub == "status":
+        payload = _inference_mode_payload(env_file)
+    else:
+        print("usage: azark mode [status|local|cloud] [--json]", file=sys.stderr)
+        return EXIT_USAGE
+    if json_mode:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Inference mode: {payload['mode']} (external_enabled={payload['external_enabled']})")
+    return EXIT_OK
+
+
+def cmd_perception(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+    if not _has_api_key():
+        print(
+            f"{C_RED}[✖] Refusing perception call: no AZARK API key configured "
+            f"(fail-closed). Set a key in the backend env file.{C_RESET}",
+            file=sys.stderr,
+        )
+        return EXIT_AUTH_DENIED
+    try:
+        if sub == "status":
+            payload = _api_request("GET", "/api/v1/perception/status")
+        elif sub == "kill-switch":
+            tail = [a.lower() for a in rest[1:]]
+            if not tail or tail[0] not in ("on", "off"):
+                print("usage: azark perception kill-switch <on|off>", file=sys.stderr)
+                return EXIT_USAGE
+            engage = tail[0] == "on"
+            payload = _api_request(
+                "POST",
+                "/api/v1/perception/kill-switch",
+                {"engage": engage, "reason": f"azark cli kill-switch {'on' if engage else 'off'}"},
+            )
+        elif sub == "audit":
+            limit = 50
+            if "--limit" in rest:
+                pos = rest.index("--limit")
+                if pos + 1 >= len(rest):
+                    print("usage: azark perception audit --limit <N>", file=sys.stderr)
+                    return EXIT_USAGE
+                try:
+                    limit = int(rest[pos + 1])
+                except ValueError:
+                    print("--limit must be an integer", file=sys.stderr)
+                    return EXIT_USAGE
+                if not 1 <= limit <= 200:
+                    print("--limit must be between 1 and 200", file=sys.stderr)
+                    return EXIT_USAGE
+            payload = _api_request("GET", f"/api/v1/perception/audit?limit={limit}")
+        else:
+            print("usage: azark perception [status|kill-switch <on|off>|audit [--limit N]] [--json]", file=sys.stderr)
+            return EXIT_USAGE
+    except RuntimeError as exc:
+        print(f"{C_RED}[✖] {exc}{C_RESET}", file=sys.stderr)
+        return _api_error_exit_code(exc)
+    if json_mode or sub == "audit":
+        print(json.dumps(payload, indent=2, default=str))
+    elif sub == "kill-switch":
+        print(f"{C_GREEN}[✓] Perception kill-switch updated.{C_RESET}")
+        print(json.dumps(payload, indent=2, default=str))
+    else:
+        print(json.dumps(payload, indent=2, default=str))
+    return EXIT_OK
+
+
+def _grant_file_arg(rest: Sequence[str]) -> Optional[str]:
+    for idx, token in enumerate(rest):
+        if token == "--grant-file" and idx + 1 < len(rest):
+            return rest[idx + 1]
+        if token.startswith("--grant-file="):
+            return token.partition("=")[2]
+    return None
+
+
+def cmd_acie(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+    if not _has_api_key():
+        print(
+            f"{C_RED}[✖] Refusing ACIE call: no AZARK API key configured (fail-closed).{C_RESET}",
+            file=sys.stderr,
+        )
+        return EXIT_AUTH_DENIED
+    try:
+        if sub == "status":
+            payload = _api_request("GET", "/api/v1/acie/status")
+        elif sub == "proposals":
+            path = "/api/v1/acie/proposals"
+            if "--status" in rest:
+                pos = rest.index("--status")
+                if pos + 1 >= len(rest):
+                    print("usage: azark acie proposals [--status <value>]", file=sys.stderr)
+                    return EXIT_USAGE
+                path = f"{path}?status={urllib.parse.quote(rest[pos + 1])}"
+            payload = _api_request("GET", path)
+        elif sub in ("promote", "revoke"):
+            positional = [a for a in rest[1:] if not a.startswith("--")]
+            grant_file = _grant_file_arg(rest[1:])
+            if not positional or not grant_file:
+                print(
+                    f"usage: azark acie {sub} <proposal_id> --grant-file <path>",
+                    file=sys.stderr,
+                )
+                return EXIT_USAGE
+            proposal_id = positional[0]
+            try:
+                loaded = json.loads(Path(grant_file).read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                print(f"{C_RED}[✖] Could not read FounderGate grant file: {exc}{C_RESET}", file=sys.stderr)
+                return EXIT_USAGE
+            if not isinstance(loaded, dict):
+                print("FounderGate grant file must contain a JSON object.", file=sys.stderr)
+                return EXIT_USAGE
+            artifact = (
+                loaded.get("founder_artifact")
+                or loaded.get("founder_approval")
+                or loaded
+            )
+            payload = _api_request(
+                "POST",
+                f"/api/v1/acie/proposals/{urllib.parse.quote(proposal_id)}/{sub}",
+                {
+                    "founder_artifact": artifact,
+                    "owner_approved": False,
+                    "reason": f"azark cli acie {sub} {proposal_id}",
+                },
+            )
+        else:
+            print(
+                "usage: azark acie [status|proposals [--status S]|promote <id> --grant-file <path>|revoke <id> --grant-file <path>] [--json]",
+                file=sys.stderr,
+            )
+            return EXIT_USAGE
+    except RuntimeError as exc:
+        print(f"{C_RED}[✖] {exc}{C_RESET}", file=sys.stderr)
+        return _api_error_exit_code(exc)
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    elif sub in ("promote", "revoke"):
+        print(f"{C_GREEN}[✓] ACIE proposal {sub}d via FounderGate grant.{C_RESET}")
+        print(json.dumps(payload, indent=2, default=str))
+    else:
+        print(json.dumps(payload, indent=2, default=str))
+    return EXIT_OK
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(str(os.getenv(name, "")).strip())
+    except ValueError:
+        return default
+
+
+def collect_gpu_payload() -> Dict[str, Any]:
+    governor_payload: Dict[str, Any]
+    try:
+        from core.llm.gpu_arbiter import get_gpu_governor
+
+        governor_payload = dict(get_gpu_governor().snapshot())
+    except Exception as exc:
+        governor_payload = {"available": False, "error": str(exc)}
+    gpu = _gpu_payload()
+    temp_c: Optional[int] = None
+    util_pct: Optional[int] = None
+    tele = _safe_run(
+        [
+            "nvidia-smi",
+            "--query-gpu=temperature.gpu,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ],
+        timeout=5,
+    )
+    tele_out = (getattr(tele, "stdout", "") or "").strip()
+    if getattr(tele, "returncode", 1) == 0 and tele_out:
+        parts = [p.strip() for p in tele_out.splitlines()[0].split(",")]
+        digits = [[c for c in part if c.isdigit() or c == "-"] for part in parts]
+        try:
+            if len(parts) >= 2 and digits[0] and digits[1]:
+                temp_c = int("".join(digits[0]))
+                util_pct = int("".join(digits[1]))
+        except ValueError:
+            temp_c, util_pct = None, None
+    free_ram = _free_ram_bytes()
+    ram_mib = (free_ram // (1024 * 1024)) if free_ram is not None else None
+    budget = _env_int("AZARK_VRAM_BUDGET_MIB", 3800)
+    min_ram = _env_int("AZARK_MIN_FREE_RAM_MIB", 2560)
+    max_temp = _env_int("AZARK_MAX_GPU_TEMP_C", 70)
+    used = gpu.get("used_mib")
+    return {
+        "governor": governor_payload,
+        "gpu": gpu,
+        "gpu_temp_c": temp_c,
+        "gpu_util_pct": util_pct,
+        "ram_available_mib": ram_mib,
+        "guardrails": {
+            "AZARK_VRAM_BUDGET_MIB": budget,
+            "AZARK_MIN_FREE_RAM_MIB": min_ram,
+            "AZARK_MAX_GPU_TEMP_C": max_temp,
+        },
+        "checks": {
+            "vram_within_budget": (used <= budget) if isinstance(used, int) else None,
+            "ram_sufficient": (ram_mib >= min_ram) if ram_mib is not None else None,
+            "temp_within_limit": (temp_c <= max_temp) if temp_c is not None else None,
+        },
+    }
+
+
+def cmd_gpu(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+    if sub != "status":
+        print("usage: azark gpu [status] [--json]", file=sys.stderr)
+        return EXIT_USAGE
+    payload = collect_gpu_payload()
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    else:
+        gpu = payload.get("gpu") or {}
+        print(f"• {C_BOLD}GPU:{C_RESET} {gpu.get('raw') or 'Unavailable'}")
+        print(f"• {C_BOLD}GPU temp/util:{C_RESET} {payload.get('gpu_temp_c')}C / {payload.get('gpu_util_pct')}%")
+        print(f"• {C_BOLD}Available RAM:{C_RESET} {payload.get('ram_available_mib')} MiB")
+        print(f"• {C_BOLD}Guardrails:{C_RESET} {payload.get('guardrails')}")
+        print(f"• {C_BOLD}Checks:{C_RESET} {payload.get('checks')}")
+        print(f"• {C_BOLD}Governor:{C_RESET} {payload.get('governor')}")
+    return EXIT_OK
+
+
+def cmd_distillation(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+    if sub != "status":
+        print("usage: azark distillation [status] [--json]", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        payload = _api_request("GET", "/api/v1/distillation/training/runs")
+    except RuntimeError as exc:
+        print(f"{C_RED}[✖] {exc}{C_RESET}", file=sys.stderr)
+        return _api_error_exit_code(exc)
+    if json_mode:
+        print(json.dumps(payload, indent=2, default=str))
+    else:
+        runs = payload.get("runs") or []
+        print(f"• {C_BOLD}Active student:{C_RESET} {payload.get('active_student')}")
+        print(f"• {C_BOLD}Baseline model:{C_RESET} {payload.get('baseline_model')}")
+        print(f"• {C_BOLD}Training runs:{C_RESET} {len(runs) if isinstance(runs, list) else runs}")
+        print(json.dumps(payload, indent=2, default=str))
+    return EXIT_OK
+
+
+def collect_voice_payload() -> Dict[str, Any]:
+    stt_model = (os.getenv("AZARK_STT_MODEL") or "Systran/faster-whisper-small").strip()
+    tts_model = (
+        os.getenv("AZARK_TTS_MODEL") or "speaches-ai/Kokoro-82M-v1.0-ONNX-fp16"
+    ).strip()
+    return {
+        "container": "azark_speaches",
+        "state": _docker_container_health("azark_speaches"),
+        "reachable_18000": bool(_is_port_open("127.0.0.1", 18000)),
+        "stt_model": stt_model,
+        "tts_model": tts_model,
+        "tts_voice": (os.getenv("AZARK_TTS_VOICE") or "af_heart").strip(),
+        "onnx_configured": "onnx" in tts_model.lower(),
+    }
+
+
+def cmd_voice(args: List[str]) -> int:
+    json_mode = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    sub = rest[0].lower() if rest else "status"
+    if sub == "status":
+        payload = collect_voice_payload()
+        if json_mode:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"• {C_BOLD}azark_speaches:{C_RESET} {payload['state']} (18000 open={payload['reachable_18000']})")
+            print(f"• {C_BOLD}STT model:{C_RESET} {payload['stt_model']}")
+            print(f"• {C_BOLD}TTS model (ONNX):{C_RESET} {payload['tts_model']} configured={payload['onnx_configured']}")
+        return EXIT_OK
+    if sub in ("start", "stop"):
+        if not shutil.which("docker"):
+            print(
+                f"{C_RED}[✖] Docker CLI unavailable; cannot {sub} azark_speaches. "
+                f"Install Docker, then run `azark voice {sub}`.{C_RESET}",
+                file=sys.stderr,
+            )
+            return EXIT_UNREACHABLE
+        action = "start" if sub == "start" else "stop"
+        result = _safe_run(["docker", action, "azark_speaches"], timeout=30)
+        code = EXIT_OK if getattr(result, "returncode", 1) == 0 else EXIT_RUNTIME_ERROR
+        payload = {**collect_voice_payload(), "action": action, "exit_code": code}
+        if json_mode:
+            print(json.dumps(payload, indent=2))
+        elif code == 0:
+            print(f"{C_GREEN}[✓] Voice container {action} requested (azark_speaches).{C_RESET}")
+        else:
+            print(f"{C_RED}[✖] docker {action} failed for azark_speaches.{C_RESET}", file=sys.stderr)
+        return code
+    print("usage: azark voice [status|start|stop] [--json]", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _completion_bash() -> str:
+    commands = " ".join(ALL_SUBCOMMANDS)
+    return (
+        "# azark bash completion (generated by `azark completion bash`)\n"
+        "_azark_completions() {\n"
+        "  local cur prev\n"
+        "  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n"
+        "  prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n"
+        f"  local commands=\"{commands}\"\n"
+        "  local flags=\"--json --minimal --full --core --no-docker --with-ollama --no-wait --keep-db --battery-save --resume --autostart --raw --dry-run --quick --help\"\n"
+        "  if [ \"$COMP_CWORD\" -eq 1 ]; then\n"
+        "    COMPREPLY=( $(compgen -W \"$commands\" -- \"$cur\") )\n"
+        "    return 0\n"
+        "  fi\n"
+        "  case \"$prev\" in\n"
+        "    completion) COMPREPLY=( $(compgen -W \"bash zsh\" -- \"$cur\") ); return 0 ;;\n"
+        "    mode) COMPREPLY=( $(compgen -W \"status local cloud\" -- \"$cur\") ); return 0 ;;\n"
+        "    perception) COMPREPLY=( $(compgen -W \"status kill-switch audit on off\" -- \"$cur\") ); return 0 ;;\n"
+        "    acie) COMPREPLY=( $(compgen -W \"status proposals promote revoke\" -- \"$cur\") ); return 0 ;;\n"
+        "    voice) COMPREPLY=( $(compgen -W \"status start stop\" -- \"$cur\") ); return 0 ;;\n"
+        "  esac\n"
+        "  COMPREPLY=( $(compgen -W \"$flags\" -- \"$cur\") )\n"
+        "}\n"
+        "complete -F _azark_completions azark\n"
+    )
+
+
+def _completion_zsh() -> str:
+    commands = " ".join(ALL_SUBCOMMANDS)
+    return (
+        "#compdef azark\n"
+        "# azark zsh completion (generated by `azark completion zsh`)\n"
+        "_azark() {\n"
+        f"  local -a commands=({commands})\n"
+        "  local -a flags=(--json --minimal --full --core --no-docker --with-ollama --no-wait --keep-db --battery-save --resume --autostart --raw --dry-run --quick --help)\n"
+        "  _arguments '1:command:->cmd' '*::arg:->args'\n"
+        "  case $state in\n"
+        "    cmd) _values 'azark command' $commands ;;\n"
+        "    args)\n"
+        "      case ${words[1]} in\n"
+        "        completion) _values 'shell' bash zsh ;;\n"
+        "        mode) _values 'mode' status local cloud ;;\n"
+        "        perception) _values 'perception action' status kill-switch audit on off ;;\n"
+        "        acie) _values 'acie action' status proposals promote revoke ;;\n"
+        "        voice) _values 'voice action' status start stop ;;\n"
+        "        *) _values 'flag' $flags ;;\n"
+        "      esac ;;\n"
+        "  esac\n"
+        "}\n"
+        "_azark \"$@\"\n"
+    )
+
+
+def cmd_completion(args: List[str]) -> int:
+    positional = [a.lower() for a in args if not a.startswith("-")]
+    shell = positional[0] if positional else ""
+    if shell == "bash":
+        sys.stdout.write(_completion_bash())
+        return EXIT_OK
+    if shell == "zsh":
+        sys.stdout.write(_completion_zsh())
+        return EXIT_OK
+    print("usage: azark completion <bash|zsh>", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _backend_online() -> bool:
+    headers = _backend_auth_headers()
+    ok, _, _ = _probe_http("http://127.0.0.1:8000/health", timeout=1.5, headers=headers)
+    if ok:
+        return True
+    ok, _, _ = _probe_http(
+        "http://127.0.0.1:8000/api/v1/overview", timeout=1.5, headers=headers
+    )
+    if ok:
+        return True
+    return bool(_is_port_open("127.0.0.1", 8000))
+
+
+def ensure_backend_for_interactive(args: Sequence[str]) -> Optional[int]:
+    """Offline REPL/one-shot guard.
+
+    Returns ``None`` when the session may proceed, otherwise the process
+    exit code to use (``4`` backend unreachable, or the ``up`` failure
+    code). With ``--autostart`` the core stack is brought up first.
+    """
+    if _backend_online():
+        return None
+    if "--autostart" in args:
+        opts = parse_up_args([a for a in args if a != "--autostart"])
+        code = lifecycle_up(
+            background=True,
+            profile=str(opts.get("profile") or "core"),
+            no_docker=bool(opts.get("no_docker")),
+            with_ollama=bool(opts.get("with_ollama")),
+            no_wait=bool(opts.get("no_wait")),
+        )
+        if code != 0:
+            return code
+        if _backend_online():
+            return None
+    print(
+        f"{C_YELLOW}[AZARK] Backend is offline (127.0.0.1:8000 unreachable). "
+        f"Run `azark up` first, or re-run with `azark --autostart ...` "
+        f"to start the core stack on demand.{C_RESET}",
+        file=sys.stderr,
+    )
+    return EXIT_UNREACHABLE
 
 
 def print_fast_status() -> None:
@@ -1901,14 +2829,19 @@ def cmd_ci(args: List[str]) -> int:
     return subprocess.call([str(VENV_PYTHON), "-m", "pytest", *pytest_args, "-v"], cwd=str(BACKEND_DIR))
 
 
-def _ensure_docker_infra() -> None:
+def _ensure_docker_infra(services: Optional[Sequence[str]] = None) -> None:
     """Ensures core local Docker infrastructure containers are running without conflicting on port 8000."""
-    required_ports = (
+    all_ports = (
         ("postgres", 15432),
         ("qdrant", 16333),
         ("neo4j", 17687),
         ("speaches", 18000),
     )
+    if services is None:
+        required_ports = all_ports
+    else:
+        wanted = set(services)
+        required_ports = tuple(pair for pair in all_ports if pair[0] in wanted)
     missing = [name for name, port in required_ports if not _is_port_open("127.0.0.1", port)]
     if not missing:
         return
@@ -1939,14 +2872,39 @@ def _ensure_docker_infra() -> None:
         time.sleep(0.4)
 
 
-def run_fullstack_stack(background: bool = False) -> int:
+def run_fullstack_stack(
+    background: bool = False,
+    profile: str = "core",
+    no_docker: bool = False,
+    with_ollama: bool = False,
+    no_wait: bool = False,
+    json_mode: bool = False,
+) -> int:
     """Starts Docker DBs/Voice, Backend (8000), Frontend (3000), and optional Kiwix (8090) with real HTTP readiness."""
-    _ensure_docker_infra()
+    try:
+        spec = resolve_stack_profile(profile, no_docker=no_docker)
+    except ValueError as exc:
+        print(f"{C_RED}[✖] {exc}{C_RESET}", file=sys.stderr)
+        return EXIT_USAGE
+    want_frontend = bool(spec.get("frontend", True))
+    if no_docker:
+        pass
+    elif spec["name"] == "minimal":
+        _ensure_docker_infra(["postgres"])
+    else:
+        _ensure_docker_infra()
+    if with_ollama:
+        ensure_ollama_on_demand()
 
     back_already, _, _ = _probe_http("http://127.0.0.1:8000/api/v1/overview", timeout=1.5, headers=_backend_auth_headers())
-    front_already, _, _ = _probe_http("http://127.0.0.1:3000/", timeout=2.0)
+    front_already = True
+    if want_frontend:
+        front_already, _, _ = _probe_http("http://127.0.0.1:3000/", timeout=2.0)
     if back_already and front_already:
-        print(f"{C_GREEN}[✓] AZARK OS is already running and healthy:{C_RESET} Dashboard -> http://localhost:3000 | API -> http://127.0.0.1:8000")
+        if json_mode:
+            print(json.dumps({"profile": spec["name"], "started": True, "already_running": True}, indent=2))
+        else:
+            print(f"{C_GREEN}[✓] AZARK OS is already running and healthy:{C_RESET} Dashboard -> http://localhost:3000 | API -> http://127.0.0.1:8000")
         return 0
 
     print(f"{C_CYAN}[AZARK]{C_RESET} Cleaning stale backend/frontend/worker listeners...")
@@ -1964,7 +2922,7 @@ def run_fullstack_stack(background: bool = False) -> int:
     kiwix_lib = ROOT_DIR / "data" / "kiwix_zim" / "library.xml"
     kiwix_proc = None
     kiwix_bin = shutil.which("kiwix-serve")
-    if kiwix_lib.exists() and kiwix_bin:
+    if spec["name"] == "full" and kiwix_lib.exists() and kiwix_bin:
         with LOG_FILES["kiwix"].open("w", encoding="utf-8") as k_log:
             kiwix_proc = subprocess.Popen(
                 [kiwix_bin, "--address=127.0.0.1", "--port=8090", "--library", str(kiwix_lib)],
@@ -1979,7 +2937,7 @@ def run_fullstack_stack(background: bool = False) -> int:
     env["PYTHONPATH"] = f"{BACKEND_DIR}{sep}{env.get('PYTHONPATH', '')}".rstrip(sep)
 
     npm_bin = shutil.which("npm")
-    if not npm_bin:
+    if want_frontend and not npm_bin:
         print(f"{C_RED}[✖] `npm` was not found in PATH. Cannot start Next.js frontend.{C_RESET}")
         _stop_stack_detailed(include_docker=False)
         return 1
@@ -1995,27 +2953,36 @@ def run_fullstack_stack(background: bool = False) -> int:
             **popen_kwargs,
         )
 
-    with LOG_FILES["frontend"].open("w", encoding="utf-8") as f_log:
-        front_proc = subprocess.Popen(
-            [npm_bin, "run", "dev", "--", "-p", "3000"],
-            cwd=str(FRONTEND_DIR),
-            env=env,
-            stdout=f_log,
-            stderr=subprocess.STDOUT,
-            **popen_kwargs,
-        )
+    front_proc = None
+    if want_frontend:
+        with LOG_FILES["frontend"].open("w", encoding="utf-8") as f_log:
+            front_proc = subprocess.Popen(
+                [npm_bin, "run", "dev", "--", "-p", "3000"],
+                cwd=str(FRONTEND_DIR),
+                env=env,
+                stdout=f_log,
+                stderr=subprocess.STDOUT,
+                **popen_kwargs,
+            )
 
     _save_stack_pids(
         {
             "backend": back_proc.pid,
-            "frontend": front_proc.pid,
+            "frontend": front_proc.pid if front_proc else None,
             "kiwix": kiwix_proc.pid if kiwix_proc else None,
         }
     )
 
+    if no_wait:
+        if json_mode:
+            print(json.dumps({"profile": spec["name"], "started": True, "no_wait": True}, indent=2))
+        else:
+            print(f"{C_GREEN}[✓] AZARK {spec['name']} stack launch requested (readiness wait skipped).{C_RESET}")
+        return 0
+
     deadline = time.time() + 45.0
     back_ready = False
-    front_ready = False
+    front_ready = not want_frontend
     back_status = "starting"
     front_status = "starting"
 
@@ -2023,7 +2990,7 @@ def run_fullstack_stack(background: bool = False) -> int:
         if back_proc.poll() is not None:
             back_status = f"exited({back_proc.returncode})"
             break
-        if front_proc.poll() is not None:
+        if front_proc is not None and front_proc.poll() is not None:
             front_status = f"exited({front_proc.returncode})"
             break
 
@@ -2032,7 +2999,7 @@ def run_fullstack_stack(background: bool = False) -> int:
             back_ready = ok
             back_status = f"HTTP {code}" if code else err
 
-        if not front_ready and _is_port_open("127.0.0.1", 3000):
+        if want_frontend and not front_ready and _is_port_open("127.0.0.1", 3000):
             ok, code, err = _probe_http("http://127.0.0.1:3000/", timeout=3.0)
             front_ready = ok
             front_status = f"HTTP {code}" if code else err
@@ -2054,8 +3021,21 @@ def run_fullstack_stack(background: bool = False) -> int:
         _stop_stack_detailed(include_docker=False)
         return 1
 
-    print(f"{C_GREEN}[✓] AZARK OS Live & Verified:{C_RESET} Dashboard -> {C_BOLD}http://localhost:3000{C_RESET} | API -> {C_BOLD}http://127.0.0.1:8000{C_RESET}")
-    print(f"{C_GRAY}    Logs: `azark logs backend` or `azark logs -f` | Health: `azark health` | Stop: `azark down`{C_RESET}")
+    if json_mode:
+        print(
+            json.dumps(
+                {
+                    "profile": spec["name"],
+                    "started": True,
+                    "backend": back_status,
+                    "frontend": front_status if want_frontend else "skipped",
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"{C_GREEN}[✓] AZARK OS Live & Verified:{C_RESET} Dashboard -> {C_BOLD}http://localhost:3000{C_RESET} | API -> {C_BOLD}http://127.0.0.1:8000{C_RESET}")
+        print(f"{C_GRAY}    Logs: `azark logs backend` or `azark logs -f` | Health: `azark health` | Stop: `azark down`{C_RESET}")
 
     if background:
         return 0
@@ -2087,8 +3067,9 @@ def run_fullstack_stack(background: bool = False) -> int:
         signal.signal(signal.SIGTERM, _shutdown)
 
     while True:
-        if back_proc.poll() is not None or front_proc.poll() is not None:
-            print(f"{C_RED}[!] A core service exited unexpectedly (backend={back_proc.poll()}, frontend={front_proc.poll()}). Cleaning up...{C_RESET}")
+        front_poll = front_proc.poll() if front_proc is not None else None
+        if back_proc.poll() is not None or front_poll is not None:
+            print(f"{C_RED}[!] A core service exited unexpectedly (backend={back_proc.poll()}, frontend={front_poll}). Cleaning up...{C_RESET}")
             _stop_stack_detailed(include_docker=False)
             return 1
         time.sleep(1.0)
@@ -2243,6 +3224,13 @@ class AzarkCLI:
                 "skills",
                 "memory",
                 "code",
+                "mode",
+                "perception",
+                "acie",
+                "gpu",
+                "distillation",
+                "voice",
+                "completion",
                 "route ",
                 "--raw ",
                 "clear",
@@ -2447,21 +3435,41 @@ class AzarkCLI:
                     continue
 
                 if cmd_lower in ("up", "serve", "start"):
-                    if "--resume" in parts:
+                    up_opts = parse_up_args(parts[1:])
+                    if up_opts.get("resume"):
                         lifecycle_resume()
                     else:
-                        lifecycle_up(background=True)
+                        lifecycle_up(
+                            background=True,
+                            profile=str(up_opts.get("profile") or "core"),
+                            no_docker=bool(up_opts.get("no_docker")),
+                            with_ollama=bool(up_opts.get("with_ollama")),
+                            no_wait=bool(up_opts.get("no_wait")),
+                            json_mode=bool(up_opts.get("json_mode")),
+                        )
                     continue
 
                 if cmd_lower in ("down", "stop"):
-                    if "--battery-save" in parts:
+                    down_opts = parse_down_args(parts[1:])
+                    if down_opts.get("battery_save"):
                         lifecycle_battery_save()
                     else:
-                        lifecycle_down(include_docker=("--all" in parts or "--docker" in parts))
+                        lifecycle_down(
+                            include_docker=True,
+                            keep_db=bool(down_opts.get("keep_db")),
+                            json_mode=bool(down_opts.get("json_mode")),
+                        )
                     continue
 
                 if cmd_lower == "restart":
-                    lifecycle_restart(background=True)
+                    restart_opts = parse_up_args(parts[1:])
+                    lifecycle_restart(
+                        background=True,
+                        profile=str(restart_opts.get("profile") or "core"),
+                        no_docker=bool(restart_opts.get("no_docker")),
+                        no_wait=bool(restart_opts.get("no_wait")),
+                        json_mode=bool(restart_opts.get("json_mode")),
+                    )
                     continue
 
                 if cmd_lower == "doctor":
@@ -2494,6 +3502,34 @@ class AzarkCLI:
 
                 if cmd_lower == "code":
                     cmd_code(parts[1:])
+                    continue
+
+                if cmd_lower == "mode":
+                    cmd_mode(parts[1:])
+                    continue
+
+                if cmd_lower == "perception":
+                    cmd_perception(parts[1:])
+                    continue
+
+                if cmd_lower == "acie":
+                    cmd_acie(parts[1:])
+                    continue
+
+                if cmd_lower == "gpu":
+                    cmd_gpu(parts[1:])
+                    continue
+
+                if cmd_lower == "distillation":
+                    cmd_distillation(parts[1:])
+                    continue
+
+                if cmd_lower == "voice":
+                    cmd_voice(parts[1:])
+                    continue
+
+                if cmd_lower == "completion":
+                    cmd_completion(parts[1:])
                     continue
 
                 if cmd_lower == "logs":
@@ -2540,6 +3576,7 @@ class AzarkCLI:
                         "  nightly [--dry-run] [--json]   SleepGate nightly preview\n"
                         "  skills [list|compile] | memory status\n"
                         "  code [--dry-run]           Open AZARK Code TUI container\n"
+                        "  mode|perception|acie|gpu|distillation|voice|completion  Subsystem control\n"
                         "  route <prompt> | --raw <p> Inspect raw RAHC routing JSON\n"
                         f"  /op <task>                 Run bounded RoadMapOperator task\n"
                         f"  clear | exit               Clear screen or quit CLI\n"
@@ -2558,14 +3595,27 @@ class AzarkCLI:
 def _print_cli_help() -> None:
     print(BANNER)
     print(
-        "Usage: azark [command] [options]\n\n"
+        "Usage: azark [command] [options]\n"
+        "100% on-demand: the stack starts only via `azark up` (never at boot).\n"
+        "Exit codes: 0 ok, 1 runtime error, 2 usage, 3 auth/policy denied, 4 backend unreachable.\n\n"
         "Service & Diagnostics:\n"
-        "  up [-d]                    Start Backend (8000), Frontend (3000) & Kiwix (8090)\n"
-        "  down | stop                Stop all running AZARK stack services\n"
+        "  up [-d] [--minimal|--full] [--no-docker] [--with-ollama] [--no-wait] [--json]\n"
+        "                             On-demand stack (core default backend+worker+frontend+DBs;\n"
+        "                             minimal=postgres+backend; full=+kiwix/speaches/n8n)\n"
+        "  down | stop [--keep-db] [--battery-save] [--json]\n"
+        "                             Zero-footprint stop (services + Docker unless --keep-db)\n"
         "  restart [-d]               Restart all AZARK stack services\n"
-        "  status                     Instant <50ms check of ports, VRAM, Docker DBs & models\n"
+        "  status [--json]            Services, Docker, ports 8000/3000/8090, Ollama, RAM/VRAM, mode\n"
         "  health                     Live system telemetry from /api/v1/overview\n"
         "  logs [target] [-f] [-n N]  View or stream logs (backend | frontend | kiwix | all)\n\n"
+        "Subsystem Control:\n"
+        "  mode [status|local|cloud] [--json]  Inference mode in .env (local_only vs explicit cloud)\n"
+        "  perception [status|kill-switch <on|off>|audit [--limit N]] [--json]\n"
+        "  acie [status|proposals [--status S]|promote <id> --grant-file <path>|revoke <id> --grant-file <path>] [--json]\n"
+        "  gpu [status] [--json]      UnifiedGPUGovernor + VRAM/temp/RAM guardrails\n"
+        "  distillation [status] [--json]  Distillation lifecycle (training runs)\n"
+        "  voice [status|start|stop] [--json]  azark_speaches container + ONNX voice config\n"
+        "  completion <bash|zsh>      Print shell completion script\n\n"
         "Operator & Security Control:\n"
         "  approvals                  List pending PolicyGate HITL approval requests\n"
         "  approve <id> [reason]      Approve a pending PolicyGate request\n"
@@ -2584,11 +3634,13 @@ def _print_cli_help() -> None:
         "  down --battery-save        Pause heavy services + Docker DBs (systemd-aware)\n"
         "  up --resume                Resume heavy services + Docker DBs after battery-save\n\n"
         "Interactive / One-Shot AI:\n"
-        "  azark                      Start interactive Hermes & Operator REPL\n"
-        "  azark \"<instruction>\"      Execute a single Persian/English instruction (clean reply)\n"
+        "  azark [--autostart]        Start interactive Hermes & Operator REPL\n"
+        "  azark \"<instruction>\" [--autostart]  One-shot instruction (clean reply)\n"
         "  azark route <prompt>       Execute and print raw RAHC routing JSON\n"
         "  azark --raw \"<instruction>\" Execute and print raw RAHC routing JSON\n"
         "  exit | quit                Exit immediately\n"
+        "Offline note: with the backend stopped, REPL/one-shot exits 4 with a\n"
+        "hint unless --autostart brings the core stack up first.\n"
     )
 
 
@@ -2605,10 +3657,22 @@ def main() -> None:
 
     # Fast service & control commands (zero heavy ML import)
     if cmd in ("up", "serve", "start"):
-        if "--resume" in args[1:]:
+        opts = parse_up_args(args[1:])
+        if opts.get("resume"):
             sys.exit(lifecycle_resume())
-        bg = any(flag in args[1:] for flag in ("-d", "--bg", "--daemon"))
-        sys.exit(lifecycle_up(background=bg))
+        try:
+            code = lifecycle_up(
+                background=bool(opts.get("background")),
+                profile=str(opts.get("profile") or "core"),
+                no_docker=bool(opts.get("no_docker")),
+                with_ollama=bool(opts.get("with_ollama")),
+                no_wait=bool(opts.get("no_wait")),
+                json_mode=bool(opts.get("json_mode")),
+            )
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            code = EXIT_USAGE
+        sys.exit(code)
 
     if cmd == "battery-save":
         sys.exit(lifecycle_battery_save())
@@ -2617,14 +3681,31 @@ def main() -> None:
         sys.exit(lifecycle_resume())
 
     if cmd in ("down", "stop"):
-        if "--battery-save" in args[1:]:
+        down_opts = parse_down_args(args[1:])
+        if down_opts.get("battery_save"):
             sys.exit(lifecycle_battery_save())
-        inc_docker = any(flag in args[1:] for flag in ("--all", "-a", "--docker"))
-        sys.exit(lifecycle_down(include_docker=inc_docker))
+        sys.exit(
+            lifecycle_down(
+                include_docker=True,
+                keep_db=bool(down_opts.get("keep_db")),
+                json_mode=bool(down_opts.get("json_mode")),
+            )
+        )
 
-    if cmd == "restart":
-        bg = any(flag in args[1:] for flag in ("-d", "--bg", "--daemon"))
-        sys.exit(lifecycle_restart(background=bg))
+    if cmd in ("restart",):
+        opts = parse_up_args(args[1:])
+        try:
+            code = lifecycle_restart(
+                background=bool(opts.get("background")),
+                profile=str(opts.get("profile") or "core"),
+                no_docker=bool(opts.get("no_docker")),
+                no_wait=bool(opts.get("no_wait")),
+                json_mode=bool(opts.get("json_mode")),
+            )
+        except ValueError as exc:
+            print(f"{exc}", file=sys.stderr)
+            code = EXIT_USAGE
+        sys.exit(code)
 
     if cmd == "status":
         payload = collect_status_payload()
@@ -2659,6 +3740,27 @@ def main() -> None:
 
     if cmd == "code":
         sys.exit(cmd_code(args[1:]))
+
+    if cmd == "mode":
+        sys.exit(cmd_mode(args[1:]))
+
+    if cmd == "perception":
+        sys.exit(cmd_perception(args[1:]))
+
+    if cmd == "acie":
+        sys.exit(cmd_acie(args[1:]))
+
+    if cmd == "gpu":
+        sys.exit(cmd_gpu(args[1:]))
+
+    if cmd == "distillation":
+        sys.exit(cmd_distillation(args[1:]))
+
+    if cmd == "voice":
+        sys.exit(cmd_voice(args[1:]))
+
+    if cmd == "completion":
+        sys.exit(cmd_completion(args[1:]))
 
     if cmd == "route":
         prompt = " ".join(args[1:]).strip()
@@ -2698,13 +3800,19 @@ def main() -> None:
     if cmd in ("hw", "hardware"):
         sys.exit(cmd_hardware(args[1:]))
 
+    # Offline-aware guard: REPL / one-shot need a live backend. Fail clean
+    # with exit 4 (or autostart the core stack) instead of a raw traceback.
+    guard_code = ensure_backend_for_interactive(args)
+    if guard_code is not None:
+        sys.exit(guard_code)
+
     cli = AzarkCLI()
     try:
-        if not args or cmd == "cli":
+        if not args or cmd == "cli" or args == ["--autostart"]:
             asyncio.run(_run_cli_coro(cli.repl(), cli))
         else:
             raw_mode = "--raw" in args
-            instruction = " ".join(a for a in args if a != "--raw")
+            instruction = " ".join(a for a in args if a not in ("--raw", "--autostart"))
             asyncio.run(_run_cli_coro(cli.execute_instruction(instruction, raw=raw_mode), cli))
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass

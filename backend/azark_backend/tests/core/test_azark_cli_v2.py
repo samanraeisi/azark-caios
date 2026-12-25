@@ -102,7 +102,12 @@ def _status_runner_handler(argv):
 
 def test_detect_systemd_user_linux_windows_and_missing(cli) -> None:
     runner = _fake_runner(lambda argv: _proc("running\n"))
-    assert cli.detect_systemd_user(runner=runner, which=lambda name: "/usr/bin/systemctl") is True
+    assert (
+        cli.detect_systemd_user(
+            platform_name="linux", runner=runner, which=lambda name: "/usr/bin/systemctl"
+        )
+        is True
+    )
 
     def _boom(argv, timeout=10):  # pragma: no cover - must never run on Windows
         raise AssertionError("systemctl probe must not run on Windows")
@@ -113,9 +118,19 @@ def test_detect_systemd_user_linux_windows_and_missing(cli) -> None:
         )
         is False
     )
-    assert cli.detect_systemd_user(runner=runner, which=lambda name: None) is False
+    assert (
+        cli.detect_systemd_user(platform_name="linux", runner=runner, which=lambda name: None)
+        is False
+    )
     degraded = _fake_runner(lambda argv: _proc("degraded\n", returncode=1))
-    assert cli.detect_systemd_user(runner=degraded, which=lambda name: "/usr/bin/systemctl") is True
+    assert (
+        cli.detect_systemd_user(
+            platform_name="linux",
+            runner=degraded,
+            which=lambda name: "/usr/bin/systemctl",
+        )
+        is True
+    )
 
 
 def test_lifecycle_command_generation_battery_and_resume(cli) -> None:
