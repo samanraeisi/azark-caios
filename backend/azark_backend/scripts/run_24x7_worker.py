@@ -23,7 +23,7 @@ import re
 import signal
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
@@ -130,6 +130,86 @@ def _load_backend_dotenv(env_file: Path | None = None) -> List[str]:
     return loaded
 
 
+_DB_CONNECT_DEFAULT_ATTEMPTS = 5
+_DB_CONNECT_DEFAULT_DELAY_S = 1.5
+_DB_CONNECT_MAX_DELAY_S = 5.0
+_DB_CONNECT_BACKOFF_FACTOR = 1.6
+
+
+def _db_connect_retry_config(
+    env: Dict[str, str] | None = None,
+) -> Tuple[int, float]:
+    """Bounds startup DB-connect retries (~12s of backoff by default).
+
+    ``AZARK_WORKER_DB_CONNECT_RETRIES`` = total attempts (default 5);
+    ``AZARK_WORKER_DB_CONNECT_DELAY_S`` = initial delay seconds (default
+    1.5, exponential x1.6 capped at 5s). Tests/CI override both to fail
+    fast; invalid values fall back to the defaults.
+    """
+    source = os.environ if env is None else env
+    raw_attempts = str(source.get("AZARK_WORKER_DB_CONNECT_RETRIES", "") or "").strip()
+    try:
+        attempts = int(raw_attempts) if raw_attempts else _DB_CONNECT_DEFAULT_ATTEMPTS
+    except ValueError:
+        attempts = _DB_CONNECT_DEFAULT_ATTEMPTS
+    attempts = max(1, min(attempts, 20))
+    raw_delay = str(source.get("AZARK_WORKER_DB_CONNECT_DELAY_S", "") or "").strip()
+    try:
+        delay = float(raw_delay) if raw_delay else _DB_CONNECT_DEFAULT_DELAY_S
+    except ValueError:
+        delay = _DB_CONNECT_DEFAULT_DELAY_S
+    delay = max(0.0, min(delay, _DB_CONNECT_MAX_DELAY_S))
+    return attempts, delay
+
+
+async def _connect_store_with_retry(
+    store: Any,
+    *,
+    attempts: int | None = None,
+    delay_s: float | None = None,
+    sleep: Callable[[float], Any] = asyncio.sleep,
+) -> bool:
+    """Connects the Postgres store with bounded cold-boot retry.
+
+    Right after ``azark up`` the worker can race Postgres startup; retry
+    with exponential backoff before failing closed. ``store.connect()``
+    never raises (returns False) for the real store, but any exception
+    from a substitute store is also treated as a failed attempt. Never
+    logs DSN material.
+    """
+    total, delay = _db_connect_retry_config()
+    if attempts is not None:
+        total = max(1, int(attempts))
+    if delay_s is not None:
+        delay = max(0.0, float(delay_s))
+    for attempt in range(1, total + 1):
+        try:
+            connected = await store.connect()
+        except Exception as exc:  # substitute stores may raise
+            print(
+                f"[24x7 worker] Postgres connect attempt {attempt}/{total} "
+                f"failed ({type(exc).__name__}); retrying after startup backoff.",
+                flush=True,
+            )
+            connected = False
+        if connected:
+            if attempt > 1:
+                print(
+                    f"[24x7 worker] PostgreSQL connected on attempt {attempt}/{total}.",
+                    flush=True,
+                )
+            return True
+        if attempt < total:
+            print(
+                f"[24x7 worker] Postgres not ready (attempt {attempt}/{total}); "
+                f"retrying in {delay:g}s...",
+                flush=True,
+            )
+            await sleep(delay)
+            delay = min(delay * _DB_CONNECT_BACKOFF_FACTOR, _DB_CONNECT_MAX_DELAY_S)
+    return False
+
+
 def _build_worker(args: argparse.Namespace) -> MissionWorker:
     # Load backend .env first (setdefault): AZARK_DURABLE_STORE /
     # AZARK_POSTGRES_DSN / DATABASE_URL / POSTGRES_* resolve from there when
@@ -158,10 +238,13 @@ async def _run(args: argparse.Namespace) -> int:
             and store.pool is None
             and getattr(store, "_connection", None) is None
         ):
-            connected_here = await store.connect()
+            # Bounded cold-boot retry: azark_postgres may still be starting
+            # right after `azark up`; fail closed (exit 1) only after retries.
+            connected_here = await _connect_store_with_retry(store)
             if not connected_here:
                 print(
-                    "[24x7 worker] Failed to connect to PostgreSQL durable mission store.",
+                    "[24x7 worker] Failed to connect to PostgreSQL durable mission store "
+                    "after bounded startup retries.",
                     file=sys.stderr,
                     flush=True,
                 )

@@ -88,6 +88,7 @@ jobs:
               "backend/azark_backend/tests/core/test_p5_pre_release_polish.py",
               "backend/azark_backend/tests/core/test_ga_wave1_fixes.py",
               "backend/azark_backend/tests/core/test_ga_wave2a_fixes.py",
+              "backend/azark_backend/tests/core/test_p4_ga_backup_bootstrap.py",
               "backend/azark_backend/tests/core/test_p5_screen_capture.py",
               "backend/azark_backend/tests/core/test_p6_acie_worker_adapter.py",
               "backend/azark_backend/tests/core/test_p6_acie_trajectory_learning.py",
