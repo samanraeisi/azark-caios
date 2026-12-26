@@ -1,10 +1,23 @@
 import { bffFetch } from "@/lib/bff/clientFetch";
 
+export interface VoiceWakeInfo {
+  attempted: boolean;
+  started: boolean;
+  healthy: boolean;
+  skipped_reason: string | null;
+  detail: string | null;
+}
+
 export interface VoiceStatusResponse {
   status: string;
   timestamp: string;
   data_state: "real" | "degraded";
   ready: boolean;
+  local_voice_ready?: boolean;
+  on_demand_standby?: boolean;
+  voice_autostart_enabled?: boolean;
+  speaches_healthy?: boolean;
+  voice_wake?: VoiceWakeInfo;
   base_url: string;
   installed_models: string[];
   stt_ready: boolean;
@@ -45,6 +58,34 @@ export interface SynthesizedSpeechResult {
 
 export async function fetchVoiceStatus(): Promise<VoiceStatusResponse> {
   return bffFetch<VoiceStatusResponse>("/api/voice/status", { method: "GET" });
+}
+
+/**
+ * Lazily wakes the local azark_speaches engine (serialized server-side) and
+ * returns the fresh status payload. Idempotent: a no-op when already up.
+ */
+export async function ensureVoiceEngine(): Promise<VoiceStatusResponse> {
+  const res = await fetch("/api/voice/ensure", {
+    method: "POST",
+    headers: {
+      "X-AZARK-Requested-With": "AzarkStudioBFF",
+    },
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    const detail =
+      typeof errBody?.error === "string"
+        ? errBody.error
+        : typeof errBody?.detail === "string"
+          ? errBody.detail
+          : `Voice engine wake failed (HTTP ${res.status})`;
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as VoiceStatusResponse;
 }
 
 export async function transcribeVoiceAudio(

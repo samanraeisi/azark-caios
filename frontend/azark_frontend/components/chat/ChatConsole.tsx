@@ -935,9 +935,13 @@ export default function ChatConsole({
                 {autoSpeak ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
                 <span>{autoSpeak ? "Voice ON" : "Voice OFF"}</span>
                 {voiceStatus && (
-                  voiceStatus.ready
-                    ? <CheckCircle2 className="h-3 w-3" aria-label="Voice service ready" />
-                    : <Activity className="h-3 w-3 text-amber-accent" aria-label="Voice service checking" />
+                  voiceStatus.stt_ready ? (
+                    <CheckCircle2 className="h-3 w-3" aria-label="Voice service ready" />
+                  ) : voiceStatus.voice_autostart_enabled ? (
+                    <Activity className="h-3 w-3 text-amber-accent" aria-label="Voice service standby (auto-wake)" />
+                  ) : (
+                    <Activity className="h-3 w-3 text-amber-accent" aria-label="Voice service checking" />
+                  )
                 )}
               </button>
 

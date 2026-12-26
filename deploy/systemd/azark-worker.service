@@ -16,6 +16,15 @@
 # as azark-nightly@.service) may supply additional app configuration such
 # as API keys; the worker-enable settings below are pinned by this unit.
 #
+# Postgres wiring: AZARK_DURABLE_STORE=postgres is pinned here and the
+# worker script itself loads backend/azark_backend/.env (setdefault), so
+# AZARK_POSTGRES_DSN / DATABASE_URL / POSTGRES_URL / POSTGRES_* parts from
+# the backend .env select PostgresMissionStore with LISTEN/NOTIFY active.
+# Copy the installed unit to the host after pulling unit changes:
+#   cp deploy/systemd/azark-worker.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user restart azark-worker.service
+# With no DSN configured anywhere the store factory falls back cleanly to
+# atomic_json (safety polling) instead of failing to boot.
+#
 # Fail-closed enable: scripts/run_24x7_worker.py only enters its continuous
 # loop with explicit operator intent — here BOTH --enable and
 # AZARK_24X7_WORKER_ENABLED=1 are set deliberately in this unit file itself.
@@ -30,6 +39,7 @@ Wants=network-online.target
 Type=simple
 EnvironmentFile=-%h/.config/azark/azark.env
 Environment=AZARK_HOME=%h/AZARK-core
+Environment=AZARK_DURABLE_STORE=postgres
 Environment=AZARK_24X7_WORKER_ENABLED=1
 Environment=PYTHONUNBUFFERED=1
 WorkingDirectory=%h/AZARK-core/backend/azark_backend

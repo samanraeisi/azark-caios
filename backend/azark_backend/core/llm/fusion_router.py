@@ -111,7 +111,20 @@ def select_employee_model(
     """
     Selects the specialized 1.7B employee model for the given domain.
     Falls back to DEFAULT_EMPLOYEE_FALLBACK -> DEFAULT_OLLAMA_FALLBACK.
+
+    Persian conversation (non-tool-calling) prefers the optional
+    AZARK_PERSIAN_CHAT_MODEL (default gemma3:4b) ONLY when it is detected
+    in the installed Ollama tags; otherwise the existing
+    azark-scribe:v7 -> Artemis -> qwen3 fallback chain applies unchanged.
+    Tool-calling domains never use the Persian chat model.
     """
+    if domain == "persian_chat":
+        from core.llm.providers.ollama import configured_persian_chat_model
+
+        persian_preferred = configured_persian_chat_model()
+        if persian_preferred in available_tags:
+            return persian_preferred
+
     preferred = (
         resolve_flow_model(domain)
         if domain in FLOW_ROLES

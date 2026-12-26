@@ -94,16 +94,29 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
     } catch {
       // Ignore fit calls while panel is collapsed
     }
+    const cols = term.cols;
+    const rows = term.rows;
+    // Never forward an uninitialized/invalid size: the PTY would clamp to a
+    // wrong winsize and clip the bottom prompt line.
+    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 2 || rows < 2) return;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
           type: "resize",
-          cols: term.cols,
-          rows: term.rows,
+          cols,
+          rows,
         })
       );
     }
   }, []);
+
+  // Double-rAF refit: runs after layout + the drawer open transition settle,
+  // so FitAddon measures the final host box instead of a mid-animation one.
+  const scheduleSendResize = useCallback(() => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => sendResize());
+    });
+  }, [sendResize]);
 
   const detachSocket = useCallback(() => {
     if (wsRef.current) {
@@ -151,6 +164,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
           if (currentTerm) {
             currentTerm.focus();
             sendResize();
+            scheduleSendResize();
           }
         };
 
@@ -213,7 +227,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
         setError(err instanceof Error ? err.message : "Failed to establish PTY WebSocket handshake.");
       }
     },
-    [detachSocket, refreshData, sendResize]
+    [detachSocket, refreshData, scheduleSendResize, sendResize]
   );
 
   // Auto-reattach to the last active RUNNING session when returning to the Shell tab
@@ -240,12 +254,21 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
   // Refit and focus xterm cleanly whenever the persistent Shell drawer is reopened
   useEffect(() => {
     if (!isVisible) return;
+    scheduleSendResize();
     const t = window.setTimeout(() => {
       sendResize();
       termRef.current?.focus();
     }, 50);
     return () => window.clearTimeout(t);
-  }, [isVisible, sendResize]);
+  }, [isVisible, scheduleSendResize, sendResize]);
+
+  // Refit on window resize (ResizeObserver on the host alone misses cases
+  // where the drawer itself is laid out from viewport-relative units).
+  useEffect(() => {
+    const onWindowResize = () => sendResize();
+    window.addEventListener("resize", onWindowResize);
+    return () => window.removeEventListener("resize", onWindowResize);
+  }, [sendResize]);
 
   // Initialize xterm.js terminal instance once on mount
   useEffect(() => {
@@ -306,6 +329,9 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    // Post-open animation-frame refit: the first fit() above can measure a
+    // not-yet-laid-out host (drawer transition), clipping the bottom rows.
+    scheduleSendResize();
 
     const observer = new ResizeObserver(() => {
       sendResize();
@@ -331,7 +357,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       termRef.current = null;
       fitAddonRef.current = null;
     };
-  }, [detachSocket, refreshData, sendResize]);
+  }, [detachSocket, refreshData, scheduleSendResize, sendResize]);
 
   const handleLaunchSession = async () => {
     setIsLaunching(true);
@@ -380,7 +406,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
   const toggleInspector = () => {
     setInspectorOpen((prev) => {
       const next = !prev;
-      requestAnimationFrame(() => sendResize());
+      scheduleSendResize();
       return next;
     });
   };
@@ -408,7 +434,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
         className="flex min-h-0 min-w-0 flex-1"
       >
         {/* 70% Left Pane: Live xterm.js PTY Terminal */}
-        <Panel id="shell-terminal-pane" defaultSize="70%" minSize="45%" className="min-w-0">
+        <Panel id="shell-terminal-pane" defaultSize="70%" minSize="45%" className="min-h-0 min-w-0">
           <div className="flex h-full min-h-0 flex-col bg-canvas">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-2 font-mono text-xs">
               <div className="flex min-w-0 items-center gap-2">
@@ -486,14 +512,21 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
               </div>
             </div>
 
-            {/* Always LTR dark PTY emulator viewport for POSIX ANSI escape sequences */}
+            {/*
+              Always LTR dark PTY emulator viewport for POSIX ANSI escape sequences.
+              The padded outer box reserves bottom space (pb-3) so the last
+              prompt line is never clipped by the drawer edge; the unpadded
+              inner host is exactly what FitAddon measures, and the flex
+              min-h-0 chain lets it shrink instead of overflowing.
+            */}
             <div
               dir="ltr"
               style={{ unicodeBidi: "isolate" }}
-              ref={termContainerRef}
-              className="min-h-0 flex-1 overflow-hidden bg-[#0A0A0C] p-2 text-left"
+              className="min-h-0 flex-1 overflow-hidden bg-[#0A0A0C] p-2 pb-3 text-left"
               onClick={() => termRef.current?.focus()}
-            />
+            >
+              <div ref={termContainerRef} className="h-full w-full min-h-0 overflow-hidden" />
+            </div>
           </div>
         </Panel>
 

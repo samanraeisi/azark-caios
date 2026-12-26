@@ -16,7 +16,8 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { transcribeVoiceAudio, type VoiceStatusResponse } from "@/services/voiceApi";
+import { ensureVoiceEngine, transcribeVoiceAudio, type VoiceStatusResponse } from "@/services/voiceApi";
+import { getVoiceStatusCopy } from "@/lib/ui/chatCopy";
 import { useVoicePlayback, voiceController } from "@/lib/voice/voiceController";
 import { cn } from "@/lib/ui/cn";
 import { TextShimmer } from "@/components/ui/motion-primitives";
@@ -128,6 +129,8 @@ export default function AzarkBrainStage({
 
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isWakingVoice, setIsWakingVoice] = useState(false);
+  const [localVoiceReady, setLocalVoiceReady] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [sttLang, setSttLang] = useState<"auto" | "fa" | "en">("auto");
   const [showQuickInput, setShowQuickInput] = useState(false);
@@ -219,6 +222,23 @@ export default function AzarkBrainStage({
 
   const startListening = useCallback(async () => {
     setVoiceError(null);
+
+    // Lazy on-demand wake: first Speak press starts the local voice engine
+    // (serialized server-side) instead of failing at transcribe time.
+    if (!voiceStatus?.stt_ready && !localVoiceReady && voiceStatus?.voice_autostart_enabled !== false) {
+      setIsWakingVoice(true);
+      try {
+        const ensured = await ensureVoiceEngine();
+        if (mountedRef.current && ensured.stt_ready) {
+          setLocalVoiceReady(true);
+        }
+      } catch {
+        // Non-fatal: recording can still proceed; the transcribe endpoint
+        // retries the serialized wake server-side before transcribing.
+      } finally {
+        if (mountedRef.current) setIsWakingVoice(false);
+      }
+    }
     // Interrupt active assistant playback immediately (barge-in)
     if (playback.status === "speaking" || playback.status === "synthesizing") {
       voiceController.stop();
@@ -336,7 +356,16 @@ export default function AzarkBrainStage({
       setVoiceError(msg);
       toast.error(msg);
     }
-  }, [isFa, onSendVoiceCommand, playback.status, stopMicAnalysis, sttLang]);
+  }, [
+    isFa,
+    localVoiceReady,
+    onSendVoiceCommand,
+    playback.status,
+    stopMicAnalysis,
+    sttLang,
+    voiceStatus?.stt_ready,
+    voiceStatus?.voice_autostart_enabled,
+  ]);
 
   const stopListeningAndSend = useCallback(() => {
     discardRef.current = false;
@@ -352,13 +381,13 @@ export default function AzarkBrainStage({
   }, [stopMicAnalysis]);
 
   const handleCoreClick = useCallback(() => {
-    if (isTranscribing || isThinking) return;
+    if (isTranscribing || isThinking || isWakingVoice) return;
     if (isRecording) {
       stopListeningAndSend();
       return;
     }
     void startListening();
-  }, [isRecording, isThinking, isTranscribing, startListening, stopListeningAndSend]);
+  }, [isRecording, isThinking, isTranscribing, isWakingVoice, startListening, stopListeningAndSend]);
 
   const handleVoiceCheck = useCallback(async () => {
     const sample = isFa
@@ -688,7 +717,13 @@ export default function AzarkBrainStage({
     };
   }, []);
 
+  const voiceCopy = getVoiceStatusCopy(locale);
+  const effectiveSttReady = Boolean(voiceStatus?.stt_ready) || localVoiceReady;
+  const voiceStandbyAutoWake =
+    !effectiveSttReady && Boolean(voiceStatus?.voice_autostart_enabled);
+
   const statusLabel = (() => {
+    if (isWakingVoice) return voiceCopy.waking;
     switch (phase) {
       case "listening":
         return isFa ? "در حال شنیدن" : "Listening";
@@ -748,17 +783,23 @@ export default function AzarkBrainStage({
               {isFa ? "هسته صوتی آزارک" : "AZARK BRAIN"}
             </h2>
             <span className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
-              {voiceStatus?.ready
-                ? <CheckCircle2 className="h-3 w-3 text-primary" aria-hidden="true" />
-                : <Activity className="h-3 w-3 text-amber-accent" aria-hidden="true" />}
+              {isWakingVoice ? (
+                <Loader2 className="h-3 w-3 animate-spin text-primary" aria-hidden="true" />
+              ) : effectiveSttReady ? (
+                <CheckCircle2 className="h-3 w-3 text-primary" aria-hidden="true" />
+              ) : (
+                <Activity className="h-3 w-3 text-amber-accent" aria-hidden="true" />
+              )}
               <span>
-                {voiceStatus?.ready
-                  ? isFa
-                    ? "صوت آماده"
-                    : "Voice Ready"
-                  : isFa
-                    ? "در حال بررسی"
-                    : "Checking"}
+                {isWakingVoice
+                  ? voiceCopy.waking
+                  : effectiveSttReady
+                    ? voiceCopy.ready
+                    : voiceStandbyAutoWake
+                      ? voiceCopy.standbyAutoWake
+                      : voiceStatus
+                        ? voiceCopy.unavailable
+                        : voiceCopy.checking}
               </span>
             </span>
             {!wsConnected && (
@@ -1000,7 +1041,7 @@ export default function AzarkBrainStage({
           <button
             type="button"
             onClick={handleCoreClick}
-            disabled={isTranscribing || isThinking}
+            disabled={isTranscribing || isThinking || isWakingVoice}
             className={cn(
               "inline-flex h-11 items-center gap-2.5 rounded-full px-5 font-mono text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none cursor-pointer disabled:opacity-45 sm:px-7",
               isRecording
@@ -1010,7 +1051,12 @@ export default function AzarkBrainStage({
                   : "bg-primary text-primary-foreground hover:bg-primary/90"
             )}
           >
-            {isRecording ? (
+            {isWakingVoice ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>{voiceCopy.waking}</span>
+              </>
+            ) : isRecording ? (
               <>
                 <Square className="h-3.5 w-3.5 fill-current" />
                 <span>{isFa ? "ارسال صدا" : "Send"}</span>

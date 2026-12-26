@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# AZARK Shell Terminal — Branded OpenTUI wired directly to AZARK OS local /v1 API.
+# AZARK Code — Branded AZARK OS terminal wired directly to the local /v1 API.
+# The underlying CLI binary is invoked unchanged; only user-facing branding
+# (window title, launcher banner, TUI splash logo) says AZARK Code.
 set -euo pipefail
 
 PROJECT_DIR="${1:-$(pwd)}"
@@ -127,8 +129,9 @@ cat > "$TMP_DIR/home/.config/opencode/opencode.json" <<JSON
 JSON
 
 if [ -t 1 ]; then
-  printf '\033]0;AZARK OS — Shell Terminal (%s)\007' "$(basename "$ABS_PROJECT")"
+  printf '\033]0;AZARK Code (%s)\007' "$(basename "$ABS_PROJECT")"
 fi
+printf 'AZARK Code — AZARK OS local terminal (model: %s, workspace: %s)\n' "$MODEL_ID" "$(basename "$ABS_PROJECT")"
 
 if command -v opencode >/dev/null 2>&1; then
   cd "$ABS_PROJECT"

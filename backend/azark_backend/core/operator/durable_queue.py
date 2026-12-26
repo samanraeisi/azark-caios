@@ -9,7 +9,11 @@ AZARK OS — Durable Mission Store (step-level checkpoints + event wakeup).
   pre-v1.2 worker. Used whenever Postgres is unavailable or not explicitly
   enabled (offline tests, single-laptop runs).
 * ``PostgresMissionStore`` — opt-in via ``AZARK_DURABLE_STORE=postgres`` plus
-  a configured ``DATABASE_URL`` (asyncpg is already a project dependency).
+  a configured DSN (``AZARK_POSTGRES_DSN`` / ``DATABASE_URL`` /
+  ``POSTGRES_URL`` / discrete ``POSTGRES_HOST``+``POSTGRES_DB`` parts;
+  asyncpg is already a project dependency). An explicit
+  ``AZARK_POSTGRES_DSN`` alone also selects Postgres. Fallback to the JSON
+  store happens only when no Postgres DSN resolves at all.
   Adds per-step checkpoints, ``FOR UPDATE SKIP LOCKED`` claiming and
   ``LISTEN``/``NOTIFY`` wakeup on the ``azark_mission_events`` channel, with
   a slow safety poll (default 60s) when idle. No external broker daemon.
@@ -1030,17 +1034,62 @@ def _row_payload(raw: Any) -> Dict[str, Any]:
     return {}
 
 
+def _dsn_from_postgres_parts(env: Dict[str, str]) -> str:
+    """Builds a DSN from discrete POSTGRES_* parts when no URL var is set."""
+    from urllib.parse import quote
+
+    host = str(env.get("POSTGRES_HOST") or env.get("AZARK_POSTGRES_HOST") or "").strip()
+    database = str(
+        env.get("POSTGRES_DB") or env.get("POSTGRES_DATABASE") or env.get("AZARK_POSTGRES_DB") or ""
+    ).strip()
+    if not host or not database or "://" in host:
+        return ""
+    raw_port = str(env.get("POSTGRES_PORT") or env.get("AZARK_POSTGRES_PORT") or "5432").strip()
+    port = int(raw_port) if raw_port.isdigit() else 5432
+    user = str(env.get("POSTGRES_USER") or env.get("AZARK_POSTGRES_USER") or "postgres").strip()
+    password = str(env.get("POSTGRES_PASSWORD") or env.get("AZARK_POSTGRES_PASSWORD") or "")
+    authority = quote(user, safe="")
+    if password:
+        authority += ":" + quote(password, safe="")
+    return f"postgresql://{authority}@{host}:{port}/{quote(database, safe='')}"
+
+
+def resolve_postgres_dsn(env: Optional[Dict[str, str]] = None) -> str:
+    """Resolves the configured Postgres DSN from any supported variable.
+
+    Priority: AZARK_POSTGRES_DSN, DATABASE_URL, AZARK_DATABASE_URL,
+    POSTGRES_URL, AZARK_POSTGRES_URL, then discrete POSTGRES_* parts.
+    """
+    return _dsn_from_env(os.environ if env is None else env)
+
+
 def _dsn_from_env(env: Dict[str, str]) -> str:
-    for name in ("DATABASE_URL", "AZARK_DATABASE_URL", "POSTGRES_URL", "AZARK_POSTGRES_URL"):
+    for name in (
+        "AZARK_POSTGRES_DSN",
+        "DATABASE_URL",
+        "AZARK_DATABASE_URL",
+        "POSTGRES_URL",
+        "AZARK_POSTGRES_URL",
+    ):
         value = str(env.get(name, "") or "").strip()
         if value:
             return value
-    return ""
+    return _dsn_from_postgres_parts(env)
 
 
 def postgres_enabled_from_env(env: Optional[Dict[str, str]] = None) -> bool:
+    """True when Postgres is explicitly configured for the durable store.
+
+    ``AZARK_DURABLE_STORE=postgres`` opts in (any other explicit value opts
+    out). When the flag is unset, an explicit ``AZARK_POSTGRES_DSN`` alone
+    also opts in -- a dedicated DSN variable is unambiguous operator intent,
+    unlike the widely-shared POSTGRES_URL/discrete parts.
+    """
     source = os.environ if env is None else env
-    return str(source.get("AZARK_DURABLE_STORE", "")).strip().lower() == "postgres"
+    flag = str(source.get("AZARK_DURABLE_STORE", "") or "").strip().lower()
+    if flag:
+        return flag == "postgres"
+    return bool(str(source.get("AZARK_POSTGRES_DSN", "") or "").strip())
 
 
 def create_durable_store(
@@ -1060,7 +1109,8 @@ def create_durable_store(
         if dsn:
             return PostgresMissionStore(dsn=dsn, safety_poll_seconds=safety_poll_seconds, env=source)
         logger.warning(
-            "AZARK_DURABLE_STORE=postgres but no DATABASE_URL configured; "
+            "AZARK_DURABLE_STORE=postgres but no Postgres DSN configured "
+            "(AZARK_POSTGRES_DSN/DATABASE_URL/POSTGRES_URL/POSTGRES_* parts); "
             "falling back to AtomicJsonMissionStore."
         )
     return AtomicJsonMissionStore(queue_path)
@@ -1098,6 +1148,7 @@ __all__ = [
     "PostgresMissionStore",
     "default_atomic_json_path",
     "postgres_enabled_from_env",
+    "resolve_postgres_dsn",
     "create_durable_store",
     "build_durable_store",
     "durable_store_from_env",
