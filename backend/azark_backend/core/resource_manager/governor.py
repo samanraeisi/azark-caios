@@ -268,11 +268,26 @@ class ResourceGovernor:
                 recommended_cpu_threads=recommended_threads,
             )
 
-        if snap.swap_used_mib > max_swap_used_mib:
+        # Linux zram-aware swap guardrail: only block when swap is high AND
+        # physical available RAM is actually tight (< 4096 MiB). On Fedora/Linux
+        # systems with zram, elevated swap usage with >= 4 GiB free RAM is normal.
+        ram_tight = snap.ram_available_mib <= 0 or snap.ram_available_mib < 4096
+        if snap.disk_swap_used_mib is not None:
+            swap_pressured = (
+                snap.disk_swap_used_mib > max_swap_used_mib
+                or snap.zram_swap_used_mib > 6144
+            )
+            reported_swap = snap.disk_swap_used_mib if snap.disk_swap_used_mib > max_swap_used_mib else snap.zram_swap_used_mib
+        else:
+            swap_pressured = snap.swap_used_mib > max_swap_used_mib
+            reported_swap = snap.swap_used_mib
+
+        if swap_pressured and ram_tight:
             return ResourceBudgetDecision(
                 allowed=False,
                 reason=(
-                    f"Host swap pressure too high ({snap.swap_used_mib} MiB > {max_swap_used_mib} MiB); "
+                    f"Host swap pressure too high ({reported_swap} MiB > {max_swap_used_mib} MiB) "
+                    f"with tight available RAM ({snap.ram_available_mib} MiB); "
                     "blocking tabular execution to prevent thrashing."
                 ),
                 snapshot=snap,

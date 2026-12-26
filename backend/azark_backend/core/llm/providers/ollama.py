@@ -28,7 +28,19 @@ FAST_MODEL_FALLBACKS = (
     "granite4.2:3b",
 )
 FAST_MODEL_ALIASES = frozenset(
-    {"azark-fast", "azark-local-fast", "fast", "qwen3-1.7b"}
+    {
+        "azark-fast",
+        "azark-local-fast",
+        "fast",
+        "qwen3-1.7b",
+        "azark-auto",
+        "azark-local-auto",
+        "auto",
+        "azark-tiny",
+        "azark-local-tiny",
+        "tiny",
+        "qwen3-0.6b",
+    }
 )
 
 
@@ -287,6 +299,30 @@ async def resolve_available_fast_model(host: str, preferred: str) -> str:
     return selected
 
 
+def _is_virtual_ollama_alias(model_name: str) -> bool:
+    cleaned = (model_name or "").strip().lower()
+    if not cleaned:
+        return True
+    if cleaned in FAST_MODEL_ALIASES:
+        return True
+    # Virtual router aliases like "azark-auto" / "azark-fast" have no ":" tag.
+    if cleaned.startswith("azark-") and ":" not in cleaned:
+        return True
+    return False
+
+
+async def resolve_ollama_request_model(
+    host: str,
+    requested_model: str,
+    preferred_default: str,
+) -> str:
+    """Resolve virtual/hyphenated router aliases to a real installed Ollama tag."""
+    cleaned = (requested_model or preferred_default).strip()
+    if _is_virtual_ollama_alias(cleaned) or cleaned == preferred_default:
+        return await resolve_available_fast_model(host, preferred_default)
+    return cleaned
+
+
 class OllamaProvider(LLMProvider):
     """
     Ollama integration for AZARK OS.
@@ -317,19 +353,18 @@ class OllamaProvider(LLMProvider):
     async def generate_unified(self, request: InferenceRequest) -> InferenceResponse:
         endpoint = f"{self.host}/api/generate"
         requested_model = (request.model or self.model).strip()
-        model_alias = requested_model.lower() in FAST_MODEL_ALIASES
-        model_name = self.model if model_alias else requested_model
-        if model_alias or model_name == self.model:
-            try:
-                model_name = await resolve_available_fast_model(self.host, self.model)
-            except RuntimeError as exc:
-                return InferenceResponse(
-                    text="",
-                    model=model_name,
-                    provider="ollama",
-                    status="error",
-                    error=str(exc),
-                )
+        try:
+            model_name = await resolve_ollama_request_model(
+                self.host, requested_model, self.model
+            )
+        except RuntimeError as exc:
+            return InferenceResponse(
+                text="",
+                model=self.model,
+                provider="ollama",
+                status="error",
+                error=str(exc),
+            )
         payload = _build_ollama_payload(
             request,
             model_name,
@@ -370,7 +405,19 @@ class OllamaProvider(LLMProvider):
 
     async def generate_chat_payload(self, payload: Dict[str, Any]) -> InferenceResponse:
         """Send an explicit Ollama ``/api/chat`` payload without weakening its format."""
-        model_name = str(payload.get("model") or self.model)
+        raw_model = str(payload.get("model") or self.model)
+        try:
+            model_name = await resolve_ollama_request_model(self.host, raw_model, self.model)
+        except RuntimeError as exc:
+            return InferenceResponse(
+                text="",
+                model=self.model,
+                provider="ollama",
+                status="error",
+                error=str(exc),
+            )
+        if model_name != raw_model:
+            payload = {**payload, "model": model_name}
         lock_wait = min(float(self.timeout), 60.0)
         try:
             async with get_gpu_governor().acquire(
@@ -431,10 +478,9 @@ class OllamaProvider(LLMProvider):
     async def stream_unified(self, request: InferenceRequest) -> AsyncGenerator[str, None]:
         endpoint = f"{self.host}/api/generate"
         requested_model = (request.model or self.model).strip()
-        model_alias = requested_model.lower() in FAST_MODEL_ALIASES
-        model_name = self.model if model_alias else requested_model
-        if model_alias or model_name == self.model:
-            model_name = await resolve_available_fast_model(self.host, self.model)
+        model_name = await resolve_ollama_request_model(
+            self.host, requested_model, self.model
+        )
         payload = _build_ollama_payload(
             request,
             model_name,

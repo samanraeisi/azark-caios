@@ -52,8 +52,13 @@ class BrowserUseAdapter:
         vault = SecretVault()
         gemini_key = vault.get_secret("GEMINI_API_KEY")
 
+        if ChatGoogle is None:
+            logger.info("[BrowserUse] browser-use package is unavailable; WebOps LLM disabled.")
+            self.llm = None
+            return
+
         if not gemini_key:
-            logger.error("[BrowserUse] GEMINI_API_KEY not found in Vault.")
+            logger.info("[BrowserUse] GEMINI_API_KEY not configured in Vault; WebOps LLM disabled.")
             self.llm = None
             return
 
@@ -64,7 +69,7 @@ class BrowserUseAdapter:
             )
             logger.info(f"[BrowserUse] Mounted: GEMINI (gemini-flash-lite) | Browser Path: {self.browser_path}")
         except Exception as e:
-            logger.error(f"[BrowserUse] Failed to initialize LLM provider: {e}")
+            logger.warning(f"[BrowserUse] Failed to initialize LLM provider: {e}")
             self.llm = None
 
     def _get_browser_args(self) -> List[str]:

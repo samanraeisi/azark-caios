@@ -1,0 +1,28 @@
+# AZARK CAIOS — Frontend BFF User Service (portable systemd --user unit)
+#
+# Install (per-user, no sudo, on-demand):
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/systemd/azark-frontend.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#
+# Start / stop on demand via AZARK CLI:
+#   azark up
+#   azark down
+
+[Unit]
+Description=AZARK CAIOS Next.js Frontend BFF
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/azark/azark.env
+Environment=NODE_ENV=production
+WorkingDirectory=%h/AZARK-core/frontend/azark_frontend
+ExecStart=/usr/bin/env npm run start -- -H 127.0.0.1 -p 3000
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+SuccessExitStatus=143
+StandardOutput=journal
+StandardError=journal

@@ -990,18 +990,9 @@ class RoadMapOperator:
             if record.boost_report is not None:
                 sections.append(f"Operator Boost (27B) Analysis: {record.boost_report.analysis_summary}")
 
-            rag_note = (
-                record.understanding.synthesis[:500].strip()
-                if record.understanding and record.understanding.synthesis
-                else ""
-            )
-            is_negative_rag = any(
-                phrase in rag_note.lower()
-                for phrase in ("couldn't find", "could not find", "no relevant documents", "does not contain")
-            )
-            if rag_note and not is_negative_rag and "kiwix_search" not in executed_tools:
-                sections.append(f"Related project-memory documents ({record.understanding.retrieval_status}):\n{rag_note}")
-
+            # Grounded retrieval excerpts stay in structured `record.understanding`
+            # metadata (surfaced by the UI sources pill & Inspector) instead of
+            # polluting the main user-facing / TTS-spoken answer text.
             sections.append(f"Verification: {record.verification.summary}")
             # English-native: final_response is emitted exactly as assembled
             # above (no Persian post-processing/rewrite layer).

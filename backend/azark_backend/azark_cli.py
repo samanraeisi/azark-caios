@@ -520,6 +520,7 @@ SYSTEMD_USER_SERVICES = (
     "azark-frontend.service",
     "azark-worker.service",
     "azark-kiwix.service",
+    "azark-ollama.service",
 )
 SYSTEMD_TIMER_UNITS = ("azark-nightly.timer",)
 SYSTEMD_ALL_UNITS = SYSTEMD_USER_SERVICES + SYSTEMD_TIMER_UNITS
@@ -652,20 +653,25 @@ def wait_for_readiness(
     expect_frontend = bool(spec.get("frontend", True))
     deadline = time.monotonic() + max(0.0, float(timeout_s))
     payload: Dict[str, Any] = {"ready": False, "containers": {}, "backend": False, "frontend": None}
+    health_probe_unavailable = False
     while True:
         container_states = {name: _docker_container_health(name) for name in containers}
         backend_endpoint = ""
-        ok_gw, _, _ = _probe_http(
-            "http://127.0.0.1:8000/health", timeout=1.5, headers=headers
-        )
-        if ok_gw:
-            backend_endpoint = "/health"
-        else:
-            ok_gw, _, _ = _probe_http(
-                "http://127.0.0.1:8000/api/v1/health", timeout=1.5, headers=headers
+        ok_gw = False
+        if not health_probe_unavailable:
+            ok_gw, h_code, _ = _probe_http(
+                "http://127.0.0.1:8000/health", timeout=1.5, headers=headers
             )
             if ok_gw:
-                backend_endpoint = "/api/v1/health"
+                backend_endpoint = "/health"
+            else:
+                ok_gw, v1h_code, _ = _probe_http(
+                    "http://127.0.0.1:8000/api/v1/health", timeout=1.5, headers=headers
+                )
+                if ok_gw:
+                    backend_endpoint = "/api/v1/health"
+                elif h_code == 404 and v1h_code == 404:
+                    health_probe_unavailable = True
         if not ok_gw:
             ok_gw, gw_code, _ = _probe_http(
                 "http://127.0.0.1:8000/api/v1/overview",
@@ -675,6 +681,7 @@ def wait_for_readiness(
             )
             if ok_gw and gw_code in (200, 401):
                 backend_endpoint = "/api/v1/overview"
+                health_probe_unavailable = True
             else:
                 ok_gw = False
         payload["containers"] = container_states
@@ -708,23 +715,54 @@ def print_readiness_payload(payload: Dict[str, Any]) -> None:
         print(f"• {C_BOLD}frontend http://127.0.0.1:3000:{C_RESET} {'ready' if payload.get('frontend') else 'not ready'}")
 
 
+def _read_ollama_unit_env() -> Dict[str, str]:
+    """Read Environment= pairs from azark-ollama.service (or system ollama.service)."""
+    if os.getenv("PYTEST_CURRENT_TEST") is not None:
+        return {}
+    if not shutil.which("systemctl"):
+        return {}
+    candidates = [
+        ["systemctl", "--user", "show", "azark-ollama.service", "-p", "Environment", "--value"],
+        ["systemctl", "show", "ollama.service", "-p", "Environment", "--value"],
+    ]
+    for argv in candidates:
+        res = _safe_run(argv, timeout=3)
+        if getattr(res, "returncode", 1) != 0:
+            continue
+        raw = (getattr(res, "stdout", "") or "").strip()
+        if not raw:
+            continue
+        parsed: Dict[str, str] = {}
+        for token in raw.split():
+            if "=" in token:
+                key, _, val = token.partition("=")
+                parsed[key.strip()] = val.strip().strip('"').strip("'")
+        if parsed:
+            return parsed
+    return {}
+
+
 def ensure_ollama_on_demand() -> Dict[str, Any]:
     """Start Ollama on demand only when inactive; otherwise print a hint.
 
-    Never enables any service and never blocks on a long wait: one bounded
-    ``systemctl --user start`` attempt via the injectable runner seam.
+    Prefers the user unit ``azark-ollama.service`` (no sudo, 4 GB VRAM profile)
+    and falls back to ``ollama.service`` if the user unit is not installed.
+    Never enables any service and never blocks on a long wait.
     """
     if _is_port_open("127.0.0.1", 11434):
         print(f"{C_GREEN}[✓] Ollama already reachable on 127.0.0.1:11434.{C_RESET}")
         return {"reachable": True, "started": False}
     if detect_systemd_user() and shutil.which("systemctl"):
-        result = _safe_run(["systemctl", "--user", "start", "ollama.service"], timeout=5)
-        if getattr(result, "returncode", 1) == 0:
-            print(f"{C_GREEN}[✓] Ollama start requested (systemd-user, on-demand only).{C_RESET}")
-            return {"reachable": True, "started": True}
+        for unit in ("azark-ollama.service", "ollama.service"):
+            result = _safe_run(["systemctl", "--user", "start", unit], timeout=5)
+            if getattr(result, "returncode", 1) == 0:
+                print(
+                    f"{C_GREEN}[✓] Ollama start requested ({unit}, systemd-user, on-demand only).{C_RESET}"
+                )
+                return {"reachable": True, "started": True, "unit": unit}
     print(
         f"{C_YELLOW}[!] Ollama is not running on 127.0.0.1:11434. "
-        f"Start it manually with `systemctl --user start ollama` or `ollama serve`, "
+        f"Start it manually with `systemctl --user start azark-ollama.service` or `ollama serve`, "
         f"then re-run `azark up --with-ollama`.{C_RESET}"
     )
     return {"reachable": False, "started": False}
@@ -1253,10 +1291,11 @@ def collect_doctor_payload() -> Dict[str, Any]:
         "OLLAMA_KV_CACHE_TYPE": "q8_0",
         "OLLAMA_NUM_PARALLEL": "1",
     }
+    unit_env = _read_ollama_unit_env()
     env_ok = True
     env_details = []
     for key, expected in expected_env.items():
-        actual = (os.getenv(key) or "").strip()
+        actual = (os.getenv(key) or unit_env.get(key) or "").strip()
         ok = actual == expected or (key == "OLLAMA_FLASH_ATTENTION" and actual.lower() in {"1", "true", "yes"})
         env_ok = env_ok and ok
         env_details.append(f"{key}={actual or '<unset>'} (expected {expected})")
@@ -1264,7 +1303,7 @@ def collect_doctor_payload() -> Dict[str, Any]:
         _doctor_check(
             "ollama_env", "Ollama VRAM environment", "PASS" if env_ok else "WARN",
             "; ".join(env_details),
-            "" if env_ok else "Set OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_NUM_PARALLEL=1 for the 4 GB profile.",
+            "" if env_ok else "Install deploy/systemd/azark-ollama.service or set OLLAMA_FLASH_ATTENTION=1, OLLAMA_KV_CACHE_TYPE=q8_0, OLLAMA_NUM_PARALLEL=1 for the 4 GB profile.",
         )
     )
 
