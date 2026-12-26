@@ -490,6 +490,192 @@ def _build_fusion_tool_directive(
     return block, allowed_map
 
 
+def _cap_tool_response_text(text: str, cap: int) -> str:
+    """Caps one tool-response payload, preserving head + tail with a clear marker.
+
+    Head-only truncation hides late errors/results from small models; keeping
+    both ends (deterministically, within ``cap`` chars) preserves the first
+    lines and the final outcome while making the omission explicit.
+    """
+    if cap <= 0 or len(text) <= cap:
+        return text
+    marker_reserve = 80
+    usable = max(0, cap - marker_reserve)
+    head_len = (usable * 3) // 5
+    tail_len = usable - head_len
+    omitted = max(0, len(text) - head_len - tail_len)
+    marker = f"\n[... tool_response truncated: {omitted} chars omitted ...]\n"
+    head = text[:head_len].rstrip()
+    tail = text[len(text) - tail_len:].lstrip() if tail_len else ""
+    return f"{head}{marker}{tail}"
+
+
+def _window_non_system_messages(
+    non_system_msgs: List[ChatMessage],
+    max_turns: int,
+) -> List[ChatMessage]:
+    """Bounds history without ever evicting the latest user instruction.
+
+    The latest user message and its trailing assistant tool-call/tool-response
+    chain are always preserved verbatim. Remaining budget is filled with the
+    most recent older turns (trimming oldest intermediate turns first); the
+    first user turn is kept only as a low-cost anchor when budget remains.
+    """
+
+    def _role(msg: ChatMessage) -> str:
+        return (msg.role or "user").strip().lower()
+
+    if max_turns <= 0 or len(non_system_msgs) <= max_turns:
+        return list(non_system_msgs)
+
+    latest_user_idx = next(
+        (i for i in range(len(non_system_msgs) - 1, -1, -1) if _role(non_system_msgs[i]) == "user"),
+        None,
+    )
+    if latest_user_idx is None:
+        return list(non_system_msgs[-max_turns:])
+
+    trailing = non_system_msgs[latest_user_idx:]  # latest user + active tool chain
+    if len(trailing) >= max_turns:
+        if max_turns == 1:
+            return [non_system_msgs[latest_user_idx]]
+        return [non_system_msgs[latest_user_idx]] + list(non_system_msgs[-(max_turns - 1):])
+
+    remaining = max_turns - len(trailing)
+    head = non_system_msgs[:latest_user_idx]
+    if remaining >= 2 and head:
+        first_user_pos = next(
+            (i for i, m in enumerate(head) if _role(m) == "user"),
+            None,
+        )
+        recent = head[-(remaining - 1):]
+        if first_user_pos is not None and all(head[first_user_pos] is not m for m in recent):
+            older = [head[first_user_pos]] + list(recent)
+        else:
+            older = list(head[-remaining:])
+    else:
+        older = list(head[-remaining:]) if remaining else []
+    return older + list(trailing)
+
+
+_SKILL_DISCLOSURE_DEFAULT_MAX_TOKENS = 400
+_SKILL_DISCLOSURE_MIN_MAX_TOKENS = 100
+_SKILL_DISCLOSURE_HARD_MAX_TOKENS = 450
+_SKILL_TOKEN_BOUNDARY_RE = re.compile(r"[a-z0-9_]+|[\u0600-\u06ff]+")
+
+
+def _skill_disclosure_max_tokens(override: Optional[int] = None) -> int:
+    """Resolves the tightly-budgeted skill disclosure cap (hard ceiling 450)."""
+    raw: Any = override
+    if raw is None:
+        raw = os.getenv("AZARK_SKILL_DISCLOSURE_MAX_TOKENS", "").strip()
+    try:
+        value = int(raw) if str(raw).strip() else _SKILL_DISCLOSURE_DEFAULT_MAX_TOKENS
+    except (TypeError, ValueError):
+        value = _SKILL_DISCLOSURE_DEFAULT_MAX_TOKENS
+    return max(_SKILL_DISCLOSURE_MIN_MAX_TOKENS, min(value, _SKILL_DISCLOSURE_HARD_MAX_TOKENS))
+
+
+def _skill_trigger_matches(skill: Any, query_lower: str, query_tokens: set) -> bool:
+    """True only when a skill trigger genuinely overlaps the latest user text.
+
+    The registry alone promotes very-high-priority skills on any query; the
+    disclosure gate keeps /v1 turns from being flooded with irrelevant skills.
+    """
+    for trig in getattr(skill, "triggers", []) or []:
+        trig_text = str(trig or "").strip().lower()
+        if not trig_text:
+            continue
+        if trig_text in query_lower:
+            return True
+        if set(_SKILL_TOKEN_BOUNDARY_RE.findall(trig_text)) & query_tokens:
+            return True
+    return False
+
+
+def _render_budgeted_skill_block(skills: List[Any], *, max_tokens: int) -> str:
+    """Renders at most the selected skills within a strict token budget."""
+    if not skills or max_tokens <= 0:
+        return ""
+    char_budget = max_tokens * 4
+    header = "## AZARK Skills (matched to your latest request; follow when relevant)"
+    parts: List[str] = [header]
+    used = len(header)
+    for skill in skills[:3]:
+        title = f"### SKILL: {getattr(skill, 'name', 'skill')}"
+        separator = 2  # blank lines between sections
+        body = (str(getattr(skill, "body", "") or "").strip()
+                or str(getattr(skill, "description", "") or "").strip())
+        avail = char_budget - used - separator - len(title) - 1
+        if avail < 40:
+            break
+        marker = "...[truncated]"
+        if len(body) > avail:
+            keep = max(0, avail - len(marker))
+            body = body[:keep].rstrip() + marker
+        section = f"{title}\n{body}"
+        parts.append(section)
+        used += separator + len(section)
+    if len(parts) == 1:
+        return ""
+    return "\n\n".join(parts)
+
+
+def _budgeted_skill_disclosure(
+    query: str,
+    *,
+    nexus: Any = None,
+    skill_registry: Any = None,
+    max_tokens: Optional[int] = None,
+    max_skills: int = 3,
+) -> str:
+    """Progressive disclosure via the real SkillRouter (fail-open, zero overhead).
+
+    Selects at most 3 skills genuinely triggered by the latest user message
+    and renders them within a <=450-token budget so 4B local models are never
+    overwhelmed. Empty catalog / no relevance / any error returns "".
+    """
+    try:
+        latest = (query or "").strip()
+        if not latest:
+            return ""
+        budget = _skill_disclosure_max_tokens(max_tokens)
+        limit = max(1, min(int(max_skills), 3))
+
+        router_obj = getattr(nexus, "skill_router", None) if nexus is not None else None
+        registry = skill_registry
+        if registry is None and nexus is not None:
+            registry = getattr(nexus, "skill_registry", None)
+        if registry is None and router_obj is not None:
+            registry = getattr(router_obj, "registry", None)
+        if registry is None and router_obj is None:
+            from core.skills.loader import get_default_skill_registry
+
+            registry = get_default_skill_registry()
+
+        if router_obj is not None and skill_registry is None and getattr(nexus, "skill_registry", None) is None:
+            selected = router_obj.select(latest, tier="agent", max_active=limit)
+        else:
+            from core.skills.skill_compiler import SkillRouter
+
+            selected = SkillRouter(registry, max_active=limit).select(
+                latest, tier="agent", max_active=limit
+            )
+
+        query_lower = latest.lower()
+        query_tokens = set(_SKILL_TOKEN_BOUNDARY_RE.findall(query_lower))
+        relevant = [
+            skill for skill in (selected or [])
+            if _skill_trigger_matches(skill, query_lower, query_tokens)
+        ]
+        if not relevant:
+            return ""
+        return _render_budgeted_skill_block(relevant, max_tokens=budget)
+    except Exception as exc:  # fail-open: disclosure must never break inference
+        logger.debug("Skill disclosure skipped (fail-open): %s", exc)
+        return ""
+
+
 def _messages_to_prompt(
     messages: List[ChatMessage],
     *,
@@ -503,18 +689,12 @@ def _messages_to_prompt(
     allowed_tools_map: Dict[str, Dict[str, Any]] = {}
     last_role = "user"
 
-    # Keep recent conversation bounded on small profiles while anchoring the initial user objective
+    # Keep recent conversation bounded on small profiles, but ALWAYS preserve
+    # the latest user instruction plus its trailing tool chain (see
+    # _window_non_system_messages); oldest intermediate turns trim first.
     max_turns = 24 if profile == "deep" else 12
     non_system_msgs = [m for m in messages if (m.role or "user").strip().lower() not in ("system", "developer")]
-    if len(non_system_msgs) > max_turns:
-        first_user_idx = next(
-            (i for i, m in enumerate(non_system_msgs) if (m.role or "user").strip().lower() == "user"),
-            None,
-        )
-        if first_user_idx is not None and first_user_idx < len(non_system_msgs) - max_turns:
-            non_system_msgs = [non_system_msgs[first_user_idx]] + non_system_msgs[-(max_turns - 1):]
-        else:
-            non_system_msgs = non_system_msgs[-max_turns:]
+    non_system_msgs = _window_non_system_messages(non_system_msgs, max_turns)
 
     for msg in messages:
         role = (msg.role or "user").strip().lower()
@@ -544,7 +724,8 @@ def _messages_to_prompt(
         elif role == "tool":
             call_ref = msg.name or msg.tool_call_id or "tool"
             tool_cap = 3500 if profile == "deep" else 2200
-            turns.append(f'<tool_response name="{call_ref}">\n{text[:tool_cap]}\n</tool_response>')
+            capped = _cap_tool_response_text(text, tool_cap)
+            turns.append(f'<tool_response name="{call_ref}">\n{capped}\n</tool_response>')
         else:
             turns.append(f"User: {text}")
 
@@ -1535,6 +1716,14 @@ async def create_chat_completion(
                 if part
             )
 
+        # Progressive disclosure: top matched skills for the latest user turn,
+        # tightly token-budgeted for small local models (fail-open if none).
+        skill_block = _budgeted_skill_disclosure(last_user_message, nexus=nexus)
+        if skill_block:
+            system_prompt = "\n\n".join(
+                part for part in (system_prompt, skill_block) if part
+            )
+
         max_new_tokens = min(int(body.max_completion_tokens or body.max_tokens or 512), 2048)
         # Note: fusion router manages its own temperature (0.2) internally for deterministic tool_json/code_debug
 
@@ -1702,6 +1891,13 @@ async def create_chat_completion(
             )
             if part
         )
+    # Progressive disclosure: top matched skills for the latest user turn,
+    # tightly token-budgeted for small local models (fail-open if none).
+    skill_block = _budgeted_skill_disclosure(last_user_message, nexus=nexus)
+    if skill_block:
+        system_prompt = "\n\n".join(
+            part for part in (system_prompt, skill_block) if part
+        )
     max_new_tokens = min(int(body.max_completion_tokens or body.max_tokens or 512), 2048)
 
     # Keep temperature low & deterministic during tool-calling turns on small local models
@@ -1727,6 +1923,9 @@ async def create_chat_completion(
             "max_new_tokens": max_new_tokens,
             "max_input_tokens": 4096 if allowed_tools_map else 2048,
             "enable_thinking": False,
+            # Persian non-tool-calling turns may use the optional Persian chat
+            # model (gemma3:4b when installed); tool-calling turns never set this.
+            "azark_persian_chat": bool(user_requested_persian and not allowed_tools_map),
         },
     )
 

@@ -43,6 +43,96 @@ FAST_MODEL_ALIASES = frozenset(
     }
 )
 
+# Optional Persian-optimized conversational model (non-tool-calling replies
+# only). The gemma3:4b preference is used ONLY when detected in Ollama tags;
+# otherwise routing safely falls back to the Artemis 4B / scribe models.
+PERSIAN_CHAT_MODEL_ENV = "AZARK_PERSIAN_CHAT_MODEL"
+DEFAULT_PERSIAN_CHAT_MODEL = "gemma3:4b"
+PERSIAN_CHAT_FALLBACK_MODELS = (
+    DEFAULT_FAST_MODEL,
+    "azark-scribe:v7",
+    "qwen3:1.7b",
+)
+_PERSIAN_SCRIPT_RE = re.compile(r"[\u0600-\u06FF]")
+
+
+def configured_persian_chat_model(env: Optional[Dict[str, Any]] = None) -> str:
+    """Returns the preferred Persian chat model (env override or gemma3:4b)."""
+    source = os.environ if env is None else env
+    value = str(source.get(PERSIAN_CHAT_MODEL_ENV, "") or "").strip()
+    return value or DEFAULT_PERSIAN_CHAT_MODEL
+
+
+def looks_like_persian_text(text: str) -> bool:
+    """True when the text contains Persian/Arabic-script characters."""
+    return bool(text and _PERSIAN_SCRIPT_RE.search(text))
+
+
+def _available_ollama_tag_sizes(tags: Iterable[Dict[str, Any]]) -> Dict[str, int]:
+    available: Dict[str, int] = {}
+    for tag in tags:
+        if not isinstance(tag, dict):
+            continue
+        name = str(tag.get("name") or tag.get("model") or "").strip()
+        if not name or "embed" in name.lower() or "rerank" in name.lower():
+            continue
+        capabilities = tag.get("capabilities")
+        if isinstance(capabilities, list) and capabilities and "completion" not in capabilities:
+            continue
+        size = tag.get("size")
+        available[name] = size if isinstance(size, int) and size >= 0 else 0
+    return available
+
+
+def select_available_persian_chat_model(
+    tags: Iterable[Dict[str, Any]],
+    preferred: Optional[str] = None,
+) -> str:
+    """Selects the Persian chat model from installed tags with safe fallback.
+
+    The preferred model (default gemma3:4b) is returned only when actually
+    installed; otherwise the Artemis 4B / azark-scribe:v7 / qwen3 fallbacks
+    win. With no installed tags at all the Artemis default is returned --
+    an undetected model is never requested.
+    """
+    available = _available_ollama_tag_sizes(tags)
+    wanted = (preferred or "").strip() or configured_persian_chat_model()
+    for candidate in (wanted, *PERSIAN_CHAT_FALLBACK_MODELS):
+        if candidate in available:
+            return candidate
+    if available:
+        return min(available, key=lambda name: (available[name], name))
+    return PERSIAN_CHAT_FALLBACK_MODELS[0]
+
+
+async def resolve_available_persian_chat_model(
+    host: str,
+    preferred: Optional[str] = None,
+) -> str:
+    """Resolves the Persian chat model against live Ollama tags (fail-safe)."""
+    wanted = (preferred or "").strip() or configured_persian_chat_model()
+    try:
+        async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
+            response = await client.get(f"{normalize_ollama_host(host)}/api/tags")
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        # gemma3:4b is preferred ONLY when detected installed; when tags are
+        # unreachable fall back to the always-safe Artemis default.
+        return PERSIAN_CHAT_FALLBACK_MODELS[0]
+
+    models = payload.get("models") if isinstance(payload, dict) else None
+    selected = select_available_persian_chat_model(
+        models if isinstance(models, list) else [], wanted
+    )
+    if selected != wanted:
+        logger.warning(
+            "Preferred Persian chat model '%s' is not installed; using fallback '%s'.",
+            wanted,
+            selected,
+        )
+    return selected
+
 
 def default_fast_model() -> str:
     return (
@@ -206,6 +296,7 @@ def _ollama_options(options: Dict[str, Any], model: str = "") -> Dict[str, Any]:
     max_new_tokens = normalized.pop("max_new_tokens", None)
     max_input_tokens = normalized.pop("max_input_tokens", None)
     normalized.pop("enable_thinking", None)
+    normalized.pop("azark_persian_chat", None)
     if is_qwen3_family_model(model):
         temperature = normalized.get("temperature", 0.3)
         if not isinstance(temperature, (int, float)) or isinstance(temperature, bool):
@@ -253,18 +344,7 @@ def _build_ollama_payload(
 
 
 def select_available_fast_model(preferred: str, tags: Iterable[Dict[str, Any]]) -> Optional[str]:
-    available: Dict[str, int] = {}
-    for tag in tags:
-        if not isinstance(tag, dict):
-            continue
-        name = str(tag.get("name") or tag.get("model") or "").strip()
-        if not name or "embed" in name.lower() or "rerank" in name.lower():
-            continue
-        capabilities = tag.get("capabilities")
-        if isinstance(capabilities, list) and capabilities and "completion" not in capabilities:
-            continue
-        size = tag.get("size")
-        available[name] = size if isinstance(size, int) and size >= 0 else 0
+    available = _available_ollama_tag_sizes(tags)
 
     if preferred in available:
         return preferred
@@ -315,8 +395,17 @@ async def resolve_ollama_request_model(
     host: str,
     requested_model: str,
     preferred_default: str,
+    *,
+    persian_chat: bool = False,
 ) -> str:
-    """Resolve virtual/hyphenated router aliases to a real installed Ollama tag."""
+    """Resolve virtual/hyphenated router aliases to a real installed Ollama tag.
+
+    With ``persian_chat=True`` (non-tool-calling Persian conversation only)
+    the optional Persian chat model wins when installed, with safe fallback
+    to Artemis/scribe; tool-calling and AZARK Code paths never set this.
+    """
+    if persian_chat:
+        return await resolve_available_persian_chat_model(host)
     cleaned = (requested_model or preferred_default).strip()
     if _is_virtual_ollama_alias(cleaned) or cleaned == preferred_default:
         return await resolve_available_fast_model(host, preferred_default)
@@ -355,7 +444,10 @@ class OllamaProvider(LLMProvider):
         requested_model = (request.model or self.model).strip()
         try:
             model_name = await resolve_ollama_request_model(
-                self.host, requested_model, self.model
+                self.host,
+                requested_model,
+                self.model,
+                persian_chat=bool((request.options or {}).get("azark_persian_chat")),
             )
         except RuntimeError as exc:
             return InferenceResponse(
@@ -407,7 +499,13 @@ class OllamaProvider(LLMProvider):
         """Send an explicit Ollama ``/api/chat`` payload without weakening its format."""
         raw_model = str(payload.get("model") or self.model)
         try:
-            model_name = await resolve_ollama_request_model(self.host, raw_model, self.model)
+            payload_options = payload.get("options") if isinstance(payload.get("options"), dict) else {}
+            model_name = await resolve_ollama_request_model(
+                self.host,
+                raw_model,
+                self.model,
+                persian_chat=bool(payload_options.get("azark_persian_chat")),
+            )
         except RuntimeError as exc:
             return InferenceResponse(
                 text="",
@@ -479,7 +577,10 @@ class OllamaProvider(LLMProvider):
         endpoint = f"{self.host}/api/generate"
         requested_model = (request.model or self.model).strip()
         model_name = await resolve_ollama_request_model(
-            self.host, requested_model, self.model
+            self.host,
+            requested_model,
+            self.model,
+            persian_chat=bool((request.options or {}).get("azark_persian_chat")),
         )
         payload = _build_ollama_payload(
             request,

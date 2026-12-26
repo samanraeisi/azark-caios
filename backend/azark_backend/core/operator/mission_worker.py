@@ -110,6 +110,8 @@ def _run_coro_sync(coro: Any) -> Any:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(coro)
+    if inspect.iscoroutine(coro):
+        coro.close()
     raise RuntimeError(
         "Async durable store cannot be used from a running event loop via the sync API; "
         "await the async worker method instead."
@@ -285,11 +287,27 @@ class MissionWorker:
             self.save_state(state)
         return recovered
 
-    async def _load_state_async(self) -> WorkerQueueState:
+    async def load_state_async(self) -> WorkerQueueState:
+        """Async durable queue state load (safe inside a running event loop)."""
         return await self._store.load_state_async(WorkerQueueState)
 
-    async def _save_state_async(self, state: WorkerQueueState) -> None:
+    async def save_state_async(self, state: WorkerQueueState) -> None:
+        """Async durable queue state save (safe inside a running event loop)."""
         await self._store.save_state_async(state)
+
+    async def recover_incomplete_async(self, state: Optional[WorkerQueueState] = None) -> int:
+        """Async variant of recover_incomplete (safe inside a running event loop)."""
+        resolved = await self.load_state_async() if state is None else state
+        recovered = self._recover_incomplete_state(resolved)
+        if recovered:
+            await self.save_state_async(resolved)
+        return recovered
+
+    async def _load_state_async(self) -> WorkerQueueState:
+        return await self.load_state_async()
+
+    async def _save_state_async(self, state: WorkerQueueState) -> None:
+        await self.save_state_async(state)
 
     def enqueue(self, spec: MissionSpec) -> WorkerTaskRecord:
         task_id = f"wq-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:6]}"
@@ -332,8 +350,7 @@ class MissionWorker:
         self.save_state(state)
         return {"paused": False, "requeued_task_ids": requeued}
 
-    def status(self) -> Dict[str, Any]:
-        state = self.load_state()
+    def _format_status(self, state: WorkerQueueState) -> Dict[str, Any]:
         counts = {name: 0 for name in ALL_STATES}
         for task in state.tasks:
             counts[task.state] = counts.get(task.state, 0) + 1
@@ -352,6 +369,13 @@ class MissionWorker:
             "counts": counts,
             "total_tasks": len(state.tasks),
         }
+
+    def status(self) -> Dict[str, Any]:
+        return self._format_status(self.load_state())
+
+    async def status_async(self) -> Dict[str, Any]:
+        """Async variant of status() (safe inside a running event loop)."""
+        return self._format_status(await self.load_state_async())
 
     # -- executors (lazy defaults) ------------------------------------------
 

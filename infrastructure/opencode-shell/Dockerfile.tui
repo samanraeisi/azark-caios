@@ -4,7 +4,11 @@ WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY upstream/ /src/
+# AZARK Code branding: the TUI splash is logo.ts. Replace the upstream
+# splash with the AZARK CODE wordmark and fail the build if it ever goes
+# missing again (an unbranded upstream splash leaks into the PTY drawer).
 COPY azark-logo.ts /src/packages/tui/src/logo.ts
+RUN grep -q "AZARK" /src/packages/tui/src/logo.ts
 RUN bun install --frozen-lockfile
 
 WORKDIR /src/packages/cli

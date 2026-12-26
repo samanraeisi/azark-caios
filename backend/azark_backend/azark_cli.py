@@ -4,7 +4,7 @@ AZARK OS — Canonical Unified CLI & On-Demand Stack Control Plane (v4.0)
 100% on-demand: nothing auto-starts at boot; the stack runs only when the
 operator explicitly runs `azark up` (`start`/`stop` only, never enable).
 Supports:
-  - `azark up` [--minimal|--full] [--no-docker] [--with-ollama] [--no-wait]
+  - `azark up` [--minimal|--full] [--no-docker] [--with-ollama] [--with-voice] [--no-wait]
               [--json] [-d]               : On-demand core/minimal/full stack launch
   - `azark down` / `azark stop` [--keep-db]
               [--battery-save] [--json]   : Zero-footprint stop (services + Docker)
@@ -449,10 +449,10 @@ def _stop_stack_detailed(include_docker: bool = False) -> Dict[str, Any]:
 
     docker_stopped = False
     if include_docker and shutil.which("docker"):
-        # Stop every AZARK container by name (covers redis + automation
-        # containers that are not part of the main compose project).
-        res = _safe_run(["docker", "stop", *AZARK_DOCKER_CONTAINERS], timeout=30)
-        docker_stopped = getattr(res, "returncode", 1) == 0
+        # Stop every AZARK container by name (covers redis, the lazy voice
+        # container azark_speaches, and automation containers), tolerating
+        # containers that do not exist on this host.
+        docker_stopped = _docker_stop_tolerant()
         if docker_stopped:
             stopped_labels.append("docker-infra")
 
@@ -868,6 +868,174 @@ def _run_lifecycle_commands(commands: Sequence[Sequence[str]]) -> int:
     return 0
 
 
+# Units that are commonly not installed on a given host. A missing optional
+# unit must NEVER abort `azark down` (it previously left the core backend /
+# frontend / worker services running).
+OPTIONAL_SYSTEMD_UNITS = frozenset(
+    {
+        "azark-ollama.service",
+        "azark-kiwix.service",
+        "azark-nightly.timer",
+    }
+)
+
+
+def _is_missing_systemd_unit_output(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "not loaded",
+            "not found",
+            "no such",
+            "could not be found",
+            "does not exist",
+            "failed to load",
+        )
+    )
+
+
+def systemd_unit_load_state(unit: str, *, runner=None) -> Optional[str]:
+    """Returns "loaded", "not-found", or None when inconclusive.
+
+    Probes ``systemctl --user show <unit> -p LoadState --value`` through the
+    injectable runner (defaults to _safe_run/_run_process). An empty
+    successful probe (offline fakes) is inconclusive -> None, and callers
+    treat the unit as stoppable rather than skipping it.
+    """
+    run = runner or _safe_run
+    try:
+        result = run(["systemctl", "--user", "show", unit, "-p", "LoadState", "--value"], timeout=5)
+    except Exception:
+        return None
+    state = (getattr(result, "stdout", "") or "").strip().lower()
+    if state == "loaded":
+        return "loaded"
+    if state in {"not-found", "error"}:
+        return "not-found"
+    combined = f"{getattr(result, 'stdout', '') or ''} {getattr(result, 'stderr', '') or ''}"
+    if getattr(result, "returncode", 1) != 0 and _is_missing_systemd_unit_output(combined):
+        return "not-found"
+    return None
+
+
+def loaded_systemd_units(units: Sequence[str], *, runner=None) -> List[str]:
+    """Filters to units that are loaded (inconclusive probes are kept)."""
+    return [u for u in units if systemd_unit_load_state(u, runner=runner) != "not-found"]
+
+
+def stop_systemd_units_tolerating_missing(
+    units: Sequence[str],
+    *,
+    runner=None,
+) -> Dict[str, List[str]]:
+    """Stops each unit individually, tolerating missing optional units.
+
+    Units proven not-loaded are skipped without a stop attempt. A stop
+    failure whose output reports a missing unit (or any failure of an
+    optional unit) is tolerated and recorded; core-unit failures are
+    reported in ``failed`` so the caller can exit nonzero after every
+    other unit (and Docker) has been given its chance to stop.
+    """
+    run = runner or _safe_run
+    stopped: List[str] = []
+    skipped_missing: List[str] = []
+    tolerated_failed: List[str] = []
+    failed: List[str] = []
+    for unit in units:
+        if systemd_unit_load_state(unit, runner=runner) == "not-found":
+            skipped_missing.append(unit)
+            continue
+        result = run(["systemctl", "--user", "stop", unit], timeout=30)
+        if getattr(result, "returncode", 1) == 0:
+            stopped.append(unit)
+            continue
+        combined = f"{getattr(result, 'stderr', '') or ''} {getattr(result, 'stdout', '') or ''}"
+        if _is_missing_systemd_unit_output(combined):
+            skipped_missing.append(unit)
+        elif unit in OPTIONAL_SYSTEMD_UNITS:
+            tolerated_failed.append(unit)
+        else:
+            failed.append(unit)
+    return {
+        "stopped": stopped,
+        "skipped_missing": skipped_missing,
+        "tolerated_failed": tolerated_failed,
+        "failed": failed,
+    }
+
+
+def _run_down_commands_tolerating_missing(
+    *,
+    keep_db: bool = False,
+    units: Sequence[str] = SYSTEMD_ALL_UNITS,
+    runner=None,
+) -> int:
+    """`azark down` execution: bulk stop fast-path, tolerant fallback.
+
+    A single bulk ``systemctl stop`` is tried first (all units installed).
+    If it fails -- e.g. azark-ollama.service is not loaded on this host --
+    fall back to per-unit stops that skip missing optional units, then
+    ALWAYS attempt the Docker stop. Returns nonzero only when a loaded
+    core unit (or Docker, when requested) genuinely failed to stop.
+    """
+    run = runner or _safe_run
+    exit_code = 0
+    bulk = build_systemctl_argv("stop", list(units))
+    bulk_result = run(bulk, timeout=30)
+    if getattr(bulk_result, "returncode", 1) != 0:
+        detail = stop_systemd_units_tolerating_missing(units, runner=run)
+        if detail["skipped_missing"] or detail["tolerated_failed"]:
+            print(
+                f"{C_YELLOW}[AZARK] Some optional systemd units are not installed/loaded "
+                f"({', '.join(detail['skipped_missing'] + detail['tolerated_failed'])}); "
+                f"continuing stop of loaded units.{C_RESET}"
+            )
+        if detail["failed"]:
+            print(
+                f"{C_YELLOW}[AZARK] Failed to stop units: {', '.join(detail['failed'])}{C_RESET}"
+            )
+            exit_code = 1
+    if not keep_db:
+        if not _docker_stop_tolerant(runner=run):
+            print(f"{C_YELLOW}[AZARK] docker stop failed for one or more AZARK containers.{C_RESET}")
+            exit_code = 1
+    return exit_code
+
+
+def _is_missing_docker_container_output(text: str) -> bool:
+    lowered = (text or "").lower()
+    return any(
+        marker in lowered
+        for marker in ("no such container", "no such object", "not found", "no such image")
+    )
+
+
+def _docker_stop_tolerant(*, runner=None) -> bool:
+    """Stops every AZARK container (incl. azark_speaches), tolerating absent ones.
+
+    Bulk ``docker stop`` first; on failure, per-container stops retry each
+    name so one missing optional container (e.g. azark_speaches never
+    created) cannot leave the others running. Returns False only when a
+    present container genuinely failed to stop.
+    """
+    run = runner or _safe_run
+    bulk = run(["docker", "stop", *AZARK_DOCKER_CONTAINERS], timeout=30)
+    if getattr(bulk, "returncode", 1) == 0:
+        return True
+    all_ok = True
+    for name in AZARK_DOCKER_CONTAINERS:
+        result = run(["docker", "stop", name], timeout=30)
+        if getattr(result, "returncode", 1) == 0:
+            continue
+        combined = f"{getattr(result, 'stderr', '') or ''} {getattr(result, 'stdout', '') or ''}"
+        if _is_missing_docker_container_output(combined):
+            continue
+        print(f"{C_YELLOW}[AZARK] docker stop failed for {name}: {combined.strip()}{C_RESET}")
+        all_ok = False
+    return all_ok
+
+
 def parse_up_args(args: Sequence[str]) -> Dict[str, Any]:
     """Parse ``azark up`` flags into a lifecycle options dict (pure)."""
     opts: Dict[str, Any] = {
@@ -875,6 +1043,7 @@ def parse_up_args(args: Sequence[str]) -> Dict[str, Any]:
         "profile": "core",
         "no_docker": False,
         "with_ollama": False,
+        "with_voice": "--with-voice" in args,
         "no_wait": False,
         "json_mode": False,
         "resume": "--resume" in args,
@@ -892,6 +1061,8 @@ def parse_up_args(args: Sequence[str]) -> Dict[str, Any]:
             opts["no_docker"] = True
         elif token == "--with-ollama":
             opts["with_ollama"] = True
+        elif token == "--with-voice":
+            opts["with_voice"] = True
         elif token == "--no-wait":
             opts["no_wait"] = True
         elif token == "--json":
@@ -915,6 +1086,7 @@ def lifecycle_up(
     profile: str = "core",
     no_docker: bool = False,
     with_ollama: bool = False,
+    with_voice: bool = False,
     no_wait: bool = False,
     json_mode: bool = False,
 ) -> int:
@@ -932,6 +1104,10 @@ def lifecycle_up(
             _safe_run(["docker", "start", "azark_n8n"], timeout=10)
         if with_ollama:
             ensure_ollama_on_demand()
+        if with_voice and not no_docker:
+            # Optional eager voice wake; default up stays lean (voice wakes
+            # lazily on first Record/Speak via /api/v1/voice/ensure).
+            _safe_run(["docker", "start", "azark_speaches"], timeout=30)
         readiness: Optional[Dict[str, Any]] = None
         if not no_wait:
             readiness = wait_for_readiness(spec)
@@ -957,6 +1133,7 @@ def lifecycle_up(
         spec["name"] == "core"
         and not no_docker
         and not with_ollama
+        and not with_voice
         and not no_wait
         and not json_mode
     ):
@@ -966,6 +1143,7 @@ def lifecycle_up(
         profile=spec["name"],
         no_docker=no_docker,
         with_ollama=with_ollama,
+        with_voice=with_voice,
         no_wait=no_wait,
         json_mode=json_mode,
     )
@@ -976,7 +1154,7 @@ def lifecycle_down(
 ) -> int:
     effective_docker = bool(include_docker and not keep_db)
     if detect_systemd_user():
-        code = _run_lifecycle_commands(down_commands(keep_db=not effective_docker))
+        code = _run_down_commands_tolerating_missing(keep_db=not effective_docker)
         if json_mode:
             print(
                 json.dumps(
@@ -2215,7 +2393,7 @@ def _completion_zsh() -> str:
         "# azark zsh completion (generated by `azark completion zsh`)\n"
         "_azark() {\n"
         f"  local -a commands=({commands})\n"
-        "  local -a flags=(--json --minimal --full --core --no-docker --with-ollama --no-wait --keep-db --battery-save --resume --autostart --raw --dry-run --quick --help)\n"
+        "  local -a flags=(--json --minimal --full --core --no-docker --with-ollama --with-voice --no-wait --keep-db --battery-save --resume --autostart --raw --dry-run --quick --help)\n"
         "  _arguments '1:command:->cmd' '*::arg:->args'\n"
         "  case $state in\n"
         "    cmd) _values 'azark command' $commands ;;\n"
@@ -2276,6 +2454,7 @@ def ensure_backend_for_interactive(args: Sequence[str]) -> Optional[int]:
             profile=str(opts.get("profile") or "core"),
             no_docker=bool(opts.get("no_docker")),
             with_ollama=bool(opts.get("with_ollama")),
+                with_voice=bool(opts.get("with_voice")),
             no_wait=bool(opts.get("no_wait")),
         )
         if code != 0:
@@ -2942,6 +3121,7 @@ def run_fullstack_stack(
     profile: str = "core",
     no_docker: bool = False,
     with_ollama: bool = False,
+    with_voice: bool = False,
     no_wait: bool = False,
     json_mode: bool = False,
 ) -> int:
@@ -2960,6 +3140,9 @@ def run_fullstack_stack(
         _ensure_docker_infra()
     if with_ollama:
         ensure_ollama_on_demand()
+    if with_voice and not no_docker:
+        # Optional eager voice wake (best-effort; lazy wake is the default).
+        _safe_run(["docker", "start", "azark_speaches"], timeout=30)
 
     back_already, _, _ = _probe_http("http://127.0.0.1:8000/api/v1/overview", timeout=1.5, headers=_backend_auth_headers())
     front_already = True
@@ -3509,6 +3692,7 @@ class AzarkCLI:
                             profile=str(up_opts.get("profile") or "core"),
                             no_docker=bool(up_opts.get("no_docker")),
                             with_ollama=bool(up_opts.get("with_ollama")),
+                            with_voice=bool(up_opts.get("with_voice")),
                             no_wait=bool(up_opts.get("no_wait")),
                             json_mode=bool(up_opts.get("json_mode")),
                         )
@@ -3664,7 +3848,7 @@ def _print_cli_help() -> None:
         "100% on-demand: the stack starts only via `azark up` (never at boot).\n"
         "Exit codes: 0 ok, 1 runtime error, 2 usage, 3 auth/policy denied, 4 backend unreachable.\n\n"
         "Service & Diagnostics:\n"
-        "  up [-d] [--minimal|--full] [--no-docker] [--with-ollama] [--no-wait] [--json]\n"
+        "  up [-d] [--minimal|--full] [--no-docker] [--with-ollama] [--with-voice] [--no-wait] [--json]\n"
         "                             On-demand stack (core default backend+worker+frontend+DBs;\n"
         "                             minimal=postgres+backend; full=+kiwix/speaches/n8n)\n"
         "  down | stop [--keep-db] [--battery-save] [--json]\n"
@@ -3731,6 +3915,7 @@ def main() -> None:
                 profile=str(opts.get("profile") or "core"),
                 no_docker=bool(opts.get("no_docker")),
                 with_ollama=bool(opts.get("with_ollama")),
+                with_voice=bool(opts.get("with_voice")),
                 no_wait=bool(opts.get("no_wait")),
                 json_mode=bool(opts.get("json_mode")),
             )

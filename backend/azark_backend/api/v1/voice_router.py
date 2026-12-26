@@ -14,9 +14,10 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
@@ -128,6 +129,8 @@ def _is_network_isolated(request: Request) -> bool:
     """Checks Sentinel egress posture so isolated mode strictly avoids external cloud sockets."""
     if os.getenv("AZARK_NETWORK_PROFILE", "").strip().lower() == "isolated":
         return True
+    if os.getenv("AZARK_NETWORK_ISOLATED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return True
     nexus = getattr(request.app.state, "nexus", None)
     sentinel = getattr(nexus, "sentinel", None) if nexus is not None else None
     if sentinel is not None:
@@ -149,27 +152,52 @@ def _edge_tts_available() -> bool:
         return False
 
 
-class SpeakRequestPayload(BaseModel):
-    text: str = Field(..., min_length=1, max_length=12000)
-    language: Literal["auto", "fa", "en"] = "auto"
-    provider: Literal["auto", "elevenlabs", "edge", "local"] = "auto"
-    model: Optional[str] = None
-    voice: Optional[str] = None
-    response_format: Literal["wav", "mp3"] = "wav"
-    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+SPEACHES_CONTAINER_NAME = "azark_speaches"
+VOICE_AUTOSTART_ENV = "AZARK_VOICE_AUTOSTART"
+_VOICE_WAKE_DEFAULT_TIMEOUT_SECONDS = 20.0
+_VOICE_WAKE_DEFAULT_POLL_SECONDS = 0.5
+
+# Serializes lazy container wake-ups so concurrent Record/Speak clicks can
+# never race `docker start` or double-poll the readiness probe.
+_SPEACHES_WAKE_LOCK = asyncio.Lock()
 
 
-@router.get("/status")
-async def get_voice_status(
-    request: Request,
-    _principal: AuthPrincipal = Depends(require_role(Role.READ)),
-) -> Dict[str, Any]:
-    """Returns truthful readiness for strict FA/EN STT and hybrid FA/EN TTS engines."""
-    base_url = os.getenv("AZARK_SPEACHES_URL", DEFAULT_SPEACHES_URL).rstrip("/")
-    healthy = False
-    installed_models: list[str] = []
-    error_msg: Optional[str] = None
+def _voice_autostart_enabled(env: Optional[Dict[str, str]] = None) -> bool:
+    """Lazy voice autostart gate: enabled by default, disabled only explicitly.
 
+    ``AZARK_VOICE_AUTOSTART=0`` (or false/no/off) turns the on-demand wake
+    into a fail-closed no-op, which is how tests/CI keep Docker untouched.
+    """
+    source = os.environ if env is None else env
+    raw = str(source.get(VOICE_AUTOSTART_ENV, "") or "").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _voice_wake_timeout_seconds(env: Optional[Dict[str, str]] = None) -> float:
+    source = os.environ if env is None else env
+    raw = str(source.get("AZARK_VOICE_WAKE_TIMEOUT_SECONDS", "") or "").strip()
+    try:
+        value = float(raw) if raw else _VOICE_WAKE_DEFAULT_TIMEOUT_SECONDS
+    except ValueError:
+        value = _VOICE_WAKE_DEFAULT_TIMEOUT_SECONDS
+    return max(0.1, min(value, 60.0))
+
+
+def _voice_wake_poll_seconds(env: Optional[Dict[str, str]] = None) -> float:
+    source = os.environ if env is None else env
+    raw = str(source.get("AZARK_VOICE_WAKE_POLL_SECONDS", "") or "").strip()
+    try:
+        value = float(raw) if raw else _VOICE_WAKE_DEFAULT_POLL_SECONDS
+    except ValueError:
+        value = _VOICE_WAKE_DEFAULT_POLL_SECONDS
+    return max(0.05, min(value, 5.0))
+
+
+async def _fetch_speaches_snapshot(
+    base_url: str,
+) -> Tuple[bool, List[str], Optional[str]]:
+    """Probes Speaches /health + /v1/models. Returns (healthy, models, error)."""
+    installed_models: List[str] = []
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             h = await client.get(f"{base_url}/health")
@@ -183,23 +211,146 @@ async def get_voice_status(
                         for item in (payload.get("data") or [])
                         if isinstance(item, dict) and item.get("id")
                     ]
+            return healthy, installed_models, None
     except Exception as exc:
-        error_msg = str(exc)
+        return False, installed_models, str(exc)
 
+
+async def _start_speaches_container() -> Tuple[bool, str]:
+    """Runs `docker start azark_speaches` (bounded). Returns (ok, detail)."""
+    docker_bin = shutil.which("docker")
+    if not docker_bin:
+        return False, "docker binary unavailable"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            docker_bin,
+            "start",
+            SPEACHES_CONTAINER_NAME,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            return False, "docker start timed out"
+        if proc.returncode != 0:
+            detail = (stderr or b"").decode("utf-8", errors="replace").strip()
+            return False, detail[:300] or f"docker start exited {proc.returncode}"
+        return True, ""
+    except Exception as exc:
+        return False, str(exc)[:300]
+
+
+async def _ensure_speaches_running(base_url: str, *, isolated: bool) -> Dict[str, Any]:
+    """Lazily wakes azark_speaches when down, serialized and fail-closed.
+
+    Never invokes Docker when autostart is disabled, when the network is
+    isolated, or when the Docker binary is unavailable; the returned
+    ``skipped_reason`` says which gate applied. On a wake attempt it polls
+    the health endpoint until ready or the bounded wake timeout expires.
+    """
+    wake: Dict[str, Any] = {
+        "attempted": False,
+        "started": False,
+        "healthy": False,
+        "skipped_reason": None,
+        "detail": None,
+    }
+    healthy, _, _ = await _fetch_speaches_snapshot(base_url)
+    if healthy:
+        wake["healthy"] = True
+        return wake
+    if isolated:
+        wake["skipped_reason"] = "network_isolated"
+        return wake
+    if not _voice_autostart_enabled():
+        wake["skipped_reason"] = "autostart_disabled"
+        return wake
+    if shutil.which("docker") is None:
+        wake["skipped_reason"] = "docker_unavailable"
+        wake["detail"] = "Docker CLI is not available; start azark_speaches manually."
+        return wake
+
+    timeout = _voice_wake_timeout_seconds()
+    poll = _voice_wake_poll_seconds()
+    async with _SPEACHES_WAKE_LOCK:
+        # Re-check inside the lock: a concurrent click may have woken it.
+        healthy, _, _ = await _fetch_speaches_snapshot(base_url)
+        if healthy:
+            wake["healthy"] = True
+            return wake
+        wake["attempted"] = True
+        started, detail = await _start_speaches_container()
+        wake["started"] = started
+        if not started:
+            wake["skipped_reason"] = "docker_start_failed"
+            wake["detail"] = detail or "docker start failed"
+            return wake
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            await asyncio.sleep(poll)
+            healthy, _, _ = await _fetch_speaches_snapshot(base_url)
+            if healthy:
+                wake["healthy"] = True
+                return wake
+        wake["skipped_reason"] = "wake_timeout"
+        wake["detail"] = (
+            f"Local voice engine (speaches) did not become ready within {timeout:g}s "
+            f"after `docker start {SPEACHES_CONTAINER_NAME}`; check "
+            "`docker logs azark_speaches`."
+        )
+        return wake
+
+
+class SpeakRequestPayload(BaseModel):
+    text: str = Field(..., min_length=1, max_length=12000)
+    language: Literal["auto", "fa", "en"] = "auto"
+    provider: Literal["auto", "elevenlabs", "edge", "local"] = "auto"
+    model: Optional[str] = None
+    voice: Optional[str] = None
+    response_format: Literal["wav", "mp3"] = "wav"
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+def _build_voice_status_payload(
+    request: Request,
+    base_url: str,
+    healthy: bool,
+    installed_models: List[str],
+    error_msg: Optional[str],
+) -> Dict[str, Any]:
+    """Builds the truthful voice status payload from a Speaches snapshot.
+
+    ``ready`` is end-to-end local readiness (the speaches engine answering
+    with its STT/TTS models installed) -- a cloud TTS fallback alone never
+    reports the conversation voiceUI as ready. When the engine is down but
+    lazy autostart is enabled, ``on_demand_standby`` distinguishes the
+    honest standby state from a hard failure so the UI can auto-wake.
+    """
     el_key, el_voice, el_model, _, el_custom_voice = _get_elevenlabs_config()
     isolated = _is_network_isolated(request)
     elevenlabs_ready = bool(el_key) and not isolated
     edge_ready = _edge_tts_available() and not isolated
+    autostart_enabled = _voice_autostart_enabled()
 
     stt_ready = healthy and (DEFAULT_STT_MODEL in installed_models)
     tts_en_ready = healthy and (DEFAULT_TTS_EN_MODEL in installed_models)
     tts_fa_ready = healthy and (DEFAULT_TTS_FA_MODEL in installed_models)
+    local_voice_ready = bool(stt_ready or tts_en_ready or tts_fa_ready)
+    on_demand_standby = bool(not healthy and autostart_enabled and not isolated)
 
     return {
         "status": "ok",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "data_state": "real" if (healthy or elevenlabs_ready or edge_ready) else "degraded",
-        "ready": healthy or elevenlabs_ready or edge_ready,
+        "ready": local_voice_ready,
+        "local_voice_ready": local_voice_ready,
+        "on_demand_standby": on_demand_standby,
+        "voice_autostart_enabled": autostart_enabled,
         "allowed_languages": ["fa", "en"],
         "base_url": base_url,
         "installed_models": installed_models,
@@ -209,6 +360,7 @@ async def get_voice_status(
         "elevenlabs_ready": elevenlabs_ready,
         "elevenlabs_custom_voice": el_custom_voice,
         "edge_tts_ready": edge_ready,
+        "speaches_healthy": healthy,
         "network_isolated": isolated,
         "active_tts_provider": (
             "elevenlabs"
@@ -228,6 +380,40 @@ async def get_voice_status(
         },
         "error": error_msg,
     }
+
+
+async def _current_voice_status_payload(request: Request) -> Dict[str, Any]:
+    base_url = os.getenv("AZARK_SPEACHES_URL", DEFAULT_SPEACHES_URL).rstrip("/")
+    healthy, installed_models, error_msg = await _fetch_speaches_snapshot(base_url)
+    return _build_voice_status_payload(request, base_url, healthy, installed_models, error_msg)
+
+
+@router.get("/status")
+async def get_voice_status(
+    request: Request,
+    _principal: AuthPrincipal = Depends(require_role(Role.READ)),
+) -> Dict[str, Any]:
+    """Returns truthful readiness for strict FA/EN STT and hybrid FA/EN TTS engines."""
+    return await _current_voice_status_payload(request)
+
+
+@router.post("/ensure")
+async def ensure_voice_engine(
+    request: Request,
+    _principal: AuthPrincipal = Depends(require_role(Role.OPERATOR)),
+) -> Dict[str, Any]:
+    """Lazily wakes the local azark_speaches container and returns fresh status.
+
+    Idempotent and serialized: concurrent Record/Speak clicks share one
+    wake attempt. Fail-closed (no Docker invocation) when AZARK_VOICE_AUTOSTART
+    disables it, when the network is isolated, or when Docker is unavailable;
+    the reason is reported in ``voice_wake.skipped_reason``.
+    """
+    base_url = os.getenv("AZARK_SPEACHES_URL", DEFAULT_SPEACHES_URL).rstrip("/")
+    wake = await _ensure_speaches_running(base_url, isolated=_is_network_isolated(request))
+    payload = await _current_voice_status_payload(request)
+    payload["voice_wake"] = wake
+    return payload
 
 
 async def _call_speaches_stt(
@@ -276,6 +462,7 @@ async def _call_speaches_stt(
 
 @router.post("/transcribe")
 async def transcribe_audio(
+    request: Request,
     file: UploadFile = File(...),
     language: Optional[str] = Form(default="auto"),
     model: Optional[str] = Form(default=None),
@@ -303,6 +490,8 @@ async def transcribe_audio(
         )
 
     base_url = os.getenv("AZARK_SPEACHES_URL", DEFAULT_SPEACHES_URL).rstrip("/")
+    # Lazy on-demand wake: first Record click starts azark_speaches if down.
+    await _ensure_speaches_running(base_url, isolated=_is_network_isolated(request))
     stt_model = (model or DEFAULT_STT_MODEL).strip()
     filename = file.filename or "recording.webm"
     content_type = file.content_type or "audio/webm"
@@ -569,6 +758,8 @@ async def synthesize_speech(
         tts_voice = (body.voice or DEFAULT_TTS_EN_VOICE).strip()
 
     base_url = os.getenv("AZARK_SPEACHES_URL", DEFAULT_SPEACHES_URL).rstrip("/")
+    # Local Speaches TTS selected: lazily wake the engine if it is down.
+    await _ensure_speaches_running(base_url, isolated=isolated)
     payload: Dict[str, Any] = {
         "model": tts_model,
         "voice": tts_voice,

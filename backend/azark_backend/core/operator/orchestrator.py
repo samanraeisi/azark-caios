@@ -875,6 +875,35 @@ class RoadMapOperator:
         await self.journal.save(retried)
         return retried
 
+    @staticmethod
+    def _backfill_observation_from_steps(
+        record: OperatorTaskRecord,
+    ) -> ObservationSnapshot:
+        """Captures observation evidence from successful read-only steps.
+
+        The OBSERVE stage normally fills ``record.observation`` first, but a
+        resumed/re-run record (or a runtime without git_status_inspect
+        registered) can reach verification with an empty/missing snapshot
+        even though read-only diagnostic steps executed successfully. Any
+        successful step payload is real observation evidence, so backfill
+        the corresponding snapshot fields instead of discarding it. Failed
+        steps never backfill: the verification gate below still fails them.
+        """
+        observation = record.observation or ObservationSnapshot()
+        outputs = record.step_execution_output or {}
+        git_step = outputs.get("git_status_inspect")
+        if not observation.git_status and isinstance(git_step, dict) and git_step.get("success"):
+            git_data = git_step.get("data")
+            if isinstance(git_data, dict) and git_data:
+                observation.git_status = dict(git_data)
+        ws_step = outputs.get("workspace_list_files")
+        if not observation.workspace_listing and isinstance(ws_step, dict) and ws_step.get("success"):
+            ws_data = ws_step.get("data")
+            if isinstance(ws_data, dict) and ws_data:
+                observation.workspace_listing = dict(ws_data)
+        record.observation = observation
+        return observation
+
     async def _finalize_with_verification(self, record: OperatorTaskRecord) -> OperatorTaskRecord:
         """Executes independent verification checks before marking task COMPLETED."""
         record.state = OperatorTaskState.VERIFYING
@@ -884,11 +913,28 @@ class RoadMapOperator:
         checks_run: List[str] = ["observation_integrity_check"]
         evidence_list: List[str] = []
 
-        obs_ok = bool(record.observation and record.observation.git_status)
-        if obs_ok and record.observation:
-            branch = record.observation.git_status.get("branch", "unknown")
-            commit = record.observation.git_status.get("head_commit", "unknown")
+        observation = self._backfill_observation_from_steps(record)
+        git_ok = bool(observation.git_status)
+        workspace_entries = (
+            observation.workspace_listing.get("entries")
+            if isinstance(observation.workspace_listing, dict)
+            else None
+        )
+        workspace_ok = bool(
+            observation.workspace_listing
+            and (workspace_entries is None or isinstance(workspace_entries, list))
+        )
+        # A captured workspace listing is observation evidence on par with a
+        # git snapshot for read-only diagnostic missions; a task with neither
+        # (and no successful step backfill) still fails verification below.
+        obs_ok = git_ok or workspace_ok
+        if git_ok:
+            branch = observation.git_status.get("branch", "unknown")
+            commit = observation.git_status.get("head_commit", "unknown")
             evidence_list.append(f"Git snapshot verified: {branch}@{commit}")
+        if workspace_ok:
+            entry_count = len(workspace_entries) if isinstance(workspace_entries, list) else 0
+            evidence_list.append(f"Workspace listing verified: {entry_count} entries")
 
         if record.boost_report is not None:
             checks_run.append("boost_deep_report_integrity_check")
