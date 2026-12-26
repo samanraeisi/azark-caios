@@ -1686,8 +1686,19 @@ async def create_chat_completion(
             part
             for part in (
                 system_prompt,
-                "فقط پاسخ نهایی را به فارسی روان و طبیعی بنویس؛ تحلیل یا زنجیرهٔ فکر را افشا نکن. "
-                "نام فایل‌ها، شناسه‌ها و کد را دقیقاً حفظ کن.",
+                "LANGUAGE LOCK (STRICT): The user wrote in Persian. Write the ENTIRE user-facing "
+                "response naturally and solely in Persian (no English prose, headings, or commentary). "
+                "Do not reveal reasoning or chain-of-thought. Preserve exact code, paths, and identifiers only when strictly required.",
+            )
+            if part
+        )
+    elif last_user_message:
+        system_prompt = "\n\n".join(
+            part
+            for part in (
+                system_prompt,
+                "LANGUAGE LOCK (STRICT): The user wrote in English. Respond solely in clear English. "
+                "Do not reveal reasoning or chain-of-thought.",
             )
             if part
         )
@@ -1697,9 +1708,18 @@ async def create_chat_completion(
     raw_temp = body.temperature if body.temperature is not None else 0.3
     temperature = min(raw_temp, 0.15) if allowed_tools_map else raw_temp
 
+    provider_model = (
+        str(getattr(provider, "model", "") or model_id)
+        if getattr(provider, "host", None) and ":" in str(getattr(provider, "model", ""))
+        else model_id
+    )
+    provider_label = str(
+        getattr(provider, "provider_name", "")
+        or ("ollama" if getattr(provider, "host", None) else "airllm")
+    )
     inf_req = InferenceRequest(
         prompt=prompt,
-        model=model_id,
+        model=provider_model,
         system_prompt=system_prompt or None,
         timeout=1800 if profile == "deep" else 300,
         options={
@@ -1775,7 +1795,7 @@ async def create_chat_completion(
                     res = InferenceResponse(
                         text=filt.full_text,
                         model=model_id,
-                        provider="airllm",
+                        provider=provider_label,
                         status="ok",
                     )
                     residual_text, tool_calls = _extract_tool_calls(res.text, allowed_tools_map)
@@ -1837,7 +1857,7 @@ async def create_chat_completion(
                 return
 
             if res.status == "error":
-                err_msg = res.error or "AZARK AirLLM inference failed."
+                err_msg = res.error or f"AZARK {provider_label} inference failed."
                 await _record_v1_outcome(
                     nexus,
                     event_type="shell.v1.timeout" if "timeout" in err_msg.lower() else "shell.v1.error",
@@ -1971,7 +1991,7 @@ async def create_chat_completion(
         if meta.get("queue_rejected"):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=res.error or "AZARK AirLLM inference queue is full.",
+                detail=res.error or f"AZARK {provider_label} inference queue is full.",
             )
         if getattr(provider, "provider_name", "") == "colibri":
             error_type = str(meta.get("error_type") or "upstream")
@@ -2002,7 +2022,7 @@ async def create_chat_completion(
             )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=res.error or "AZARK AirLLM inference failed.",
+            detail=res.error or f"AZARK {provider_label} inference failed.",
         )
     if profile == "fast" and user_requested_persian and not tool_calls:
         try:

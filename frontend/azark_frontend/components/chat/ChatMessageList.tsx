@@ -258,7 +258,16 @@ const ChatMessageRow = memo(function ChatMessageRow({
         {/* Metadata Header */}
         <div dir="ltr" className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-ink-muted tabular-nums">
           <span className="font-semibold text-ink-secondary">
-            {msg.agent || (isUser ? "OPERATOR" : "HERMES CORE")}
+            {(() => {
+              const rawAgent = msg.agent || (isUser ? "OPERATOR" : "HERMES CORE");
+              if (rawAgent.toUpperCase() === "OPERATOR_LITE_3B") {
+                const activeModel = task?.understanding?.model_used;
+                return activeModel && !activeModel.toLowerCase().includes("3b")
+                  ? activeModel
+                  : "AZARK OPERATOR";
+              }
+              return rawAgent;
+            })()}
           </span>
           {msg.time && (
             <>

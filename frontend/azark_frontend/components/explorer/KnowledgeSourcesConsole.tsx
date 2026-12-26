@@ -234,11 +234,21 @@ export default function KnowledgeSourcesConsole() {
               </StatusBadge>
             </div>
             {searchResults.rows.length === 0 ? (
-              <EmptyPlaceholder
-                icon={<Search className="size-4" />}
-                title={isFa ? "نتیجه‌ای یافت نشد" : "No results found"}
-                description={isFa ? "منبع انتخاب‌شده برای این عبارت نتیجه‌ای برنگرداند." : "The selected source returned no matches for this query."}
-              />
+              searchResults.source === "kiwix" && (searchResults.archivesSearched ?? 0) === 0 ? (
+                <InlineAlert
+                  message={
+                    isFa
+                      ? "سرویس آرشیو آفلاین Kiwix (azark-kiwix.service) خاموش است یا هیچ فایل ZIM بارگذاری نشده است. برای فعال‌سازی روی Linux اجرا کنید: systemctl --user start azark-kiwix.service"
+                      : "Kiwix offline archive service (azark-kiwix.service) is currently offline or has no mounted ZIM archives. Start it on demand with: systemctl --user start azark-kiwix.service"
+                  }
+                />
+              ) : (
+                <EmptyPlaceholder
+                  icon={<Search className="size-4" />}
+                  title={isFa ? "نتیجه‌ای یافت نشد" : "No results found"}
+                  description={isFa ? "منبع انتخاب‌شده برای این عبارت نتیجه‌ای برنگرداند." : "The selected source returned no matches for this query."}
+                />
+              )
             ) : searchResults.source === "kiwix" ? (
               <ExpandableTable<KiwixSearchRow>
                 data={searchResults.rows}

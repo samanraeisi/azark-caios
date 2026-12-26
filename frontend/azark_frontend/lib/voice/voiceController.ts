@@ -23,14 +23,40 @@ export interface VoicePlaybackSnapshot {
 const BAR_COUNT = 24;
 const EMPTY_LEVELS: number[] = Array.from({ length: BAR_COUNT }, () => 0.06);
 
-function stripVoiceNoise(rawText: string): string {
-  return (rawText || "")
+export function stripVoiceNoise(rawText: string): string {
+  let text = (rawText || "")
+    // Drop grounded memory sections and structured trace excerpts
     .replace(/مستندات مرتبط از حافظه پروژه[\s\S]*$/gim, "")
-    .replace(/^\[promoted_memory[\s\S]*$/gim, "")
+    .replace(/Related project-memory documents[\s\S]*$/gim, "")
+    .replace(/^\[(?:promoted_memory|qdrant|neo4j|code_ast|kiwix)[\s\S]*$/gim, "")
     .replace(/^(?:Verification:|\[VERIFIED\]:|\[RUNTIME (?:ERROR|DIAGNOSTIC)\]:).*$/gim, "")
-    .replace(/^Grounded Memory[\s\S]*$/gim, "")
+    .replace(/^Grounded (?:project )?memory[\s\S]*$/gim, "")
+    // Strip fenced code blocks, inline backticks, and raw JSON blocks
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/\{[\s\S]*?\}/g, (match) => (match.includes(":") && match.includes('"') ? " " : match))
+    // Strip URLs, API paths, and file paths
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\/api\/v\d+\/[^\s),;]+/gi, " ")
+    .replace(/(?:^|\s)(?:[A-Za-z]:\\|\/)?(?:[\w.-]+[/\\]){2,}[\w.-]+/g, " ")
+    // Strip markdown formatting noise
+    .replace(/^[#>*\-\s]+/gm, "")
+    .replace(/[*_|~]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+
+  // When speech is predominantly Persian/Arabic script, strip residual Latin-only
+  // technical tokens (API fragments, English labels) so Persian TTS stays natural.
+  const persianCount = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  const latinCount = (text.match(/[A-Za-z]/g) || []).length;
+  if (persianCount >= 12 && persianCount >= latinCount) {
+    text = text
+      .replace(/[A-Za-z][A-Za-z0-9._:/\-]{2,}/g, " ")
+      .replace(/\(\s*\)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return text;
 }
 
 function makePreview(text: string, maxLen = 96): string {

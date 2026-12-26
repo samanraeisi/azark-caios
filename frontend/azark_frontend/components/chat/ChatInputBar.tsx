@@ -9,6 +9,8 @@ import { StatusBadge } from "@/components/ui/primitives";
 import { Matrix } from "@/components/ui/matrix";
 import { LiveWaveform } from "@/components/ui/live-waveform";
 import { cn } from "@/lib/ui/cn";
+import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { getChatInputCopy } from "@/lib/ui/chatCopy";
 import { SegmentedControl } from "@/components/segmented-control";
 import type { ChatDispatchMode } from "@/services/chatDispatchService";
 import QuickCommands from "./QuickCommands";
@@ -67,6 +69,8 @@ const ChatInputBar = memo(function ChatInputBar({
   executionMode,
   onExecutionModeChange,
 }: ChatInputBarProps) {
+  const { locale } = useAzarkLocale();
+  const inputCopy = getChatInputCopy(locale);
   const [prompt, setPrompt] = useState("");
   const [showPresets, setShowPresets] = useState(false);
   const [showQuickCommands, setShowQuickCommands] = useState(isEmptyState);
@@ -691,7 +695,7 @@ const ChatInputBar = memo(function ChatInputBar({
         <textarea
           ref={promptInputRef}
           rows={1}
-          dir="ltr"
+          dir={inputCopy.dir}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(event) => {
@@ -700,9 +704,9 @@ const ChatInputBar = memo(function ChatInputBar({
               void dispatchPrompt();
             }
           }}
-          aria-label="Command instruction"
+          aria-label={inputCopy.ariaLabel}
           aria-describedby="chat-input-shortcuts"
-          placeholder="Write a clear command in English, or choose a Quick Command above..."
+          placeholder={inputCopy.placeholder}
           className="min-h-11 max-h-36 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2 font-sans text-sm text-foreground placeholder:text-ink-muted focus:outline-none"
         />
         <button

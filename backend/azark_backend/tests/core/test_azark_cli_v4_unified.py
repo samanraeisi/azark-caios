@@ -258,7 +258,7 @@ def test_with_ollama_starts_on_demand_only(cli, monkeypatch, capsys) -> None:
     runner = _patch_systemd_up(cli, monkeypatch)
     monkeypatch.setattr(cli, "_is_port_open", lambda *a, **k: False)
     assert _run_main(cli, monkeypatch, ["up", "--no-wait", "--with-ollama"]) == 0
-    assert ["systemctl", "--user", "start", "ollama.service"] in runner.calls
+    assert ["systemctl", "--user", "start", "azark-ollama.service"] in runner.calls
     _assert_no_autostart_calls(runner.calls)
     capsys.readouterr()
 
@@ -266,6 +266,7 @@ def test_with_ollama_starts_on_demand_only(cli, monkeypatch, capsys) -> None:
     runner.calls.clear()
     monkeypatch.setattr(cli, "_is_port_open", lambda *a, **k: True)
     assert _run_main(cli, monkeypatch, ["up", "--no-wait", "--with-ollama"]) == 0
+    assert ["systemctl", "--user", "start", "azark-ollama.service"] not in runner.calls
     assert ["systemctl", "--user", "start", "ollama.service"] not in runner.calls
 
 
