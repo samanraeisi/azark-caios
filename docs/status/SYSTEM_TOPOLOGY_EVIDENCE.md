@@ -1,12 +1,99 @@
 # AZARK CAIOS — System Topology Evidence Matrix
 
-Date: 2026-12-25 · Public baseline: `samanraeisi/azark-caios` `main` (synced commit `512ae0b`) · CI baseline: Run #39+ (`3db2535`, green on Ubuntu + Windows + Frontend)
+Date: 2026-12-26 · Public baseline: `samanraeisi/azark-caios` `main` (synced commit `512ae0b`) · CI baseline: Run #39+ (`3db2535`, green on Ubuntu + Windows + Frontend)
 
 This document is the evidence-backed topology record for Audit P2 items #10
 (live deployment smoke) and #12 (one topology document). Every component
 carries exactly one status, backed by a citable command, test file, or live
 smoke stage. Nothing is marked `runtime-verified` unless it genuinely ran
 and passed during the live smoke run on this host.
+
+## v2.1.0 release boundary (Phase 4B)
+
+All Phase 4A and Phase 4B gates for the Linux GA Core boundary have recorded
+PASS evidence below. Windows Beta live soak and Experimental / Optional items
+remain explicitly outside the Linux GA Core claim.
+
+| Release scope | Status and boundary |
+|---|---|
+| **Production GA Core (Linux)** | Local AZARK backend, Next.js BFF/operator console, owner-authenticated API, and documented Linux deployment path. Phase 4A drills, Gate 3 production-build browser E2E, and Gate 4 live service/database soak all have recorded PASS evidence below (`v2.1.0 - 2026-12-27`). |
+| **Beta (Windows)** | Cross-platform offline CI and path/ACL hardening have prior verification evidence; the new offline gate tests are included in CI. Live Windows service/runtime soak remains pending, so Windows is not part of the Linux GA runtime claim. |
+| **Experimental / Optional** | Colibri `:8088`; live layered AirLLM 27B execution; full 4B production-checkpoint training; live Wayland desktop-perception sensors; and `haven_mobile/`. These are not required for the Linux GA Core boundary. |
+
+Local JSON under `data/verification/` is ignored and is evidence only when a
+report records an actual run. `SKIPPED` means a gate was not run; it must never
+be represented as PASS.
+
+### Phase 4A recorded live evidence
+
+- `scripts/verify_phase4_backup_restore.py`: report generated
+  `2026-12-26T15:52:46.745201+00:00`, overall **PASS**, 5/5 stages
+  (`backup_create`, checksum verification, tamper detection, isolated
+  PostgreSQL restore drill, SQLite restore). Seven bundle files were checked;
+  source and drill each had 9 tables; the drill database was cleaned up.
+- `scripts/verify_phase4_clean_bootstrap.py`: report generated
+  `2026-12-26T15:52:50.890013+00:00`, overall **PASS**, 5/5 stages. The
+  isolated backend returned unauthenticated **401**, authenticated **200**,
+  initialized its fresh state, and shut down with its port closed.
+
+These are pre-existing Phase 4A reports inspected for this documentation
+update; the files were not modified by this step.
+
+### Phase 4B recorded live verification
+
+- `scripts/verify_phase4_playwright_e2e.py`: **PASS**, report generated
+  `2026-12-26T16:20:14.929209+00:00`, 15/15 stages. A real headless Chromium
+  drove the existing production `.next` build against a generated isolated
+  loopback backend and temp owner-auth store. Unauthenticated `/api/overview`
+  returned **401**; login and reload returned authenticated **200**; all five
+  tab routes and the AZARK Code drawer mounted; logout returned to the login
+  gate. **0 uncaught page errors, 0 BFF 5xx responses**; both processes,
+  temporary credentials/state, and the BFF port were confirmed cleaned up.
+- `scripts/verify_phase4_soak.py`: **PASS**, report generated
+  `2026-12-27T21:33:21.627781+00:00` (`data/verification/phase4_soak_report.json`),
+  180.0 s duration at 10.0 s interval, **19 samples**, **57 authenticated
+  requests**, **0 errors (0.00% error rate)**, unauthenticated overview **401**
+  on all 19 samples. Request latency: `overview` p50 `192.163 ms` / p95
+  `210.767 ms`; `voice_status` p50 `5.211 ms` / p95 `95.029 ms`; `mcp_ping`
+  p50 `0.944 ms` / p95 `3.194 ms`. Services (`azark-backend.service`,
+  `azark-frontend.service`, `azark-worker.service`): **0 restarts** (start 0,
+  end 0) and **0 FD growth** (limit 64) across all three; RSS growth backend
+  **+4.367 MiB** (limit 256.0 MiB), frontend **0.0 MiB** (limit 256.0 MiB),
+  worker **0.0 MiB** (limit 128.0 MiB). PostgreSQL active connections stable at
+  **9** (limit 20) with **0 growth** (limit 5). Windows live runtime soak
+  remains pending.
+
+### Phase 4 reproduction commands
+
+Run the bundle utility against an operator-selected private output directory:
+
+```bash
+./backend/azark_backend/.venv/bin/python scripts/azark_backup_restore.py backup --out "$TMPDIR/azark-phase4-backup"
+./backend/azark_backend/.venv/bin/python scripts/azark_backup_restore.py verify "$TMPDIR/azark-phase4-backup"
+./backend/azark_backend/.venv/bin/python scripts/azark_backup_restore.py restore --from "$TMPDIR/azark-phase4-backup" --target-dir "$TMPDIR/azark-phase4-restore" --dry-run
+```
+
+The opt-in Phase 4A drills and Phase 4B live gates are:
+
+```bash
+AZARK_RUN_PHASE4_BACKUP_DRILL=1 ./backend/azark_backend/.venv/bin/python scripts/verify_phase4_backup_restore.py
+AZARK_RUN_PHASE4_BOOTSTRAP=1 ./backend/azark_backend/.venv/bin/python scripts/verify_phase4_clean_bootstrap.py
+AZARK_RUN_PHASE4_E2E=1 ./backend/azark_backend/.venv/bin/python scripts/verify_phase4_playwright_e2e.py
+AZARK_RUN_PHASE4_SOAK=1 AZARK_SOAK_DURATION_S=180 AZARK_SOAK_INTERVAL_S=10 ./backend/azark_backend/.venv/bin/python scripts/verify_phase4_soak.py
+```
+
+The Gate 3 PASS above was run with these explicit key-unset overrides so the
+isolated ephemeral backend was selected:
+
+```bash
+env -u AZARK_API_KEY -u AZARK_VIEWER_KEY -u AZARK_ADMIN_KEY -u EDGE_AUTH_TOKEN AZARK_RUN_PHASE4_E2E=1 ./backend/azark_backend/.venv/bin/python scripts/verify_phase4_playwright_e2e.py
+```
+
+The soak command requires `AZARK_API_KEY` to be exported in the invoking
+environment. E2E uses exported backend keys when they authenticate to loopback;
+otherwise it launches an isolated clean-bootstrap backend. E2E never reads an
+owner credential file or `.env`. Both commands reproduce the recorded Phase 4B
+PASS results above.
 
 ## Status definitions
 

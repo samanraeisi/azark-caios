@@ -6,6 +6,14 @@
 
 AZARK is a local-first software project for AI-assisted development and personal knowledge workflows. It combines a Python backend, a browser-based operator console, and an experimental mobile client. The project is under active development; it is not a certified operating system, production-proven autonomous platform, or industrial control product.
 
+## v2.1.0 release boundary
+
+- **Production GA Core (Linux):** the local backend, Next.js BFF/operator console, owner-authenticated API, and documented Linux deployment path (`v2.1.0 - 2026-12-27`). Phase 4A backup/restore and clean-bootstrap reports, Phase 4B Playwright E2E (production build with isolated ephemeral backend), and the Phase 4B live service/database soak (180s, 19 samples, 57 authenticated requests, 0.00% error rate, 0 restarts, 0 FD growth, Postgres active connections stable at 9) all have recorded PASS evidence.
+- **Beta (Windows):** cross-platform offline CI and path/ACL hardening are verified; live Windows runtime soak and service behavior remain pending.
+- **Experimental / Optional:** Colibri `:8088`, live layered AirLLM 27B execution, full 4B production-checkpoint training, live Wayland desktop-perception sensors, and `haven_mobile/`.
+
+Phase 4 commands, verified evidence, and remaining non-GA/experimental boundaries are recorded in [the topology evidence matrix](docs/status/SYSTEM_TOPOLOGY_EVIDENCE.md). A `SKIPPED` opt-in report is not a live verification result.
+
 ## What is included
 
 - **Backend runtime** — API services, local model/provider integrations, memory adapters, and approval-aware tools.
