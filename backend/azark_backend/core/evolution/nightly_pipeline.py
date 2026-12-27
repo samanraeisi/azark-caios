@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -236,6 +238,20 @@ class NightlyPipeline:
                 stage_reached="dry_run",
                 allowed=True,
                 proposal=proposal,
+            )
+
+        # Fail-closed guard: --execute requires pinned evaluators and a sandbox.
+        if not self.evaluator_paths:
+            return NightlyResult(
+                stage_reached="execute_guard",
+                allowed=False,
+                errors=["--execute refused: evaluator_paths must be non-empty"],
+            )
+        if self.sandbox is None:
+            return NightlyResult(
+                stage_reached="execute_guard",
+                allowed=False,
+                errors=["--execute refused: sandbox must not be None"],
             )
 
         # Stage 0: isolated worktree + locked EvaluatorPin.

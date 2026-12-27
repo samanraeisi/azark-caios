@@ -71,14 +71,14 @@ export interface LaidOutOperatorTaskGraph {
   edges: OperatorGraphEdge[];
 }
 
-const NODE_WIDTH = 272;
+const NODE_WIDTH = 288;
 
 const NODE_HEIGHT: Record<OperatorGraphNodeKind, number> = {
-  TASK: 156,
-  PLAN_STEP: 142,
-  TOOL_CALL: 128,
-  APPROVAL_GATE: 132,
-  VERIFICATION: 136,
+  TASK: 164,
+  PLAN_STEP: 156,
+  TOOL_CALL: 152,
+  APPROVAL_GATE: 152,
+  VERIFICATION: 152,
 };
 
 const ACTIVE_STATES = new Set<OperatorTaskState>([
@@ -514,8 +514,8 @@ function gridFallback(
   nodes: OperatorGraphNode[],
   direction: OperatorGraphDirection
 ): OperatorGraphNode[] {
-  const columnWidth = direction === "LR" ? 320 : 288;
-  const rowHeight = direction === "LR" ? 176 : 176;
+  const columnWidth = direction === "LR" ? 336 : 304;
+  const rowHeight = direction === "LR" ? 188 : 188;
   const columnCount =
     direction === "LR"
       ? Math.min(4, Math.max(1, Math.ceil(Math.sqrt(nodes.length))))
@@ -550,10 +550,10 @@ export async function layoutOperatorTaskGraph(
         "elk.algorithm": "layered",
         "elk.direction": direction === "LR" ? "RIGHT" : "DOWN",
         "elk.edgeRouting": "ORTHOGONAL",
-        "elk.spacing.nodeNode": "44",
-        "elk.layered.spacing.nodeNodeBetweenLayers": "96",
+        "elk.spacing.nodeNode": "36",
+        "elk.layered.spacing.nodeNodeBetweenLayers": "76",
         "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
-        "elk.padding": "[top=40,left=40,bottom=40,right=40]",
+        "elk.padding": "[top=48,left=40,bottom=40,right=40]",
         "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
         "elk.randomSeed": "1",
       },

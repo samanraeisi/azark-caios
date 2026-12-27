@@ -198,11 +198,20 @@ def test_training_start_without_dataset_exports_real_accepted_traces(tmp_path, m
     async def seed_accepted_trace() -> None:
         await store.connect()
         try:
-            await TraceCollector(store).collect(
+            trace = await TraceCollector(store).collect(
                 DistillationDomain.TOOL_JSON,
                 "Return a workspace_list tool call.",
                 '{"tool":"workspace_list","arguments":{}}',
             )
+            import sqlite3
+            with sqlite3.connect(store.sqlite_path) as conn:
+                conn.execute(
+                    "UPDATE distillation_traces SET metadata = ? WHERE trace_id = ?",
+                    (
+                        json.dumps({**trace.metadata, "owner_review_status": "approved_for_training"}),
+                        str(trace.trace_id),
+                    ),
+                )
         finally:
             await store.disconnect()
 
@@ -380,16 +389,27 @@ def test_operator_employee_training_exports_only_role_domain_and_uses_canonical_
     async def seed_traces() -> None:
         await store.connect()
         try:
-            await TraceCollector(store).collect(
+            import sqlite3
+            collector = TraceCollector(store)
+            t1 = await collector.collect(
                 DistillationDomain.TOOL_JSON,
                 "Return a workspace_list tool call.",
                 '{"tool":"workspace_list","arguments":{}}',
             )
-            await TraceCollector(store).collect(
+            t2 = await collector.collect(
                 DistillationDomain.PERSIAN_CHAT,
                 "به فارسی اهمیت آزمون‌های کوچک را توضیح بده.",
                 "آزمون‌های کوچک باعث می‌شوند تغییرات نرم‌افزاری با اطمینان بیشتری بررسی شوند.",
             )
+            with sqlite3.connect(store.sqlite_path) as conn:
+                for trace in (t1, t2):
+                    conn.execute(
+                        "UPDATE distillation_traces SET metadata = ? WHERE trace_id = ?",
+                        (
+                            json.dumps({**trace.metadata, "owner_review_status": "approved_for_training"}),
+                            str(trace.trace_id),
+                        ),
+                    )
         finally:
             await store.disconnect()
 
@@ -487,6 +507,7 @@ def test_store_queries_comma_separated_domains_and_exports_domain_lists(tmp_path
             )
             _export_path, exported_count = await store.export_chatml_jsonl(
                 domain=["code_debug", "security_guard"],
+                include_unreviewed=True,
             )
             return traces, exported_count
         finally:

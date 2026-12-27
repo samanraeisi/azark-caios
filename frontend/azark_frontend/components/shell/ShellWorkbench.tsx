@@ -31,6 +31,7 @@ import {
 } from "@/services/shellApi";
 import type { ShellSessionInfo, ShellStatusResponse } from "@/types/shell";
 import { useAzarkLocale } from "@/context/AzarkLocaleContext";
+import { useTheme } from "@/components/theme/ThemeProvider";
 import { ActionButton, InlineAlert, StatusBadge } from "@/components/ui/primitives";
 import { cn } from "@/lib/ui/cn";
 
@@ -43,8 +44,59 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function getTerminalTheme(resolvedTheme: "dark" | "light") {
+  if (resolvedTheme === "light") {
+    return {
+      background: "#FFFFFF",
+      foreground: "#14221B",
+      cursor: "#076E61",
+      selectionBackground: "rgba(7, 110, 97, 0.20)",
+      black: "#405248",
+      red: "#B91C1C",
+      green: "#087F70",
+      yellow: "#924E00",
+      blue: "#0369A1",
+      magenta: "#6D28D9",
+      cyan: "#087F70",
+      white: "#405248",
+      brightBlack: "#708277",
+      brightRed: "#DC2626",
+      brightGreen: "#059669",
+      brightYellow: "#A16207",
+      brightBlue: "#0284C7",
+      brightMagenta: "#7C3AED",
+      brightCyan: "#0891B2",
+      brightWhite: "#14221B",
+    };
+  }
+
+  return {
+    background: "#0A0A0C",
+    foreground: "#EDEDEF",
+    cursor: "#34D399",
+    selectionBackground: "rgba(34, 211, 238, 0.25)",
+    black: "#121214",
+    red: "#FB7185",
+    green: "#34D399",
+    yellow: "#FBBF24",
+    blue: "#67E8F9",
+    magenta: "#C4B5FD",
+    cyan: "#67E8F9",
+    white: "#EDEDEF",
+    brightBlack: "#69697E",
+    brightRed: "#FDA4AF",
+    brightGreen: "#6EE7B7",
+    brightYellow: "#FDE68A",
+    brightBlue: "#A5F3FC",
+    brightMagenta: "#DDD6FE",
+    brightCyan: "#A5F3FC",
+    brightWhite: "#FFFFFF",
+  };
+}
+
 export default function ShellWorkbench({ isVisible = true }: { isVisible?: boolean }) {
   const { locale } = useAzarkLocale();
+  const { resolvedTheme } = useTheme();
   const isFa = locale === "fa";
 
   const [statusData, setStatusData] = useState<ShellStatusResponse | null>(null);
@@ -145,10 +197,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       setError(null);
 
       const term = termRef.current;
-      if (term) {
-        term.reset();
-        term.writeln(`\x1b[36m[AZARK Code]\x1b[0m Connecting to PTY session \x1b[32m${sessionId}\x1b[0m...`);
-      }
+      if (term) term.reset();
 
       try {
         const handshake = await requestShellWsHandshake(sessionId);
@@ -190,11 +239,6 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                   : [ackSess, ...prev];
               });
             } else if (msg.type === "exit") {
-              if (currentTerm) {
-                currentTerm.writeln(
-                  `\r\n\x1b[33m[Session ${sessionId} ended: status=${msg.status ?? "EXITED"}, code=${msg.exit_code ?? "n/a"}]\x1b[0m`
-                );
-              }
               void refreshData();
             }
           } catch {
@@ -207,7 +251,6 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
         socket.onerror = () => {
           if (!mountedRef.current) return;
           setError("AZARK Code terminal WebSocket transport error.");
-          termRef.current?.writeln("\r\n\x1b[31m[AZARK Code] WebSocket transport error.\x1b[0m");
         };
 
         socket.onclose = (ev: CloseEvent) => {
@@ -216,9 +259,6 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
           setWsState("DISCONNECTED");
           if (ev.code === 1008) {
             setError("AZARK Code terminal WebSocket rejected (Code 1008: unauthorized or unknown session).");
-            termRef.current?.writeln("\r\n\x1b[31m[AZARK Code] Session rejected (1008: unauthorized or expired).\x1b[0m");
-          } else if (ev.code !== 1000) {
-            termRef.current?.writeln(`\r\n\x1b[33m[AZARK Code] Disconnected (code ${ev.code}).\x1b[0m`);
           }
         };
       } catch (err: unknown) {
@@ -278,31 +318,13 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: 13.5,
       fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      fontWeight: "500",
+      lineHeight: 1.35,
+      letterSpacing: 0,
       scrollback: 5000,
-      theme: {
-        background: "#0A0A0C",
-        foreground: "#EDEDEF",
-        cursor: "#34D399",
-        selectionBackground: "rgba(34, 211, 238, 0.25)",
-        black: "#121214",
-        red: "#F43F5E",
-        green: "#34D399",
-        yellow: "#F59E0B",
-        blue: "#22D3EE",
-        magenta: "#A78BFA",
-        cyan: "#22D3EE",
-        white: "#EDEDEF",
-        brightBlack: "#69697E",
-        brightRed: "#FB7185",
-        brightGreen: "#6EE7B7",
-        brightYellow: "#FBBF24",
-        brightBlue: "#67E8F9",
-        brightMagenta: "#C4B5FD",
-        brightCyan: "#67E8F9",
-        brightWhite: "#FFFFFF",
-      },
+      theme: getTerminalTheme(resolvedTheme),
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -317,10 +339,6 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
         if (mountedRef.current) sendResize();
       });
     }
-    term.writeln("\x1b[32mAZARK Code Terminal\x1b[0m");
-    term.writeln("\x1b[90mLaunch a new containerized PTY session or select an active session from the Inspector.\x1b[0m");
-    term.writeln("");
-
     const dataDisposable = term.onData((data) => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: "input", data }));
@@ -358,6 +376,12 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       fitAddonRef.current = null;
     };
   }, [detachSocket, refreshData, scheduleSendResize, sendResize]);
+
+  useEffect(() => {
+    if (!termRef.current) return;
+    termRef.current.options.theme = getTerminalTheme(resolvedTheme);
+    scheduleSendResize();
+  }, [resolvedTheme, scheduleSendResize]);
 
   const handleLaunchSession = async () => {
     setIsLaunching(true);
@@ -436,16 +460,36 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
         {/* 70% Left Pane: Live xterm.js PTY Terminal */}
         <Panel id="shell-terminal-pane" defaultSize="70%" minSize="45%" className="min-h-0 min-w-0">
           <div className="flex h-full min-h-0 flex-col bg-canvas">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-2 font-mono text-xs">
+            <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-1.5 font-mono text-xs">
               <div className="flex min-w-0 items-center gap-2">
                 <TerminalIcon className="h-4 w-4 shrink-0 text-primary" />
-                <span className="truncate font-semibold text-foreground">
+                <span className="shrink-0 font-semibold text-foreground">
                   {activeSession
-                    ? `${activeSession.session_id} · ${activeSession.model_id}`
+                    ? "AZARK Code"
                     : isFa
-                    ? "AZARK Code (آماده اتصال)"
-                    : "AZARK Code (Standby)"}
+                      ? "AZARK Code (آماده اتصال)"
+                      : "AZARK Code (Standby)"}
                 </span>
+                {activeSession && (
+                  <>
+                    <span
+                      dir="ltr"
+                      className="max-w-32 truncate rounded-md border border-border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-secondary"
+                      title={activeSession.session_id}
+                    >
+                      {activeSession.session_id}
+                    </span>
+                    {activeSession.project_dir && (
+                      <span
+                        dir="ltr"
+                        className="hidden max-w-48 truncate rounded-md border border-border-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary @xl/workspace:inline"
+                        title={activeSession.project_dir}
+                      >
+                        {activeSession.project_dir}
+                      </span>
+                    )}
+                  </>
+                )}
                 <StatusBadge
                   tone={
                     wsState === "CONNECTED"
@@ -522,7 +566,10 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
             <div
               dir="ltr"
               style={{ unicodeBidi: "isolate" }}
-              className="min-h-0 flex-1 overflow-hidden bg-[#0A0A0C] p-2 pb-3 text-left"
+              className={cn(
+                "min-h-0 flex-1 overflow-hidden px-3 pb-3 pt-2 text-left",
+                resolvedTheme === "dark" ? "bg-[#0A0A0C]" : "bg-white"
+              )}
               onClick={() => termRef.current?.focus()}
             >
               <div ref={termContainerRef} className="h-full w-full min-h-0 overflow-hidden" />

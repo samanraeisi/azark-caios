@@ -1,6 +1,7 @@
+import inspect
 import logging
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from core.learning.interfaces import LearningRuntimeProtocol
 from core.learning.schemas import (
@@ -12,6 +13,9 @@ from core.learning.schemas import (
 )
 from core.llm.base import BaseLLMProvider
 from core.memory.manager import MemoryManager
+from core.memory.schemas import EpisodicRecord
+from core.security.redaction import redact_sensitive_data
+
 
 class LearningRuntime(LearningRuntimeProtocol):
     """
@@ -20,9 +24,15 @@ class LearningRuntime(LearningRuntimeProtocol):
     evidence-backed Engineering Capital (Knowledge).
     """
 
-    def __init__(self, llm_provider: BaseLLMProvider, memory_manager: MemoryManager):
+    def __init__(
+        self,
+        llm_provider: BaseLLMProvider,
+        memory_manager: Optional[MemoryManager] = None,
+        repository: Optional[Any] = None,
+    ):
         self.llm_provider = llm_provider
         self.memory_manager = memory_manager
+        self.repository = repository
         self.logger = logging.getLogger("LearningRuntime")
 
     async def extract_learnings(
@@ -100,24 +110,75 @@ class LearningRuntime(LearningRuntimeProtocol):
     async def consolidate_knowledge(self, valid_artifacts: List[LearningArtifact]) -> None:
         """
         The Compound Layer.
-        Routes validated artifacts to permanent memory so it alters future behavior.
+        Persists validated artifacts to the configured repository and/or memory layer
+        before promoting them to ACTIVE/TRUSTED. Fails closed when no persistence
+        backend is available or when persistence raises.
         """
         for artifact in valid_artifacts:
-            if artifact.state == LearningState.VALIDATED:
-                
-                # Promote to ACTIVE before saving
-                artifact.promote_state(LearningState.ACTIVE, ConfidenceLevel.TRUSTED)
-                
-                self.logger.info(f"Consolidating Knowledge: {artifact.id} -> ACTIVE")
-                
-                # Push to the semantic/graph memory layer (Compound loop closure)
-                # Ensure the format matches what MemoryManager expects
-                try:
-                    # Mock implementation of storing in memory layer
-                    # await self.memory_manager.store_semantic_knowledge(artifact.model_dump())
-                    pass
-                except Exception as e:
-                    self.logger.error(f"Failed to consolidate artifact {artifact.id} to Memory: {e}")
+            if artifact.state != LearningState.VALIDATED:
+                continue
+
+            previous_state = artifact.state
+            previous_confidence = artifact.confidence
+            persisted = False
+            artifact_payload = redact_sensitive_data(artifact.model_dump(mode="json"))
+
+            artifact.promote_state(LearningState.ACTIVE, ConfidenceLevel.TRUSTED)
+            active_payload = redact_sensitive_data(artifact.model_dump(mode="json"))
+
+            try:
+                if self.memory_manager is not None:
+                    if hasattr(self.memory_manager, "store_semantic_knowledge"):
+                        result = self.memory_manager.store_semantic_knowledge(active_payload)
+                        if inspect.isawaitable(result):
+                            await result
+                        persisted = True
+                    elif (
+                        hasattr(self.memory_manager, "episodic")
+                        and self.memory_manager.episodic is not None
+                        and hasattr(self.memory_manager.episodic, "store_event")
+                    ):
+                        evidence_agent = (
+                            str(artifact.evidence.get("agent_id", "learning_runtime"))
+                            if isinstance(artifact.evidence, dict)
+                            else "learning_runtime"
+                        )
+                        record = EpisodicRecord(
+                            agent_id=evidence_agent,
+                            session_id=str(artifact.source_execution_trace),
+                            event_type="learning.consolidated",
+                            content=json.dumps(active_payload, ensure_ascii=False, default=str),
+                            importance_score=1.0,
+                            sensitivity="internal",
+                            metadata={
+                                "artifact_id": artifact.id,
+                                "learning_type": artifact.type.value,
+                                "source_trace_id": str(artifact.source_execution_trace),
+                                "prior_state": previous_state.value,
+                                "payload_digest_ready": bool(artifact_payload),
+                            },
+                        )
+                        result = self.memory_manager.episodic.store_event(record)
+                        if inspect.isawaitable(result):
+                            await result
+                        persisted = True
+
+                if self.repository is not None and hasattr(self.repository, "save"):
+                    save_result = self.repository.save(artifact)
+                    if inspect.isawaitable(save_result):
+                        await save_result
+                    persisted = True
+
+                if not persisted:
+                    raise RuntimeError(
+                        f"No persistence backend available to consolidate learning artifact {artifact.id}."
+                    )
+
+                self.logger.info(f"Consolidated Knowledge: {artifact.id} -> ACTIVE")
+            except Exception as e:
+                artifact.promote_state(previous_state, previous_confidence)
+                self.logger.error(f"Failed to consolidate artifact {artifact.id} to Memory: {e}")
+                raise
 
     def _build_extraction_prompt(self, reflection: StructuredReflection) -> str:
         """Formats the reflection payload for the LLM extraction request."""
