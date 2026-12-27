@@ -6,6 +6,18 @@ Notable project changes are recorded here. Entries describe released or in-progr
 
 - Pending: Tier 2 Colibri live endpoint verification (`:8088`), full 4B production checkpoint distillation run, and Haven mobile runtime artifacts.
 
+## v2.1.0 - 2026-12-27
+
+### Added
+- Production-build Playwright E2E and live soak runners as opt-in Phase 4B gates, with isolated test auth/backend state, offline evaluator tests, and ignored local verification reports.
+- Explicit Linux GA Core, Windows Beta, and Experimental / Optional release boundaries in the README and topology evidence matrix.
+
+### Verification status
+- Phase 4A backup/restore drill and clean-bootstrap report: PASS (see the reports and exact timestamps in `docs/status/SYSTEM_TOPOLOGY_EVIDENCE.md`).
+- Phase 4B Playwright E2E: PASS on the existing production frontend build with a generated isolated loopback backend (15 stages, 0 page errors, 0 BFF 5xx; temporary services and auth state cleaned up).
+- Phase 4B live service/database soak: **PASS** (`2026-12-27T21:33:21.627781+00:00`, 180s, 19 samples, 57 authenticated requests, 0.00% error rate, unauthenticated overview 401 on all samples; overview p50=192.2ms / p95=210.8ms, voice_status p50=5.2ms / p95=95.0ms, mcp_ping p50=0.94ms / p95=3.2ms; 0 restarts across `azark-backend.service`, `azark-frontend.service`, and `azark-worker.service`; 0 FD growth across all three services; RSS growth: backend +4.37 MiB / frontend 0.0 MiB / worker 0.0 MiB; Postgres active connections stable at 9 with 0 growth).
+- Release boundaries unchanged: **Windows Beta** live runtime soak remains pending; **Experimental / Optional** scope (Colibri `:8088`, live layered AirLLM 27B execution, full 4B production-checkpoint training run, live Wayland desktop-perception sensors, and `haven_mobile/`) remains outside the Linux GA Core boundary.
+
 ## v2.1.0-alpha.1 - 2026-12-26
 
 Evidence-backed engineering governance, cross-platform CI remediation, and opt-in runtime acceptance milestones (Phases 0–3). See `docs/status/SYSTEM_TOPOLOGY_EVIDENCE.md` for exact component boundaries.

@@ -81,6 +81,7 @@ backend/azark_backend/core/mcp/*.bak*
 # Generated artifacts and datasets
 artifacts/
 datasets/
+data/verification/
 
 # Live user interaction feedback dataset for ATLAS Reflex
 datasets/proactive_feedback.csv
