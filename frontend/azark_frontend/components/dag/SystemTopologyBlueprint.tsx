@@ -43,7 +43,7 @@ interface ZoneSpec {
   id: string;
   labelEn: string;
   labelFa: string;
-  accent: string;
+  accentClass: string;
 }
 
 interface TopologyNodeSpec {
@@ -67,7 +67,7 @@ interface TopologyEdgeSpec {
 
 interface ZoneNodeData extends Record<string, unknown> {
   label: string;
-  accent: string;
+  accentClass: string;
 }
 
 interface BlueprintNodeData extends Record<string, unknown> {
@@ -86,29 +86,61 @@ interface ComputedElkLayout {
   computeMs: number;
 }
 
-const NODE_WIDTH = 198;
-const NODE_HEIGHT = 76;
+const NODE_WIDTH = 212;
+const NODE_HEIGHT = 84;
 
 const ZONES: ZoneSpec[] = [
   {
     id: "zone_control",
     labelEn: "INGRESS · CONTROL PLANE · MEMORY",
     labelFa: "ورودی · هسته کنترل · حافظه و مهارت‌ها",
-    accent: "rgba(34, 211, 238, 0.35)",
+    accentClass: "border-primary/45",
   },
   {
     id: "zone_rahc",
     labelEn: "RAHC MODEL CASCADE (D0–D3)",
     labelFa: "آبشار مسیریابی مدل RAHC (D0–D3)",
-    accent: "rgba(52, 211, 153, 0.35)",
+    accentClass: "border-violet-accent/45",
   },
   {
     id: "zone_execution",
     labelEn: "GOVERNANCE & BOUNDED EXECUTION",
     labelFa: "حاکمیت PolicyGate و اجرای ابزارها",
-    accent: "rgba(251, 191, 36, 0.35)",
+    accentClass: "border-amber-accent/50",
   },
 ];
+
+function blueprintStatusTone(status: string): { pill: string; dot: string } {
+  const normalized = status.toUpperCase();
+  if (/(FAIL|ERROR|OFFLINE|UNAVAILABLE)/.test(normalized)) {
+    return {
+      pill: "border-rose-accent/55 bg-rose-accent/10 text-rose-accent",
+      dot: "bg-rose-accent",
+    };
+  }
+  if (/(WAIT|PAUS|APPROVAL|PENDING)/.test(normalized)) {
+    return {
+      pill: "border-amber-accent/55 bg-amber-accent/10 text-amber-accent",
+      dot: "bg-amber-accent",
+    };
+  }
+  if (/(ACTIVE|RUNNING|EXEC)/.test(normalized)) {
+    return {
+      pill: "border-primary/60 bg-primary/15 text-primary",
+      dot: "bg-primary",
+    };
+  }
+  if (/(LIVE|COMPLETED|ONLINE|READY)/.test(normalized)) {
+    return {
+      pill: "border-emerald-accent/45 bg-emerald-accent/10 text-emerald-accent",
+      dot: "bg-emerald-accent",
+    };
+  }
+  return {
+    pill: "border-border-subtle bg-canvas text-ink-secondary",
+    dot: "bg-ink-muted",
+  };
+}
 
 const RAW_EDGES: TopologyEdgeSpec[] = [
   { id: "e-gw-bus", from: "gateway", to: "event_bus", label: "request.received" },
@@ -134,10 +166,9 @@ const elkInstance = new ELK();
 function ZoneGroupNode({ data }: NodeProps<Node<ZoneNodeData>>) {
   return (
     <div
-      style={{ borderColor: data.accent }}
-      className="pointer-events-none h-full w-full rounded-lg border border-dashed bg-surface-subtle/40 px-3 py-2"
+      className={`pointer-events-none h-full w-full rounded-lg border border-dashed bg-surface-subtle/35 px-3 py-2 ${data.accentClass}`}
     >
-      <span className="inline-block rounded border border-border-subtle bg-canvas/90 px-2 py-0.5 font-mono text-[9.5px] font-semibold tracking-wider text-ink-secondary">
+      <span className="inline-block rounded-sm border border-border-subtle bg-canvas/90 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-secondary">
         {data.label}
       </span>
     </div>
@@ -147,59 +178,66 @@ function ZoneGroupNode({ data }: NodeProps<Node<ZoneNodeData>>) {
 function BlueprintNodeCard({ data }: NodeProps<Node<BlueprintNodeData>>) {
   const { spec, status, latencyMs, liveMetric, isSelected, isActiveRoute, direction } = data;
   const Icon = spec.icon;
-  const isLive = status !== "BLUEPRINT" && status !== "IDLE";
+  const tone = blueprintStatusTone(status);
   const targetPos = direction === "RIGHT" ? Position.Left : Position.Top;
   const sourcePos = direction === "RIGHT" ? Position.Right : Position.Bottom;
 
   return (
     <div
-      className={`relative h-[76px] w-[198px] rounded-md border px-3 py-2 text-left transition-colors ${
+      className={`relative flex h-[84px] w-[212px] flex-col rounded-md border px-3 py-2 text-left ${
         isSelected
-          ? "border-cyan-accent bg-surface-elevated ring-1 ring-cyan-accent/40"
+          ? "border-primary bg-surface-elevated ring-1 ring-primary/35"
           : isActiveRoute
-            ? "border-[#34D399]/70 bg-surface-elevated/90"
-            : "border-border-subtle bg-surface/95 hover:border-border-strong"
+            ? "border-emerald-accent/75 bg-surface-elevated"
+            : "border-border-subtle bg-surface hover:border-border-strong"
       }`}
     >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute start-1 top-1 h-1.5 w-1.5 border-s border-t border-primary/35"
+      />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute end-1 bottom-1 h-1.5 w-1.5 border-e border-b border-primary/35"
+      />
       <Handle
         type="target"
         position={targetPos}
-        className="!h-2 !w-2 !border-canvas !bg-cyan-accent"
+        className="!h-2 !w-2 !border !border-canvas !bg-primary"
       />
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <Icon
             className={`h-3.5 w-3.5 shrink-0 ${
-              isActiveRoute ? "text-[#34D399]" : "text-cyan-accent"
+              isActiveRoute ? "text-emerald-accent" : "text-primary"
             }`}
           />
-          <span className="truncate font-sans text-[11px] font-semibold text-ink-primary">
+          <span className="truncate font-mono text-[11px] font-semibold leading-tight tracking-tight text-ink-primary">
             {spec.title}
           </span>
         </div>
         {liveMetric && (
-          <span className="shrink-0 rounded border border-[#34D399]/40 bg-[#34D399]/10 px-1 font-mono text-[9px] text-[#34D399] tabular-nums">
+          <span className="shrink-0 rounded-sm border border-primary/30 bg-primary/10 px-1 py-0.5 font-mono text-[9px] font-medium leading-none text-primary tabular-nums">
             {liveMetric}
           </span>
         )}
       </div>
-      <p className="mt-0.5 truncate font-mono text-[9.5px] text-ink-muted">{spec.subtitle}</p>
-      <div className="mt-1.5 flex items-center justify-between gap-1 font-mono text-[9px] tabular-nums">
+      <p className="mt-1 truncate font-mono text-[9.5px] leading-tight text-ink-muted">
+        {spec.subtitle}
+      </p>
+      <div className="mt-auto flex items-center justify-between gap-1.5 font-mono text-[9px] leading-none tabular-nums">
         <span
-          className={`rounded border px-1.5 ${
-            isLive
-              ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]"
-              : "border-border-subtle bg-canvas text-ink-secondary"
-          }`}
+          className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 ${tone.pill}`}
         >
+          <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />
           {status}
         </span>
-        {latencyMs !== null && <span className="text-ink-muted">{latencyMs}ms</span>}
+        {latencyMs !== null && <span className="shrink-0 text-ink-muted">{latencyMs}ms</span>}
       </div>
       <Handle
         type="source"
         position={sourcePos}
-        className="!h-2 !w-2 !border-canvas !bg-cyan-accent"
+        className="!h-2 !w-2 !border !border-canvas !bg-primary"
       />
     </div>
   );
@@ -247,7 +285,20 @@ function ElkFlowCanvas({ nodes, edges, direction, onSelectNode }: ElkCanvasProps
       proOptions={{ hideAttribution: true }}
       className="azark-flow"
     >
-      <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="rgba(52, 52, 56, 0.7)" />
+      <Background
+        id="blueprint-grid"
+        variant={BackgroundVariant.Lines}
+        gap={96}
+        size={1}
+        color="var(--az-grid-line)"
+      />
+      <Background
+        id="blueprint-dots"
+        variant={BackgroundVariant.Dots}
+        gap={24}
+        size={1}
+        color="var(--border-subtle)"
+      />
       <Controls showInteractive={false} position="bottom-left" />
     </ReactFlow>
   );
@@ -435,18 +486,18 @@ export default function SystemTopologyBlueprint({
           "elk.direction": direction,
           "elk.hierarchyHandling": "INCLUDE_CHILDREN",
           "elk.edgeRouting": "ORTHOGONAL",
-          "elk.spacing.nodeNode": "24",
-          "elk.spacing.componentComponent": "36",
-          "elk.layered.spacing.nodeNodeBetweenLayers": "64",
+          "elk.spacing.nodeNode": "28",
+          "elk.spacing.componentComponent": "44",
+          "elk.layered.spacing.nodeNodeBetweenLayers": "76",
           "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
           "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
         },
         children: ZONES.map((zone) => ({
           id: zone.id,
           layoutOptions: {
-            "elk.padding": "[top=40,left=18,bottom=18,right=18]",
-            "elk.spacing.nodeNode": "22",
-            "elk.layered.spacing.nodeNodeBetweenLayers": "52",
+            "elk.padding": "[top=44,left=20,bottom=20,right=20]",
+            "elk.spacing.nodeNode": "26",
+            "elk.layered.spacing.nodeNodeBetweenLayers": "64",
           },
           children: nodeSpecs
             .filter((n) => n.zoneId === zone.id)
@@ -510,7 +561,7 @@ export default function SystemTopologyBlueprint({
         zIndex: -1,
         data: {
           label: isFa ? zone.labelFa : zone.labelEn,
-          accent: zone.accent,
+          accentClass: zone.accentClass,
         },
       };
     });
@@ -550,27 +601,29 @@ export default function SystemTopologyBlueprint({
     () =>
       RAW_EDGES.map((edge) => {
         const isAct = Boolean(edge.route && edge.route === selectedRoute);
-        const stroke = isAct ? "#34D399" : "rgba(148, 163, 184, 0.45)";
+        const stroke = isAct ? "var(--primary)" : "var(--border-strong)";
         return {
           id: edge.id,
           source: edge.from,
           target: edge.to,
           type: "smoothstep",
-          animated: isAct,
+          animated: false,
           zIndex: 5,
           label: edge.label,
           labelStyle: {
-            fill: isAct ? "#34D399" : "#94A3B8",
-            fontSize: 9,
+            fill: isAct ? "var(--primary)" : "var(--ink-secondary)",
+            fontSize: 8.5,
             fontFamily: "var(--font-mono)",
+            fontWeight: 600,
           },
           labelBgStyle: {
-            fill: "#0A0A0C",
-            fillOpacity: 0.92,
+            fill: "var(--bg-surface)",
+            fillOpacity: 0.94,
           },
           labelBgPadding: [4, 2] as [number, number],
-          style: { stroke, strokeWidth: isAct ? 2 : 1.2 },
-          markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 },
+          labelBgBorderRadius: 2,
+          style: { stroke, strokeWidth: isAct ? 1.8 : 1.1, opacity: isAct ? 1 : 0.78 },
+          markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 },
         };
       }),
     [selectedRoute]
@@ -586,16 +639,16 @@ export default function SystemTopologyBlueprint({
   }, []);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[#0A0A0C]">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
       {/* Compact ELK Controls Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
         <div className="flex items-center gap-2 font-mono text-[10.5px] text-ink-secondary">
-          <span className="inline-flex h-2 w-2 rounded-full bg-[#34D399]" />
+          <span className="inline-flex h-2 w-2 rounded-full bg-emerald-accent" />
           <span>
             {isFa ? "موتور چیدمان: Eclipse Layout Kernel (ELK · CPU-First)" : "Engine: Eclipse Layout Kernel (ELK · CPU-First)"}
           </span>
           {elkLayout && (
-            <span className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 text-[10px] text-[#34D399] tabular-nums">
+            <span className="rounded-sm border border-border-subtle bg-canvas px-1.5 py-0.5 text-[10px] text-primary tabular-nums">
               {elkLayout.computeMs}ms
             </span>
           )}
@@ -605,9 +658,9 @@ export default function SystemTopologyBlueprint({
           <button
             type="button"
             onClick={() => setDirection("RIGHT")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 transition-opacity cursor-pointer ${
               direction === "RIGHT"
-                ? "bg-cyan-accent/15 text-cyan-accent"
+                ? "bg-primary/15 text-primary"
                 : "text-ink-muted hover:text-ink-primary"
             }`}
           >
@@ -617,9 +670,9 @@ export default function SystemTopologyBlueprint({
           <button
             type="button"
             onClick={() => setDirection("DOWN")}
-            className={`inline-flex items-center gap-1 rounded px-2 py-1 transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded px-2 py-1 transition-opacity cursor-pointer ${
               direction === "DOWN"
-                ? "bg-cyan-accent/15 text-cyan-accent"
+                ? "bg-primary/15 text-primary"
                 : "text-ink-muted hover:text-ink-primary"
             }`}
           >
@@ -645,13 +698,13 @@ export default function SystemTopologyBlueprint({
       <div className="shrink-0 border-t border-border-subtle bg-surface px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Eye className="h-4 w-4 shrink-0 text-cyan-accent" />
-            <span dir="ltr" className="text-xs font-bold text-ink-primary">
+            <Eye className="h-4 w-4 shrink-0 text-primary" />
+            <span dir="ltr" className="font-mono text-xs font-bold text-ink-primary">
               {selectedSpec.title}
             </span>
             <code
               dir="ltr"
-              className="rounded border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-[11px] text-[#34D399]"
+              className="rounded-sm border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-[11px] text-primary"
             >
               {selectedSpec.contract}
             </code>

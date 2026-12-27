@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from "react"
 import { useAzarkStreamControl } from "@/context/AzarkStreamContext";
 import {
   Brain,
+  Database,
   Search,
   Loader2,
   ShieldCheck,
@@ -106,6 +107,25 @@ function localizeRetrievalStatus(status: string, isFa: boolean): string {
   if (key === "partial") return "مستندسازی جزئی";
   if (key === "empty" || key === "ungrounded") return "بدون سند";
   return status;
+}
+
+function formatMemoryTimestamp(raw: string | undefined): string {
+  if (!raw) return "--";
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) return raw;
+  const iso = new Date(parsed).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+}
+
+function formatScorePercent(score: number | undefined): string {
+  if (typeof score !== "number" || !Number.isFinite(score)) return "--";
+  return `${Math.round(score * 100)}%`;
+}
+
+function getMemoryTypeTone(type: string): "cyan" | "amber" | "neutral" {
+  if (type === "SEMANTIC_VECTOR") return "cyan";
+  if (type === "EPISODIC_FACT") return "amber";
+  return "neutral";
 }
 
 function localizeSourceTier(tier: string, isFa: boolean): string {
@@ -288,6 +308,7 @@ export default function MemoryConsole() {
     }
 
     searchActiveRef.current = true;
+    setSearchQuery(query);
     setHasSearched(true);
     setIsSearching(true);
     setSearchError(null);
@@ -327,12 +348,17 @@ export default function MemoryConsole() {
     setMemories(Array.isArray(data?.recent_memories) ? data.recent_memories : []);
   };
 
+  const promotedPointIds = useMemo(
+    () =>
+      new Set(
+        promotions
+          .filter((promotion) => promotion.status === "ACTIVE")
+          .map((promotion) => promotion.qdrant_point_id)
+      ),
+    [promotions]
+  );
+
   const filteredMemories = useMemo(() => {
-    const promotedPointIds = new Set(
-      promotions
-        .filter((promotion) => promotion.status === "ACTIVE")
-        .map((promotion) => promotion.qdrant_point_id)
-    );
     return memories.filter((memory) => {
       if (activeFilter !== "ALL" && memory.type !== activeFilter) return false;
       if (validityFilter === "RECENT") {
@@ -345,7 +371,7 @@ export default function MemoryConsole() {
       if (validityFilter === "SUPERSEDED") return false;
       return true;
     });
-  }, [activeFilter, memories, promotions, recentCutoff, validityFilter]);
+  }, [activeFilter, memories, promotedPointIds, recentCutoff, validityFilter]);
 
   const activePromotionsCount = useMemo(
     () => promotions.reduce((acc, p) => acc + (p.status === "ACTIVE" ? 1 : 0), 0),
@@ -472,7 +498,7 @@ export default function MemoryConsole() {
           <SurfaceCard padding="md" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
-                <PlusCircle className="h-4 w-4 text-emerald-400" />
+                <PlusCircle className="h-4 w-4 text-primary" />
                 {isFa
                   ? "ارتقای کنترل‌شده دانش به حافظه بلندمدت برداری"
                   : "Controlled Memory Promotion (Audited Qdrant Persistence)"}
@@ -575,8 +601,8 @@ export default function MemoryConsole() {
                 columns={[
                     { key: "subject", header: isFa ? "موضوع" : "Subject", render: (item) => <span className="font-medium text-foreground">{item.subject}</span> },
                     { key: "status", header: isFa ? "وضعیت" : "Status", render: (item) => <StatusBadge tone={item.status === "ACTIVE" ? "emerald" : "neutral"}>{localizePromotionStatus(item.status, isFa)}</StatusBadge> },
-                    { key: "source_type", header: isFa ? "منبع" : "Source", render: (item) => localizeSourceType(item.source_type, isFa), narrowHide: true },
-                    { key: "promoted_at", header: isFa ? "زمان ارتقا" : "Promoted", render: (item) => <span dir="ltr" className="font-mono text-xs">{item.promoted_at}</span>, narrowHide: true },
+                    { key: "source_type", header: isFa ? "منبع" : "Source", render: (item) => <StatusBadge tone="neutral">{localizeSourceType(item.source_type, isFa)}</StatusBadge>, narrowHide: true },
+                    { key: "promoted_at", header: isFa ? "زمان ارتقا" : "Promoted", render: (item) => <span dir="ltr" className="font-mono text-xs text-muted-foreground tabular-nums">{formatMemoryTimestamp(item.promoted_at)}</span>, narrowHide: true },
                 ]}
                 renderDetail={(item) => (
                     <div className="space-y-3">
@@ -636,14 +662,14 @@ export default function MemoryConsole() {
                   <p dir="auto" className="mt-1 break-words text-xs text-muted-foreground">{ctxQuery}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge tone={ctxResult.retrieval_status === "grounded" ? "emerald" : "neutral"}>
+                  <StatusBadge tone={ctxResult.retrieval_status === "grounded" ? "emerald" : ctxResult.retrieval_status === "failed" ? "rose" : "amber"} dot>
                     {localizeRetrievalStatus(ctxResult.retrieval_status, isFa)}
                   </StatusBadge>
                   <StatusBadge tone="neutral">
                     {isFa ? `عمق: ${localizeDepthTier(ctxResult.depth, true)}` : `DEPTH: ${ctxResult.depth}`}
                   </StatusBadge>
                   <StatusBadge tone="neutral">
-                    {isFa ? `${ctxResult.estimated_tokens} توکن` : `${ctxResult.estimated_tokens} tokens`}
+                    <span className="tabular-nums">{isFa ? `${ctxResult.estimated_tokens} توکن` : `${ctxResult.estimated_tokens} tokens`}</span>
                   </StatusBadge>
                 </div>
               </div>
@@ -655,8 +681,13 @@ export default function MemoryConsole() {
                   rowLabel={(item) => `${item.title}, ${localizeSourceTier(item.source_tier, isFa)}`}
                   columns={[
                     { key: "title", header: isFa ? "منبع" : "Source", render: (item) => <span className="font-medium text-foreground">{item.title || localizeSourceTier(item.source_tier, isFa)}</span> },
-                    { key: "source_tier", header: isFa ? "لایه" : "Tier", render: (item) => localizeSourceTier(item.source_tier, isFa) },
-                    { key: "score", header: isFa ? "امتیاز" : "Score", render: (item) => <span className="tabular-nums">{(item.score * 100).toFixed(0)}%</span>, align: "right", narrowHide: true },
+                    { key: "source_tier", header: isFa ? "لایه" : "Tier", render: (item) => (
+                      <StatusBadge tone="emerald">
+                        <Database className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{localizeSourceTier(item.source_tier, isFa)}</span>
+                      </StatusBadge>
+                    ) },
+                    { key: "score", header: isFa ? "امتیاز" : "Score", render: (item) => <span className="font-mono text-xs tabular-nums">{formatScorePercent(item.score)}</span>, align: "right", narrowHide: true },
                   ]}
                   renderDetail={(item) => (
                     <div className="space-y-2 text-xs">
@@ -716,14 +747,21 @@ export default function MemoryConsole() {
               </StatusBadge>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 p-3">
-              <span className="text-xs text-muted-foreground">
-                {hasSearched
-                  ? isFa ? `آخرین پرسش: ${searchQuery}` : `Last query: ${searchQuery}`
-                  : isFa ? "نمایش حافظه‌های اخیر و زنده" : "Recent memory records"}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {hasSearched && (
+                  <StatusBadge tone="emerald" dot>
+                    {isFa ? "جستجوی مستند" : "GROUNDED QUERY"}
+                  </StatusBadge>
+                )}
+                <span dir="auto" className="break-words font-medium text-foreground">
+                  {hasSearched
+                    ? searchQuery
+                    : isFa ? "نمایش حافظه‌های اخیر و زنده" : "Recent verified memory records"}
+                </span>
+              </div>
               {hasSearched && (
-                <Button type="button" variant="ghost" size="sm" onClick={clearSearch} className="min-h-11">
+                <Button type="button" variant="ghost" size="sm" onClick={clearSearch} className="min-h-9 shrink-0">
                   {isFa ? "پاک‌سازی نتایج" : "Clear results"}
                 </Button>
               )}
@@ -783,22 +821,55 @@ export default function MemoryConsole() {
               getRowId={(item) => item.id}
               rowLabel={(item) => `${item.subject}, ${localizeMemoryType(item.type, isFa)}`}
               columns={[
-                { key: "subject", header: isFa ? "موضوع" : "Subject", render: (item) => <span className="font-medium text-foreground">{item.subject}</span> },
-                { key: "type", header: isFa ? "نوع" : "Type", render: (item) => localizeMemoryType(item.type, isFa) },
-                { key: "store", header: isFa ? "مخزن" : "Store", render: (item) => localizeMemoryStore(item.store, isFa), narrowHide: true },
-                { key: "similarity", header: isFa ? "شباهت" : "Similarity", render: (item) => <span className="tabular-nums">{(item.similarity * 100).toFixed(0)}%</span>, align: "right", narrowHide: true },
+                { key: "subject", header: isFa ? "موضوع" : "Subject", render: (item) => (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="break-words font-medium text-foreground">{item.subject}</span>
+                    {promotedPointIds.has(item.id) && (
+                      <StatusBadge tone="emerald" dot className="shrink-0">
+                        {isFa ? "ارتقایافته" : "PROMOTED"}
+                      </StatusBadge>
+                    )}
+                  </div>
+                ) },
+                { key: "type", header: isFa ? "نوع" : "Type", render: (item) => (
+                  <StatusBadge tone={getMemoryTypeTone(item.type)} className="whitespace-nowrap">
+                    {localizeMemoryType(item.type, isFa)}
+                  </StatusBadge>
+                ) },
+                { key: "store", header: isFa ? "مخزن / منشأ" : "Source", render: (item) => (
+                  <StatusBadge tone="neutral" className="whitespace-nowrap">
+                    <Database className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+                    <span>{localizeMemoryStore(item.store, isFa) || "--"}</span>
+                  </StatusBadge>
+                ), narrowHide: true },
+                { key: "similarity", header: isFa ? "شباهت" : "Similarity", render: (item) => (
+                  <span className="font-mono text-xs font-semibold text-primary tabular-nums">
+                    {formatScorePercent(item.similarity)}
+                  </span>
+                ), align: "right", narrowHide: true },
               ]}
               renderDetail={(item) => (
                 <div className="space-y-3">
-                  <p dir="auto" className="whitespace-pre-wrap rounded border border-border-subtle bg-surface p-3 text-start text-sm leading-relaxed text-foreground">
+                  <p dir="auto" className="whitespace-pre-wrap rounded-md border border-border-subtle bg-surface p-3 text-start text-sm leading-relaxed text-foreground">
                     {item.content}
                   </p>
-                  <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-muted-foreground">
-                    <span>{isFa ? "گره: " : "Node: "}<span dir="ltr" className="font-mono">{item.id}</span></span>
-                    <span>{isFa ? "نوع: " : "Type: "}<span>{localizeMemoryType(item.type, isFa)}</span></span>
-                    <span>{isFa ? "منبع: " : "Source store: "}<span>{localizeMemoryStore(item.store, isFa) || "—"}</span></span>
-                    <span>{isFa ? "به‌روزرسانی: " : "Updated: "}<span dir="ltr" className="font-mono">{item.updatedAt}</span></span>
-                    <span>{isFa ? "شباهت: " : "Similarity: "}<span className="tabular-nums">{(item.similarity * 100).toFixed(0)}%</span></span>
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                    <StatusBadge tone="neutral">
+                      <span dir="ltr" className="break-all">{item.id}</span>
+                    </StatusBadge>
+                    <StatusBadge tone={getMemoryTypeTone(item.type)}>
+                      {localizeMemoryType(item.type, isFa)}
+                    </StatusBadge>
+                    <StatusBadge tone="neutral">
+                      <Database className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+                      <span>{localizeMemoryStore(item.store, isFa) || "--"}</span>
+                    </StatusBadge>
+                    <StatusBadge tone="neutral">
+                      <span dir="ltr" className="tabular-nums">{formatMemoryTimestamp(item.updatedAt)}</span>
+                    </StatusBadge>
+                    <StatusBadge tone="emerald">
+                      <span className="tabular-nums">{formatScorePercent(item.similarity)}</span>
+                    </StatusBadge>
                   </div>
                 </div>
               )}

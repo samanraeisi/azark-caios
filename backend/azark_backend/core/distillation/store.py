@@ -90,6 +90,14 @@ _SYNTHETIC_TEST_PROMPTS = {
 }
 
 
+_APPROVED_OWNER_REVIEW_STATUSES = frozenset({"approved", "approved_for_training"})
+
+
+def _is_owner_approved_trace(trace: DistillationTrace) -> bool:
+    raw_status = trace.metadata.get("owner_review_status", "pending_owner_review")
+    return str(raw_status or "pending_owner_review").strip().lower() in _APPROVED_OWNER_REVIEW_STATUSES
+
+
 def _assert_outside_repository(path: Path) -> Path:
     expanded = path.expanduser().absolute()
     resolved = expanded.resolve()
@@ -388,6 +396,7 @@ class DistillationStore:
         *,
         domain: str | DistillationDomain | list[str | DistillationDomain] = "all",
         min_quality: float = 0.0,
+        include_unreviewed: bool = False,
     ) -> tuple[Path, int]:
         traces = await self.query_traces(
             limit=500,
@@ -395,15 +404,21 @@ class DistillationStore:
             domain=domain,
             min_quality=min_quality,
         )
+        if not traces:
+            raise ValueError("No accepted distillation traces are available to export.")
         unique_traces: Dict[tuple[str, str, str], DistillationTrace] = {}
         for trace in traces:
+            if not include_unreviewed and not _is_owner_approved_trace(trace):
+                continue
             identity = (_domain_value(trace.domain), trace.prompt, trace.response)
             selected = unique_traces.get(identity)
             if selected is None or trace.quality_score > selected.quality_score:
                 unique_traces[identity] = trace
         export_traces = sorted(unique_traces.values(), key=lambda trace: trace.created_at)
         if not export_traces:
-            raise ValueError("No accepted distillation traces are available to export.")
+            raise ValueError(
+                "No owner-approved accepted distillation traces are available to export."
+            )
 
         self.export_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         export_path = self.export_dir / (

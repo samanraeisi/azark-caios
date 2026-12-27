@@ -337,6 +337,7 @@ def test_pipeline_rejects_out_of_scope_builder_edit(tmp_path: Path):
     pipe = NightlyPipeline(
         repo_root=tmp_path,
         evaluator_paths=pipeline.evaluator_paths,
+        sandbox=ExecutionSandbox(workspace=tmp_path),
         enforce_sleep_gate=False,
         dry_run=False,
         builder_build=out_of_scope_builder,
@@ -374,6 +375,7 @@ def test_pipeline_parks_clean_change_pending_never_merges_main(tmp_path: Path):
     pipe = NightlyPipeline(
         repo_root=tmp_path,
         evaluator_paths=pipeline.evaluator_paths,
+        sandbox=ExecutionSandbox(workspace=tmp_path),
         enforce_sleep_gate=False,
         builder_build=clean_builder,
         validator_verify=pass_validator,
@@ -441,6 +443,7 @@ def test_pipeline_validator_blocks_evaluator_tampering(tmp_path: Path, monkeypat
     pipe = NightlyPipeline(
         repo_root=tmp_path,
         evaluator_paths=pipeline.evaluator_paths,
+        sandbox=ExecutionSandbox(workspace=tmp_path),
         enforce_sleep_gate=False,
         builder_build=clean_builder,
         validator_verify=pass_validator,

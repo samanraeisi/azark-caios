@@ -76,11 +76,18 @@ interface TaskGraphConsoleProps {
 const nodeTypes = { operator: NodeRenderer };
 
 const EDGE_COLORS: Record<OperatorGraphEdgeKind, string> = {
-  DEPENDS_ON: "#38BDF8",
-  TRIGGERED: "#34D399",
-  GATED_BY: "#F59E0B",
-  PRODUCED: "#A78BFA",
+  DEPENDS_ON: "var(--chart-2)",
+  TRIGGERED: "var(--primary)",
+  GATED_BY: "var(--accent-warning)",
+  PRODUCED: "var(--accent-secondary)",
 };
+
+const STATUS_LEGEND = [
+  { key: "completed", dot: "bg-emerald-accent", en: "COMPLETED", fa: "تکمیل‌شده" },
+  { key: "running", dot: "bg-primary", en: "RUNNING", fa: "در حال اجرا" },
+  { key: "approval", dot: "bg-amber-accent", en: "APPROVAL", fa: "انتظار تأیید" },
+  { key: "failed", dot: "bg-rose-accent", en: "FAILED", fa: "خطا" },
+] as const;
 
 function taskStateTone(state?: string | null): StatusTone {
   const normalized = String(state ?? "").toUpperCase();
@@ -204,6 +211,7 @@ function buildActiveDagTaskGraph(plan: DagPlan): OperatorTaskGraph {
         meta: {
           source: "active_dag",
           stepIndex: index + 1,
+          stepCount: plan.steps.length,
           waveIndex: step.wave_index ?? 0,
           agentId: step.agent_id ?? null,
           dependencies: step.dependencies,
@@ -481,28 +489,31 @@ export default function TaskGraphConsole({
     () =>
       graph?.edges.map((edge) => {
         const color = EDGE_COLORS[edge.kind];
+        const isActive = Boolean(edge.animated);
         return {
           id: edge.id,
           source: edge.source,
           target: edge.target,
           type: "smoothstep",
-          label: edge.label,
-          animated: Boolean(edge.animated),
+          label: edge.label.replace(/_/g, " "),
+          animated: false,
+          zIndex: isActive ? 6 : 4,
           labelStyle: {
-            fill: color,
-            fontSize: 9,
+            fill: isActive ? "var(--primary)" : "var(--ink-secondary)",
+            fontSize: 8.5,
             fontFamily: "var(--font-mono, monospace)",
             fontWeight: 600,
+            letterSpacing: "0.04em",
           },
-          labelBgStyle: { fill: "#0A0A0C", fillOpacity: 0.86 },
+          labelBgStyle: { fill: "var(--bg-surface)", fillOpacity: 0.94 },
           labelBgPadding: [4, 2] as [number, number],
           labelBgBorderRadius: 3,
           style: {
             stroke: color,
-            strokeWidth: edge.animated ? 1.8 : 1.3,
-            opacity: edge.animated ? 0.9 : 0.62,
+            strokeWidth: isActive ? 2 : 1.2,
+            opacity: isActive ? 1 : 0.82,
           },
-          markerEnd: { type: MarkerType.ArrowClosed, color },
+          markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
         };
       }) ?? [],
     [graph]
@@ -577,7 +588,7 @@ export default function TaskGraphConsole({
                   setShowMissionInspector(false);
                 }}
                 className={cn(
-                  "rounded px-2 py-1 uppercase transition-colors cursor-pointer",
+                  "rounded px-2 py-1 uppercase transition-opacity cursor-pointer",
                   sourceMode === "missions"
                     ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
@@ -593,7 +604,7 @@ export default function TaskGraphConsole({
                   setShowMissionInspector(false);
                 }}
                 className={cn(
-                  "rounded px-2 py-1 uppercase transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
+                  "rounded px-2 py-1 uppercase transition-opacity cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
                   sourceMode === "dag"
                     ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
@@ -610,7 +621,7 @@ export default function TaskGraphConsole({
                 aria-label="Layout left to right"
                 title="Layout left to right"
                 className={cn(
-                  "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-colors cursor-pointer",
+                  "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-opacity cursor-pointer",
                   direction === "LR"
                     ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
@@ -625,7 +636,7 @@ export default function TaskGraphConsole({
                 aria-label="Layout top to bottom"
                 title="Layout top to bottom"
                 className={cn(
-                  "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-colors cursor-pointer",
+                  "inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[9px] uppercase transition-opacity cursor-pointer",
                   direction === "TB"
                     ? "bg-primary/15 text-primary"
                     : "text-ink-muted hover:text-ink-primary"
@@ -740,53 +751,73 @@ export default function TaskGraphConsole({
               {isFa ? "همگام‌سازی گراف وظایف..." : "SYNCING OPERATOR TASK GRAPH..."}
             </div>
           ) : flowNodes.length > 0 ? (
-            <ReactFlow
-              nodes={flowNodes}
-              edges={flowEdges}
-              nodeTypes={nodeTypes}
-              onNodeClick={(_, node) => {
-                setSelectedNodeId(node.id);
-                setShowMissionInspector(false);
-              }}
-              onPaneClick={() => {
-                setSelectedNodeId(null);
-                setShowMissionInspector(false);
-              }}
-              nodesConnectable={false}
-              fitView
-              fitViewOptions={{ padding: 0.18, minZoom: 0.5, maxZoom: 1.05 }}
-              minZoom={0.25}
-              maxZoom={1.8}
-              nodesFocusable
-              edgesFocusable={false}
-              aria-label="Deterministic operator task graph"
-            >
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="rgba(255,255,255,0.09)" />
-              <Controls
-                position="bottom-left"
-                showInteractive={false}
-                style={{ backgroundColor: "#121214", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "6px" }}
-                className="[&>button]:!border-border-subtle [&>button]:!bg-surface-elevated [&>button]:!fill-[#EDEDEF] hover:[&>button]:!bg-surface"
-              />
-              {!compact && (
-                <MiniMap
-                  pannable
-                  zoomable
-                  position="top-right"
-                  bgColor="#0A0A0C"
-                  maskColor="rgba(10, 10, 12, 0.82)"
-                  style={{ backgroundColor: "#0A0A0C", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "6px" }}
-                  nodeColor={(node) => {
-                    const data = node.data as OperatorGraphNodeData;
-                    if (data.status === "FAILED") return "#F87171";
-                    if (data.status === "PAUSED_FOR_APPROVAL") return "#F59E0B";
-                    if (data.status === "RUNNING") return "#38BDF8";
-                    if (data.status === "COMPLETED") return "#34D399";
-                    return "#71717A";
-                  }}
+            <>
+              <div className="pointer-events-none absolute start-2.5 top-2.5 z-10 flex max-w-[calc(100%-1.25rem)] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-md border border-border-subtle bg-surface/95 px-2 py-1 font-mono text-[9px] text-ink-secondary">
+                {STATUS_LEGEND.map((item) => (
+                  <span key={item.key} className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <span className={cn("h-1.5 w-1.5 rounded-full", item.dot)} />
+                    {isFa ? item.fa : item.en}
+                  </span>
+                ))}
+              </div>
+              <ReactFlow
+                nodes={flowNodes}
+                edges={flowEdges}
+                nodeTypes={nodeTypes}
+                className="azark-flow"
+                proOptions={{ hideAttribution: true }}
+                onNodeClick={(_, node) => {
+                  setSelectedNodeId(node.id);
+                  setShowMissionInspector(false);
+                }}
+                onPaneClick={() => {
+                  setSelectedNodeId(null);
+                  setShowMissionInspector(false);
+                }}
+                nodesConnectable={false}
+                fitView
+                fitViewOptions={{ padding: 0.18, minZoom: 0.5, maxZoom: 1.05 }}
+                minZoom={0.25}
+                maxZoom={1.8}
+                nodesFocusable
+                edgesFocusable={false}
+                aria-label="Deterministic operator task graph"
+              >
+                <Background
+                  id="dag-grid"
+                  variant={BackgroundVariant.Lines}
+                  gap={96}
+                  size={1}
+                  color="var(--az-grid-line)"
                 />
-              )}
-            </ReactFlow>
+                <Background
+                  id="dag-dots"
+                  variant={BackgroundVariant.Dots}
+                  gap={22}
+                  size={1}
+                  color="var(--border-subtle)"
+                />
+                <Controls position="bottom-left" showInteractive={false} />
+                {!compact && (
+                  <MiniMap
+                    pannable
+                    zoomable
+                    position="top-right"
+                    nodeBorderRadius={3}
+                    nodeStrokeWidth={2}
+                    nodeStrokeColor="var(--bg-surface)"
+                    nodeColor={(node) => {
+                      const data = node.data as OperatorGraphNodeData;
+                      if (data.status === "FAILED") return "var(--accent-danger)";
+                      if (data.status === "PAUSED_FOR_APPROVAL") return "var(--accent-warning)";
+                      if (data.status === "RUNNING") return "var(--primary)";
+                      if (data.status === "COMPLETED") return "var(--accent-primary)";
+                      return "var(--border-strong)";
+                    }}
+                  />
+                )}
+              </ReactFlow>
+            </>
           ) : (
             <div className="flex h-full min-h-[280px] items-center justify-center p-5">
               <EmptyPlaceholder
@@ -908,7 +939,7 @@ export default function TaskGraphConsole({
                       setShowMissionInspector(true);
                       onSelectTaskForInspector?.(selectedTask);
                     }}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-primary/35 bg-primary/10 px-2.5 py-1.5 font-mono text-[10px] text-primary transition-colors hover:bg-primary/20 cursor-pointer"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-primary/35 bg-primary/10 px-2.5 py-1.5 font-mono text-[10px] text-primary transition-opacity hover:bg-primary/20 cursor-pointer"
                   >
                     <LayoutDashboard className="h-3.5 w-3.5" />
                     {isFa ? "بازرسی کامل مأموریت" : "Inspect full mission"}

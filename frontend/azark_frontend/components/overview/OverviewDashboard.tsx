@@ -110,7 +110,7 @@ function readAuditField(ev: NetworkAuditEvent, keys: string[], fallback = "--"):
 const MetricRing = memo(function MetricRing({
   label,
   value,
-  strokeColor = "#00E5FF",
+  strokeColor = "var(--accent-primary)",
 }: {
   label: string;
   value?: number;
@@ -129,7 +129,7 @@ const MetricRing = memo(function MetricRing({
         aria-label={`${label}: ${percentage === null ? "unavailable" : `${percentage}%`}`}
         className="h-12 w-12"
       >
-        <circle cx="24" cy="24" r="19" fill="none" stroke="rgba(67, 217, 232, 0.16)" strokeWidth="2.4" />
+        <circle cx="24" cy="24" r="19" fill="none" stroke="var(--border-subtle)" strokeWidth="2.4" />
         {percentage !== null && (
           <circle
             cx="24"
@@ -144,7 +144,12 @@ const MetricRing = memo(function MetricRing({
             transform="rotate(-90 24 24)"
           />
         )}
-        <text x="24" y="26.5" textAnchor="middle" className="fill-ink-primary font-mono text-[9px] font-semibold">
+        <text
+          x="24"
+          y="26.5"
+          textAnchor="middle"
+          className="fill-ink-primary font-mono text-[9.5px] font-semibold tabular-nums"
+        >
           {percentage === null ? "--" : `${Math.round(percentage)}%`}
         </text>
       </svg>
@@ -220,8 +225,8 @@ const HoldToAbortButton = memo(function HoldToAbortButton({
     >
       <span
         className={cn(
-          "pointer-events-none absolute inset-y-0 left-0 bg-rose-accent/35 transition-all ease-linear",
-          holding ? "w-full duration-750" : "w-0 duration-100"
+          "pointer-events-none absolute inset-0 origin-left bg-rose-accent/35 transition-transform ease-linear rtl:origin-right",
+          holding ? "scale-x-100 duration-750" : "scale-x-0 duration-100"
         )}
       />
       <Square className="relative h-2.5 w-2.5 fill-current" />
@@ -694,23 +699,23 @@ export default function OverviewDashboard({
         )}
       </section>
 
-      {/* Row 1: 4 Primary Telemetry Cards — Clean Grid, Zero Truncation */}
-      <div className="grid grid-cols-1 gap-3.5 @lg/workspace:grid-cols-2 @4xl/workspace:grid-cols-4">
+      {/* Row 1: 4 Primary Telemetry Cards — Balanced Executive Grid */}
+      <div className="grid grid-cols-1 gap-4 @lg/workspace:grid-cols-2 @4xl/workspace:grid-cols-4">
         {/* Card 1: AI Core State */}
         <SurfaceCard padding="md" className="flex flex-col justify-between rounded-xl border border-border-subtle bg-surface">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
               {isFa ? "هسته هوش مصنوعی و اجرا" : "AI Core / Runtime"}
             </span>
-            <span className="rounded-md border border-cyan-accent/25 bg-cyan-accent/10 p-1.5 text-primary">
+            <span className="rounded-md border border-primary/25 bg-primary/10 p-1.5 text-primary">
               <Radio className="h-3.5 w-3.5" />
             </span>
           </div>
           <div className="my-3.5 flex items-center gap-3.5">
-            <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-lg border border-cyan-accent/40 bg-canvas">
-              <span className="absolute inset-1.5 rounded-full border border-cyan-accent/25" />
-              <span className="absolute inset-3 rounded-full border border-dashed border-cyan-accent/55" />
-              <span className="h-2.5 w-2.5 rounded-full bg-cyan-accent shadow-[0_0_12px_rgba(0,229,255,0.85)]" />
+            <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-lg border border-primary/35 bg-canvas">
+              <span className="absolute inset-1.5 rounded-full border border-primary/25" />
+              <span className="absolute inset-3 rounded-full border border-dashed border-primary/50" />
+              <span className="h-2.5 w-2.5 rounded-full bg-primary" />
             </div>
             <div className="min-w-0 flex-1 space-y-1">
               <div
@@ -726,7 +731,7 @@ export default function OverviewDashboard({
                 {isFa ? "سریع" : "Fast"}: {core?.fast_model || (isFa ? "گزارش‌نشده" : "not reported")}
               </div>
               <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tabular-nums">
-                <span className={airllmQueue?.warm_worker_active ? "text-lime-accent" : "text-ink-muted"}>
+                <span className={airllmQueue?.warm_worker_active ? "text-primary" : "text-ink-muted"}>
                   {isFa
                     ? airllmQueue?.warm_worker_active ? "پردازشگر گرم" : "پردازشگر سرد"
                     : airllmQueue?.warm_worker_active ? "WARM WORKER" : "COLD WORKER"}
@@ -738,9 +743,10 @@ export default function OverviewDashboard({
               </div>
             </div>
           </div>
-          <div className="flex items-center justify-between border-t border-border-subtle pt-2 font-mono text-[10px] text-ink-muted tabular-nums">
+          <div className="flex items-center justify-between border-t border-border-subtle pt-2.5 font-mono text-[10px] text-ink-muted tabular-nums">
             <span>
-              {isFa ? "کارها" : "Jobs"}: {airllmQueue?.active_jobs ?? 0} · WS: {core?.active_ws_clients ?? 0}
+              {isFa ? "کارها" : "Jobs"}: {airllmQueue ? airllmQueue.active_jobs : "--"} · WS:{" "}
+              {typeof core?.active_ws_clients === "number" ? core.active_ws_clients : "--"}
             </span>
             <button
               type="button"
@@ -759,7 +765,7 @@ export default function OverviewDashboard({
             <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-secondary">
               {isFa ? "سخت‌افزار میزبان و گرافیک" : "Host Compute & GPU"}
             </span>
-            <span className="rounded-md border border-lime-accent/25 bg-lime-accent/10 p-1.5 text-lime-accent">
+            <span className="rounded-md border border-primary/25 bg-primary/10 p-1.5 text-primary">
               <Cpu className="h-3.5 w-3.5" />
             </span>
           </div>
@@ -774,13 +780,13 @@ export default function OverviewDashboard({
               <>
                 <div className="my-3 flex items-center justify-around gap-1.5">
                   <div className="flex flex-col items-center gap-0.5">
-                    <MetricRing label={isFa ? "پردازنده" : "CPU"} value={liveCpu} strokeColor="#38BDF8" />
+                    <MetricRing label={isFa ? "پردازنده" : "CPU"} value={liveCpu} strokeColor="var(--chart-2)" />
                     <span dir="ltr" className="font-mono text-[9.5px] text-ink-muted tabular-nums">
                       {hw?.cpu_cores ?? "--"}c
                     </span>
                   </div>
                   <div className="flex flex-col items-center gap-0.5">
-                    <MetricRing label={isFa ? "حافظه" : "RAM"} value={liveRam} strokeColor="#34D399" />
+                    <MetricRing label={isFa ? "حافظه" : "RAM"} value={liveRam} strokeColor="var(--accent-primary)" />
                     <span dir="ltr" className="font-mono text-[9.5px] text-ink-muted tabular-nums">
                       {typeof hw?.ram_used_mb === "number" && typeof hw.ram_total_mb === "number"
                         ? `${(hw.ram_used_mb / 1024).toFixed(1)}/${(hw.ram_total_mb / 1024).toFixed(0)}G`
@@ -788,7 +794,7 @@ export default function OverviewDashboard({
                     </span>
                   </div>
                   <div className="flex flex-col items-center gap-0.5">
-                    <MetricRing label={isFa ? "حافظه گرافیکی" : "VRAM"} value={vramPct} strokeColor="#A78BFA" />
+                    <MetricRing label={isFa ? "حافظه گرافیکی" : "VRAM"} value={vramPct} strokeColor="var(--accent-secondary)" />
                     <span dir="ltr" className="font-mono text-[9.5px] text-ink-muted tabular-nums">
                       {vramUsedMb != null && vramTotalMb
                         ? `${(vramUsedMb / 1024).toFixed(1)}/${(vramTotalMb / 1024).toFixed(0)}G`
@@ -796,7 +802,7 @@ export default function OverviewDashboard({
                     </span>
                   </div>
                 </div>
-                <div dir="ltr" className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2 font-mono text-[10px] text-ink-muted tabular-nums">
+                <div dir="ltr" className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5 font-mono text-[10px] text-ink-muted tabular-nums">
                   <span>{isFa ? "دیسک" : "Disk"} {typeof hw?.disk_percent === "number" ? `${hw.disk_percent}%` : "--"}</span>
                   <span
                     className={cn(
@@ -1370,7 +1376,7 @@ export default function OverviewDashboard({
                     recentAuditEvents.map((ev) => {
                       const profile = readAuditField(ev, ["profile", "authorized_profile", "effective_profile"]);
                       return (
-                        <tr key={ev.event_id} className="hover:bg-white/[0.02]">
+                        <tr key={ev.event_id} className="hover:bg-surface-elevated/60">
                           <td className="whitespace-nowrap px-3 py-2 text-ink-muted tabular-nums">
                             {formatTehranTime(readAuditField(ev, ["timestamp", "created_at"], ""))}
                           </td>

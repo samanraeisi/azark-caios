@@ -57,7 +57,7 @@ const MiniSparkline = memo(function MiniSparkline({
 });
 
 const SERVICE_LABELS: Array<{ key: string; en: string; fa: string; port: string }> = [
-  { key: "ollama", en: "Ollama LLM", fa: "مدل محلی اولاما", port: "11434" },
+  { key: "ollama", en: "Local LLM", fa: "مدل محلی", port: "11434" },
   { key: "voice", en: "Speaches", fa: "موتور صوتی", port: "18000" },
   { key: "postgres", en: "Postgres", fa: "پستگرس", port: "15432" },
   { key: "qdrant", en: "Qdrant", fa: "حافظه برداری", port: "16333" },
@@ -230,7 +230,7 @@ export const SystemPulseTrigger = memo(function SystemPulseTrigger({
                   <MiniSparkline
                     data={history as unknown as Array<Record<string, number | string>>}
                     dataKey="vram"
-                    color="#0284c7"
+                    color="var(--chart-2)"
                     isFa={isFa}
                   />
                 </div>

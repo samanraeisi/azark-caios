@@ -38,7 +38,9 @@ import {
 } from "@/services/codebaseGraphApi";
 import {
   buildMacroGraphSummary,
+  formatCompactCount,
   limitCodebaseGraph,
+  splitFilePath,
   type MacroGraphSummary,
 } from "@/components/graph/codeSynapseHelpers";
 import {
@@ -120,7 +122,7 @@ function isAbortError(error: unknown): boolean {
 }
 
 export default function CodeSynapseWorkspace() {
-  const { locale } = useAzarkLocale();
+  const { locale, isRtl } = useAzarkLocale();
   const isFa = locale === "fa";
   const [engine, setEngine] = useState<EngineState>("standby");
   const [view, setView] = useState<SynapseView>("macro");
@@ -494,33 +496,60 @@ export default function CodeSynapseWorkspace() {
       ? { total_nodes: macroSummary.indexedNodeCount, total_edges: macroSummary.indexedEdgeCount }
       : null;
   const activeSnippet = snippet?.file_path === selectedNode?.file_path ? snippet : null;
+  const selectedPathParts = useMemo(
+    () => (selectedNode ? splitFilePath(selectedNode.file_path) : null),
+    [selectedNode]
+  );
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-canvas text-foreground">
-      <header className="relative z-20 flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border-subtle bg-surface px-3 py-2">
-        <SegmentedControl
-          options={modeOptions.map((option) => ({
-            ...option,
-            disabled: !canOperate,
-          }))}
-          value={view}
-          onChange={handleViewChange}
-          selectionRole="tab"
-          aria-label={isFa ? "نمای گراف عصبی کد" : "Code Synapse view"}
-          className="shrink-0"
-        />
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!canOperate}
-          onClick={() => setIsSearchOpen(true)}
-          aria-label={isFa ? "جستجو و پرش به گره کد" : "Search and jump to a code neuron"}
-          className="min-h-11 shrink-0 gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          <Search className="size-4" aria-hidden="true" />
-          <span className="hidden sm:inline">{isFa ? "پرش به گره" : "Jump to node"}</span>
-        </Button>
-        <div className="relative shrink-0">
+      <style>{`
+        @keyframes azark-synapse-drawer-in-ltr {
+          from { opacity: 0; transform: translate3d(14px, 0, 0); }
+          to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes azark-synapse-drawer-in-rtl {
+          from { opacity: 0; transform: translate3d(-14px, 0, 0); }
+          to { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        .azark-synapse-drawer-ltr {
+          animation: azark-synapse-drawer-in-ltr 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .azark-synapse-drawer-rtl {
+          animation: azark-synapse-drawer-in-rtl 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .azark-synapse-drawer-ltr,
+          .azark-synapse-drawer-rtl {
+            animation: none;
+          }
+        }
+      `}</style>
+      <header className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-surface px-2.5 py-1.5">
+        <div className="azark-no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          <SegmentedControl
+            options={modeOptions.map((option) => ({
+              ...option,
+              disabled: !canOperate,
+            }))}
+            value={view}
+            onChange={handleViewChange}
+            selectionRole="tab"
+            size="sm"
+            aria-label={isFa ? "نمای گراف عصبی کد" : "Code Synapse view"}
+            className="shrink-0"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!canOperate}
+            onClick={() => setIsSearchOpen(true)}
+            aria-label={isFa ? "جستجو و پرش به گره کد" : "Search and jump to a code neuron"}
+            className="min-h-11 shrink-0 gap-1.5 px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Search className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{isFa ? "پرش به گره" : "Jump to node"}</span>
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -528,106 +557,49 @@ export default function CodeSynapseWorkspace() {
             aria-expanded={isFiltersOpen}
             aria-controls="code-synapse-filters"
             onClick={() => setIsFiltersOpen((open) => !open)}
-            className="min-h-11 gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="min-h-11 shrink-0 gap-1.5 px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
-            <Filter className="size-4" aria-hidden="true" />
+            <Filter className="size-3.5" aria-hidden="true" />
             <span>{isFa ? "فیلترها" : "Filters"}</span>
           </Button>
-          {isFiltersOpen && (
-            <div
-              id="code-synapse-filters"
-              className="absolute end-0 top-[calc(100%+0.5rem)] z-40 max-h-[min(70vh,32rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-border-strong bg-popover p-3 text-popover-foreground shadow-[var(--az-shadow-menu)]"
-            >
-              <div className="space-y-4">
-                <fieldset className="space-y-2">
-                  <legend className="text-xs font-semibold">{isFa ? "نوع گره" : "Node types"}</legend>
-                  {nodeTypes.length ? nodeTypes.map((nodeType) => (
-                    <label key={nodeType} className="flex min-h-9 items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={visibleNodeTypes.includes(nodeType)}
-                        onChange={() => toggleNodeType(nodeType)}
-                        className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      />
-                      <span>{localizeLabel(nodeType, isFa)}</span>
-                    </label>
-                  )) : <p className="text-xs text-muted-foreground">{isFa ? "داده‌ای موجود نیست." : "No node types available."}</p>}
-                </fieldset>
-                <fieldset className="space-y-2 border-t border-border-subtle pt-3">
-                  <legend className="text-xs font-semibold">{isFa ? "نوع یال" : "Edge types"}</legend>
-                  {edgeTypes.length ? edgeTypes.map((edgeType) => (
-                    <label key={edgeType} className="flex min-h-9 items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={visibleEdgeTypes.includes(edgeType)}
-                        onChange={() => toggleEdgeType(edgeType)}
-                        className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      />
-                      <span dir="auto">{edgeType}</span>
-                    </label>
-                  )) : <p className="text-xs text-muted-foreground">{isFa ? "داده‌ای موجود نیست." : "No edge types available."}</p>}
-                </fieldset>
-                <div className="space-y-3 border-t border-border-subtle pt-3">
-                  <label className="flex min-h-9 items-center gap-2 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={showLabels}
-                      onChange={(event) => setShowLabels(event.target.checked)}
-                      className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                    />
-                    <span>{isFa ? "نمایش برچسب‌ها" : "Show labels"}</span>
-                  </label>
-                  <label className="flex min-h-9 items-center gap-2 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={showBuiltins}
-                      onChange={(event) => setShowBuiltins(event.target.checked)}
-                      className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                    />
-                    <span>{isFa ? "نمایش وابستگی‌های داخلی" : "Show built-ins"}</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-          )}
+          <SplitButton
+            variant="secondary"
+            label={isFa ? "نمایه‌سازی" : "Reindex"}
+            icon={<RefreshCw className="size-3.5" />}
+            groupLabel={isFa ? "اقدامات گراف" : "Graph actions"}
+            menuLabel={isFa ? "اقدامات بیشتر گراف" : "More graph actions"}
+            disabled={!canOperate || isReindexing}
+            primaryDisabled={!canOperate || isReindexing}
+            onPrimary={() => void reindexCodebase()}
+            items={[
+              {
+                id: "reset-layout",
+                label: isFa ? "بازنشانی چیدمان" : "Reset Layout",
+                description: isFa ? "بازنشانی جایگاه گره‌ها" : "Restore deterministic node positions",
+                icon: <RotateCcw className="size-4" />,
+                disabled: !canOperate,
+              },
+              {
+                id: "toggle-live-pulse",
+                label: livePulseEnabled
+                  ? isFa ? "خاموش‌کردن ضربان زنده" : "Disable Live Execution Pulse"
+                  : isFa ? "روشن‌کردن ضربان زنده" : "Enable Live Execution Pulse",
+                description: isFa ? "نمایش مرحله رویدادهای واقعی" : "Show the last observed pipeline event",
+                icon: <Network className="size-4" />,
+                disabled: !canOperate,
+              },
+            ]}
+            onSelect={(item) => {
+              if (item.id === "reset-layout") setLayoutVersion((version) => version + 1);
+              if (item.id === "toggle-live-pulse") {
+                setLivePulseEnabled((enabled) => !enabled);
+                setLiveStage(null);
+              }
+            }}
+          />
         </div>
-        <SplitButton
-          variant="secondary"
-          label={isFa ? "نمایه‌سازی" : "Reindex"}
-          icon={<RefreshCw className="size-4" />}
-          groupLabel={isFa ? "اقدامات گراف" : "Graph actions"}
-          menuLabel={isFa ? "اقدامات بیشتر گراف" : "More graph actions"}
-          disabled={!canOperate || isReindexing}
-          primaryDisabled={!canOperate || isReindexing}
-          onPrimary={() => void reindexCodebase()}
-          items={[
-            {
-              id: "reset-layout",
-              label: isFa ? "بازنشانی چیدمان" : "Reset Layout",
-              description: isFa ? "بازنشانی جایگاه گره‌ها" : "Restore deterministic node positions",
-              icon: <RotateCcw className="size-4" />,
-              disabled: !canOperate,
-            },
-            {
-              id: "toggle-live-pulse",
-              label: livePulseEnabled
-                ? isFa ? "خاموش‌کردن ضربان زنده" : "Disable Live Execution Pulse"
-                : isFa ? "روشن‌کردن ضربان زنده" : "Enable Live Execution Pulse",
-              description: isFa ? "نمایش مرحله رویدادهای واقعی" : "Show the last observed pipeline event",
-              icon: <Network className="size-4" />,
-              disabled: !canOperate,
-            },
-          ]}
-          onSelect={(item) => {
-            if (item.id === "reset-layout") setLayoutVersion((version) => version + 1);
-            if (item.id === "toggle-live-pulse") {
-              setLivePulseEnabled((enabled) => !enabled);
-              setLiveStage(null);
-            }
-          }}
-        />
-        <div className="ms-auto flex shrink-0 items-center gap-2">
-          <StatusBadge tone={engine === "webgl" ? "emerald" : "neutral"}>
+        <div className="flex shrink-0 items-center gap-2">
+          <StatusBadge tone={engine === "webgl" ? "emerald" : "neutral"} dot={engine === "webgl" || engine === "lightweight"}>
             {engine === "standby"
               ? isFa ? "موتور خاموش" : "ENGINE OFF"
               : engine === "loading"
@@ -638,7 +610,7 @@ export default function CodeSynapseWorkspace() {
           </StatusBadge>
           {stats && (
             <span className="hidden whitespace-nowrap font-mono text-[10px] text-muted-foreground tabular-nums lg:inline">
-              {stats.total_nodes} / {stats.total_edges}
+              {formatCompactCount(stats.total_nodes)} / {formatCompactCount(stats.total_edges)}
             </span>
           )}
           {engine !== "standby" && (
@@ -646,14 +618,72 @@ export default function CodeSynapseWorkspace() {
               type="button"
               variant="outline"
               onClick={releaseEngine}
-              className="min-h-11 shrink-0 gap-2 border-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="min-h-11 shrink-0 gap-1.5 border-border-strong px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
-              <Power className="size-4" aria-hidden="true" />
+              <Power className="size-3.5" aria-hidden="true" />
               <span className="hidden md:inline">{isFa ? "خواب و آزادسازی موتور" : "Release Engine / Sleep"}</span>
               <span className="md:hidden">{isFa ? "خواب" : "Sleep"}</span>
             </Button>
           )}
         </div>
+        {/* Anchored directly to the header so horizontal scrolling in the toolbar never clips the filter popover. */}
+        {isFiltersOpen && (
+          <div
+            id="code-synapse-filters"
+            className="absolute end-2.5 top-[calc(100%+0.375rem)] z-40 max-h-[min(70vh,32rem)] w-[min(22rem,calc(100vw-1.5rem))] overflow-y-auto overscroll-contain rounded-lg border border-border-strong bg-popover p-3 text-popover-foreground shadow-[var(--az-shadow-menu)]"
+          >
+            <div className="space-y-4">
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-semibold">{isFa ? "نوع گره" : "Node types"}</legend>
+                {nodeTypes.length ? nodeTypes.map((nodeType) => (
+                  <label key={nodeType} className="flex min-h-9 items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={visibleNodeTypes.includes(nodeType)}
+                      onChange={() => toggleNodeType(nodeType)}
+                      className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    />
+                    <span>{localizeLabel(nodeType, isFa)}</span>
+                  </label>
+                )) : <p className="text-xs text-muted-foreground">{isFa ? "داده‌ای موجود نیست." : "No node types available."}</p>}
+              </fieldset>
+              <fieldset className="space-y-2 border-t border-border-subtle pt-3">
+                <legend className="text-xs font-semibold">{isFa ? "نوع یال" : "Edge types"}</legend>
+                {edgeTypes.length ? edgeTypes.map((edgeType) => (
+                  <label key={edgeType} className="flex min-h-9 items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={visibleEdgeTypes.includes(edgeType)}
+                      onChange={() => toggleEdgeType(edgeType)}
+                      className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    />
+                    <span dir="auto" className="font-mono text-[11px]">{edgeType}</span>
+                  </label>
+                )) : <p className="text-xs text-muted-foreground">{isFa ? "داده‌ای موجود نیست." : "No edge types available."}</p>}
+              </fieldset>
+              <div className="space-y-3 border-t border-border-subtle pt-3">
+                <label className="flex min-h-9 items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={showLabels}
+                    onChange={(event) => setShowLabels(event.target.checked)}
+                    className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  />
+                  <span>{isFa ? "نمایش برچسب‌ها" : "Show labels"}</span>
+                </label>
+                <label className="flex min-h-9 items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={showBuiltins}
+                    onChange={(event) => setShowBuiltins(event.target.checked)}
+                    className="size-4 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  />
+                  <span>{isFa ? "نمایش وابستگی‌های داخلی" : "Show built-ins"}</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       <div
@@ -757,9 +787,19 @@ export default function CodeSynapseWorkspace() {
                   showBuiltins={showBuiltins}
                   showLabels={showLabels}
                 />
-                <div className="pointer-events-none absolute start-3 top-3 rounded-md border border-border-subtle bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-sm">
-                  <span className="font-semibold">{isFa ? "دامنه اثر" : "Blast radius"}</span>
-                  <span className="ms-2 tabular-nums">{connections.incoming.length} ↑ / {connections.outgoing.length} ↓</span>
+                <div className="pointer-events-none absolute start-3 top-3 flex items-center gap-3 rounded-md border border-border-strong bg-popover px-3 py-1.5 text-[11px] text-popover-foreground shadow-sm">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    {isFa ? "دامنه اثر" : "Blast radius"}
+                  </span>
+                  <span className="flex items-center gap-1 font-mono tabular-nums text-[var(--chart-2)]">
+                    <ArrowDownLeft className="size-3.5" aria-hidden="true" />
+                    {formatCompactCount(connections.incoming.length)}
+                  </span>
+                  <span className="text-border-strong" aria-hidden="true">/</span>
+                  <span className="flex items-center gap-1 font-mono tabular-nums text-primary">
+                    <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                    {formatCompactCount(connections.outgoing.length)}
+                  </span>
                 </div>
               </>
             ) : (
@@ -778,6 +818,7 @@ export default function CodeSynapseWorkspace() {
               setSelectedNode(node);
               setDetailTab("synapses");
             }}
+            onClearSelection={() => setSelectedNode(null)}
             visibleNodeTypes={visibleNodeTypes}
             visibleEdgeTypes={visibleEdgeTypes}
             showLabels={showLabels}
@@ -787,7 +828,7 @@ export default function CodeSynapseWorkspace() {
         ) : null}
 
         {livePulseEnabled && liveStage && engine !== "standby" && (
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-wrap items-center justify-center gap-1 rounded-lg border border-border-subtle bg-popover/95 px-2 py-2 font-mono text-[10px] text-popover-foreground shadow-sm">
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-wrap items-center justify-center gap-1 rounded-lg border border-border-subtle bg-popover px-2 py-2 font-mono text-[10px] text-popover-foreground shadow-sm">
             {(["INGRESS", "ROUTING", "MEMORY", "POLICY", "TOOL", "VERIFY"] as const).map((stage, index) => (
               <span key={stage} className="flex items-center gap-1">
                 {index > 0 && <span className="text-muted-foreground" aria-hidden="true">→</span>}
@@ -804,20 +845,28 @@ export default function CodeSynapseWorkspace() {
 
         {selectedNode && engine !== "standby" && engine !== "loading" && (
           <aside
+            key={selectedNode.id}
             aria-label={isFa ? "جزئیات گره انتخاب‌شده" : "Selected neuron details"}
-            className="absolute inset-y-0 end-0 z-20 flex w-[min(24rem,94vw)] min-w-0 flex-col border-s border-border-strong bg-popover text-popover-foreground shadow-[var(--az-shadow-dialog)]"
+            className={`absolute inset-y-0 end-0 z-20 flex w-[min(25rem,94vw)] min-w-0 flex-col border-s border-border-strong bg-popover text-popover-foreground shadow-[var(--az-shadow-dialog)] ${isRtl ? "azark-synapse-drawer-rtl" : "azark-synapse-drawer-ltr"}`}
           >
-            <header className="flex shrink-0 items-start justify-between gap-2 border-b border-border-subtle p-3">
-              <div className="min-w-0">
-                <h2 dir="auto" className="truncate text-sm font-semibold">
+            <header className="flex shrink-0 items-start justify-between gap-2.5 border-b border-border-subtle p-3.5">
+              <div className="min-w-0 flex-1">
+                <h2 dir="auto" className="break-words text-sm font-semibold leading-snug text-foreground">
                   {selectedNode.name || selectedNode.qualified_name || `#${selectedNode.id}`}
                 </h2>
-                <p dir="ltr" className="mt-1 truncate text-start font-mono text-[10px] text-muted-foreground">
-                  {selectedNode.file_path}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
+                {selectedPathParts?.fileName && (
+                  <p dir="ltr" className="mt-1.5 break-all text-start font-mono text-[11px] font-medium leading-snug text-foreground">
+                    {selectedPathParts.fileName}
+                  </p>
+                )}
+                {selectedPathParts?.directory && (
+                  <p dir="ltr" className="mt-0.5 break-all text-start font-mono text-[10px] leading-snug text-muted-foreground">
+                    {selectedPathParts.directory}
+                  </p>
+                )}
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
                   <StatusBadge tone="neutral">{localizeLabel(selectedNode.label, isFa)}</StatusBadge>
-                  <StatusBadge tone="neutral">{isFa ? `درجه ${selectedNode.degree}` : `Degree ${selectedNode.degree}`}</StatusBadge>
+                  <StatusBadge tone="neutral">{isFa ? `درجه ${formatCompactCount(selectedNode.degree)}` : `Degree ${formatCompactCount(selectedNode.degree)}`}</StatusBadge>
                   {selectedNode.start_line > 0 && (
                     <StatusBadge tone="neutral">
                       L{selectedNode.start_line}–{selectedNode.end_line || selectedNode.start_line}
@@ -845,67 +894,122 @@ export default function CodeSynapseWorkspace() {
                 value={detailTab}
                 onChange={handleDetailTabChange}
                 selectionRole="tab"
+                size="sm"
                 aria-label={isFa ? "جزئیات گره" : "Neuron detail"}
                 fullWidth
               />
             </div>
 
             {detailTab === "synapses" ? (
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-                <div className="flex items-center justify-between gap-2">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-md border border-border-subtle border-s-2 border-s-[var(--chart-2)] bg-surface px-3 py-2">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <ArrowDownLeft className="size-3.5 text-[var(--chart-2)]" aria-hidden="true" />
+                      <span>{isFa ? "ورودی‌ها" : "Callers"}</span>
+                    </div>
+                    <p className="mt-1 font-mono text-lg font-semibold leading-none text-foreground tabular-nums">
+                      {formatCompactCount(connections.incoming.length)}
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-border-subtle border-s-2 border-s-primary bg-surface px-3 py-2">
+                    <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <ArrowUpRight className="size-3.5 text-primary" aria-hidden="true" />
+                      <span>{isFa ? "خروجی‌ها" : "Dependencies"}</span>
+                    </div>
+                    <p className="mt-1 font-mono text-lg font-semibold leading-none text-foreground tabular-nums">
+                      {formatCompactCount(connections.outgoing.length)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-3">
                   <span className="text-xs text-muted-foreground">{isFa ? "محدوده رابطه" : "Current graph neighborhood"}</span>
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => void openSynapse(selectedNode)}
-                    className="min-h-10 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="min-h-9 shrink-0 px-2.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
                     {isFa ? "نمایش ۲ پرش" : "Open 2-hop view"}
                   </Button>
                 </div>
                 <section className="space-y-2">
-                  <h3 className="flex items-center gap-2 text-xs font-semibold">
-                    <ArrowDownLeft className="size-4 text-primary" />
+                  <h3 className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <ArrowDownLeft className="size-4 text-[var(--chart-2)]" aria-hidden="true" />
                     <span>{isFa ? "ورودی‌ها" : "Incoming"}</span>
-                    <span className="ms-auto font-mono tabular-nums">{connections.incoming.length}</span>
+                    <span className="ms-auto font-mono text-[11px] font-medium text-[var(--chart-2)] tabular-nums">
+                      {formatCompactCount(connections.incoming.length)}
+                    </span>
                   </h3>
-                  {connections.incoming.length ? connections.incoming.map(({ node, edgeType }) => (
-                    <button
-                      key={`in:${node.id}:${edgeType}`}
-                      type="button"
-                      onClick={() => void openSynapse(node)}
-                      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-2.5 text-start text-xs hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                    >
-                      <span dir="auto" className="min-w-0 truncate">{node.name || node.qualified_name}</span>
-                      <span dir="auto" className="shrink-0 text-muted-foreground">{edgeType}</span>
-                    </button>
-                  )) : <p className="rounded-md border border-border-subtle bg-surface p-2.5 text-xs text-muted-foreground">{isFa ? "پیوند ورودی در نمای فعلی موجود نیست." : "No incoming links in this returned graph."}</p>}
+                  {connections.incoming.length ? connections.incoming.map(({ node, edgeType }) => {
+                    const { fileName } = splitFilePath(node.file_path);
+                    return (
+                      <button
+                        key={`in:${node.id}:${edgeType}`}
+                        type="button"
+                        onClick={() => void openSynapse(node)}
+                        className="flex min-h-11 w-full flex-col gap-1 rounded-md border border-border-subtle border-s-2 border-s-[var(--chart-2)] bg-surface px-2.5 py-2 text-start text-xs transition-colors hover:border-[var(--chart-2)] hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
+                        <div className="flex w-full items-start justify-between gap-2">
+                          <span dir="auto" className="min-w-0 flex-1 break-words font-medium leading-snug text-foreground">
+                            {node.name || node.qualified_name || `#${node.id}`}
+                          </span>
+                          <span dir="auto" className="shrink-0 rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
+                            {edgeType}
+                          </span>
+                        </div>
+                        {fileName && (
+                          <span dir="ltr" className="w-full break-all font-mono text-[10px] leading-snug text-muted-foreground">
+                            {fileName}{node.start_line > 0 ? `:${node.start_line}` : ""}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  }) : <p className="rounded-md border border-border-subtle bg-surface p-2.5 text-xs text-muted-foreground">{isFa ? "پیوند ورودی در نمای فعلی موجود نیست." : "No incoming links in this returned graph."}</p>}
                 </section>
                 <section className="space-y-2">
-                  <h3 className="flex items-center gap-2 text-xs font-semibold">
-                    <ArrowUpRight className="size-4 text-primary" />
+                  <h3 className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <ArrowUpRight className="size-4 text-primary" aria-hidden="true" />
                     <span>{isFa ? "خروجی‌ها" : "Outgoing"}</span>
-                    <span className="ms-auto font-mono tabular-nums">{connections.outgoing.length}</span>
+                    <span className="ms-auto font-mono text-[11px] font-medium text-primary tabular-nums">
+                      {formatCompactCount(connections.outgoing.length)}
+                    </span>
                   </h3>
-                  {connections.outgoing.length ? connections.outgoing.map(({ node, edgeType }) => (
-                    <button
-                      key={`out:${node.id}:${edgeType}`}
-                      type="button"
-                      onClick={() => void openSynapse(node)}
-                      className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-2.5 text-start text-xs hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                    >
-                      <span dir="auto" className="min-w-0 truncate">{node.name || node.qualified_name}</span>
-                      <span dir="auto" className="shrink-0 text-muted-foreground">{edgeType}</span>
-                    </button>
-                  )) : <p className="rounded-md border border-border-subtle bg-surface p-2.5 text-xs text-muted-foreground">{isFa ? "پیوند خروجی در نمای فعلی موجود نیست." : "No outgoing links in this returned graph."}</p>}
+                  {connections.outgoing.length ? connections.outgoing.map(({ node, edgeType }) => {
+                    const { fileName } = splitFilePath(node.file_path);
+                    return (
+                      <button
+                        key={`out:${node.id}:${edgeType}`}
+                        type="button"
+                        onClick={() => void openSynapse(node)}
+                        className="flex min-h-11 w-full flex-col gap-1 rounded-md border border-border-subtle border-s-2 border-s-primary bg-surface px-2.5 py-2 text-start text-xs transition-colors hover:border-primary hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
+                        <div className="flex w-full items-start justify-between gap-2">
+                          <span dir="auto" className="min-w-0 flex-1 break-words font-medium leading-snug text-foreground">
+                            {node.name || node.qualified_name || `#${node.id}`}
+                          </span>
+                          <span dir="auto" className="shrink-0 rounded border border-border-subtle bg-surface-elevated px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
+                            {edgeType}
+                          </span>
+                        </div>
+                        {fileName && (
+                          <span dir="ltr" className="w-full break-all font-mono text-[10px] leading-snug text-muted-foreground">
+                            {fileName}{node.start_line > 0 ? `:${node.start_line}` : ""}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  }) : <p className="rounded-md border border-border-subtle bg-surface p-2.5 text-xs text-muted-foreground">{isFa ? "پیوند خروجی در نمای فعلی موجود نیست." : "No outgoing links in this returned graph."}</p>}
                 </section>
               </div>
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
-                <div className="flex shrink-0 items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                    <FileCode2 className="size-4 shrink-0 text-primary" />
-                    <span dir="ltr" className="truncate">{selectedNode.file_path || (isFa ? "مسیر فایل موجود نیست" : "No source path")}</span>
+              <div className="flex min-h-0 flex-1 flex-col gap-2 p-3.5">
+                <div className="flex shrink-0 items-start justify-between gap-2">
+                  <div className="flex min-w-0 flex-1 items-start gap-2 text-xs text-muted-foreground">
+                    <FileCode2 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span dir="ltr" className="min-w-0 break-all font-mono text-[11px] leading-snug">
+                      {selectedNode.file_path || (isFa ? "مسیر فایل موجود نیست" : "No source path")}
+                    </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     {activeSnippet?.truncated && (
@@ -947,7 +1051,7 @@ export default function CodeSynapseWorkspace() {
                       }
                     }}
                     aria-label={isFa ? "کد منبع" : "Source code"}
-                    className="min-h-0 flex-1 resize-none rounded-md border border-border-subtle bg-surface p-3 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="min-h-0 flex-1 resize-none overscroll-contain rounded-md border border-border-subtle bg-surface p-3 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   />
                 ) : (
                   <EmptyPlaceholder

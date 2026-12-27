@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   CircleDashed,
+  Clock,
   GitBranch,
   Loader2,
   ShieldAlert,
@@ -26,57 +27,62 @@ const KIND_META: Record<
   TASK: {
     label: "TASK",
     icon: <Workflow className="h-3.5 w-3.5" />,
-    accent: "border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399]",
+    accent: "border-primary/35 bg-primary/10 text-primary",
   },
   PLAN_STEP: {
     label: "PLAN",
     icon: <GitBranch className="h-3.5 w-3.5" />,
-    accent: "border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]",
+    accent: "border-info-accent/35 bg-info-accent/10 text-info-accent",
   },
   TOOL_CALL: {
     label: "TOOL",
     icon: <Terminal className="h-3.5 w-3.5" />,
-    accent: "border-[#A78BFA]/30 bg-[#A78BFA]/10 text-[#A78BFA]",
+    accent: "border-violet-accent/35 bg-violet-accent/10 text-violet-accent",
   },
   APPROVAL_GATE: {
     label: "GATE",
     icon: <ShieldAlert className="h-3.5 w-3.5" />,
-    accent: "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#F59E0B]",
+    accent: "border-amber-accent/40 bg-amber-accent/10 text-amber-accent",
   },
   VERIFICATION: {
     label: "VERIFY",
     icon: <ShieldCheck className="h-3.5 w-3.5" />,
-    accent: "border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399]",
+    accent: "border-emerald-accent/35 bg-emerald-accent/10 text-emerald-accent",
   },
 };
 
 const STATUS_META: Record<
   OperatorGraphNodeStatus,
-  { ring: string; text: string; icon: React.ReactNode }
+  { card: string; text: string; label: string; icon: React.ReactNode }
 > = {
   COMPLETED: {
-    ring: "border-[#34D399]/45 ring-[#34D399]/30",
-    text: "text-[#34D399]",
+    card: "border-emerald-accent/40",
+    text: "text-emerald-accent",
+    label: "COMPLETED",
     icon: <CheckCircle2 className="h-3.5 w-3.5" />,
   },
   RUNNING: {
-    ring: "border-[#38BDF8]/55 ring-[#38BDF8]/35",
-    text: "text-[#38BDF8]",
+    card: "border-primary ring-1 ring-primary/25",
+    text: "text-primary",
+    label: "RUNNING",
     icon: <Loader2 className="h-3.5 w-3.5 animate-spin" />,
   },
   PAUSED_FOR_APPROVAL: {
-    ring: "border-[#F59E0B]/60 ring-[#F59E0B]/40",
-    text: "text-[#F59E0B]",
+    card: "border-amber-accent/65",
+    text: "text-amber-accent",
+    label: "AWAITING APPROVAL",
     icon: <ShieldAlert className="h-3.5 w-3.5" />,
   },
   FAILED: {
-    ring: "border-[#F87171]/55 ring-[#F87171]/35",
-    text: "text-[#F87171]",
+    card: "border-rose-accent/55",
+    text: "text-rose-accent",
+    label: "FAILED",
     icon: <AlertTriangle className="h-3.5 w-3.5" />,
   },
   PENDING: {
-    ring: "border-border-strong ring-white/5",
+    card: "border-border-subtle",
     text: "text-ink-muted",
+    label: "PENDING",
     icon: <CircleDashed className="h-3.5 w-3.5" />,
   },
 };
@@ -84,18 +90,25 @@ const STATUS_META: Record<
 function riskTone(riskLevel?: string | null): string {
   const risk = String(riskLevel ?? "").toUpperCase();
   if (risk.includes("CRITICAL") || risk.includes("HIGH")) {
-    return "border-[#F87171]/40 bg-[#F87171]/10 text-[#F87171]";
+    return "border-rose-accent/45 bg-rose-accent/10 text-rose-accent";
   }
   if (risk.includes("MEDIUM")) {
-    return "border-[#F59E0B]/40 bg-[#F59E0B]/10 text-[#F59E0B]";
+    return "border-amber-accent/45 bg-amber-accent/10 text-amber-accent";
   }
-  return "border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399]";
+  return "border-emerald-accent/40 bg-emerald-accent/10 text-emerald-accent";
 }
 
 export default function NodeRenderer({ data, selected }: NodeProps<OperatorFlowNode>) {
   const kind = KIND_META[data.kind];
   const status = STATUS_META[data.status];
   const isTopBottom = data.direction === "TB";
+  const stepIndex = typeof data.meta?.stepIndex === "number" ? data.meta.stepIndex : null;
+  const stepLabel = stepIndex !== null ? `STEP ${String(stepIndex).padStart(2, "0")}` : null;
+  const duration =
+    typeof data.meta?.duration === "string" && data.meta.duration.length > 0
+      ? data.meta.duration
+      : null;
+  const showFooter = Boolean(data.riskLevel || (data.toolName && data.kind !== "PLAN_STEP" && data.kind !== "TOOL_CALL") || duration);
 
   return (
     <>
@@ -103,71 +116,88 @@ export default function NodeRenderer({ data, selected }: NodeProps<OperatorFlowN
         type="target"
         position={isTopBottom ? Position.Top : Position.Left}
         isConnectable={false}
-        className="!h-2 !w-2 !border !border-[#34D399]/55 !bg-[#0A0A0C]"
+        className="!h-2 !w-2 !border !border-canvas !bg-primary"
       />
       <div
         role="group"
         aria-label={`${data.kind}, ${data.title}, ${data.status}`}
-        className={`relative w-[272px] rounded-xl border bg-[#121214] px-3 py-2.5 text-left shadow-lg ring-1 transition-colors duration-200 ${status.ring} ${selected ? "ring-2 ring-[#34D399]/60" : "hover:border-[#34D399]/45"}`}
+        className={`relative w-[288px] rounded-lg border bg-surface px-3 py-2.5 text-left transition-opacity duration-150 ${status.card} ${
+          selected ? "border-primary ring-2 ring-primary/35" : "hover:border-border-strong"
+        }`}
       >
-        <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider ${kind.accent}`}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider ${kind.accent}`}
           >
             {kind.icon}
             {kind.label}
           </span>
-          <span className={`inline-flex items-center gap-1 font-mono text-[9px] uppercase ${status.text}`}>
+          <span
+            className={`inline-flex items-center gap-1 whitespace-nowrap font-mono text-[9px] font-semibold uppercase tracking-wide ${status.text}`}
+          >
             {status.icon}
-            {data.status.replace(/_/g, " ")}
+            {status.label}
           </span>
         </div>
 
-        <h4
-          dir={data.kind === "TASK" ? "auto" : "ltr"}
-          title={data.title}
-          style={data.kind === "TASK" ? { unicodeBidi: "plaintext" } : undefined}
-          className={`font-mono text-xs font-semibold text-ink-primary ${data.kind === "TASK" ? "line-clamp-2" : "truncate"}`}
-        >
-          {data.title}
-        </h4>
+        <div className="mt-2 flex items-start gap-2">
+          {stepLabel && (
+            <span className="mt-px inline-flex shrink-0 items-center rounded-sm border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] font-semibold leading-none text-ink-secondary tabular-nums">
+              {stepLabel}
+            </span>
+          )}
+          <h4
+            dir="auto"
+            title={data.title}
+            style={{ unicodeBidi: "plaintext" }}
+            className="min-w-0 flex-1 break-words font-mono text-xs font-semibold leading-snug text-ink-primary line-clamp-2"
+          >
+            {data.title}
+          </h4>
+        </div>
 
         {data.subtitle && (
           <p
             dir="auto"
             title={data.subtitle}
             style={{ unicodeBidi: "plaintext" }}
-            className="mt-1.5 line-clamp-2 text-[10px] leading-relaxed text-ink-secondary"
+            className="mt-1.5 line-clamp-2 break-words text-[10px] leading-relaxed text-ink-secondary"
           >
             {data.subtitle}
           </p>
         )}
 
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {data.riskLevel && (
-            <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${riskTone(data.riskLevel)}`}
-            >
-              risk {data.riskLevel}
-            </span>
-          )}
-          {data.toolName && data.kind !== "PLAN_STEP" && (
-            <span className="max-w-full truncate rounded border border-border-subtle bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[9px] text-ink-secondary">
-              {data.toolName}
-            </span>
-          )}
-          {typeof data.meta?.duration === "string" && data.meta.duration.length > 0 && (
-            <span className="rounded border border-border-subtle bg-[#0A0A0C] px-1.5 py-0.5 font-mono text-[9px] text-ink-muted tabular-nums">
-              {data.meta.duration}
-            </span>
-          )}
-        </div>
+        {showFooter && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {data.riskLevel && (
+              <span
+                className={`whitespace-nowrap rounded-sm border px-1.5 py-0.5 font-mono text-[9px] uppercase ${riskTone(data.riskLevel)}`}
+              >
+                risk {data.riskLevel}
+              </span>
+            )}
+            {data.toolName && data.kind !== "PLAN_STEP" && data.kind !== "TOOL_CALL" && (
+              <span
+                title={data.toolName}
+                className="max-w-full truncate rounded-sm border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] text-ink-secondary"
+              >
+                {data.toolName}
+              </span>
+            )}
+            {duration && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] font-medium text-ink-secondary tabular-nums">
+                <Clock className="h-2.5 w-2.5" />
+                {duration}
+              </span>
+            )}
+          </div>
+        )}
       </div>
       <Handle
         type="source"
         position={isTopBottom ? Position.Bottom : Position.Right}
         isConnectable={false}
-        className="!h-2 !w-2 !border !border-[#34D399]/55 !bg-[#0A0A0C]"
+        className="!h-2 !w-2 !border !border-canvas !bg-primary"
       />
     </>
   );

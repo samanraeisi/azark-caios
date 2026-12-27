@@ -97,7 +97,13 @@ async def test_sqlite_trace_persistence_and_chatml_export_survive_reopen(tmp_pat
     await reopened.connect()
     traces = await reopened.query_traces(limit=10, accepted_only=False)
     stats = await reopened.get_statistics()
-    path, exported_count = await reopened.export_chatml_jsonl(domain="persian_chat", min_quality=0.7)
+    with pytest.raises(ValueError, match="owner-approved"):
+        await reopened.export_chatml_jsonl(domain="persian_chat", min_quality=0.7)
+    path, exported_count = await reopened.export_chatml_jsonl(
+        domain="persian_chat",
+        min_quality=0.7,
+        include_unreviewed=True,
+    )
     await reopened.disconnect()
 
     assert {trace.trace_id for trace in traces} == {accepted.trace_id, rejected.trace_id}
@@ -130,6 +136,7 @@ async def test_chatml_export_deduplicates_by_quality_and_most_recent_tie_break(t
             accepted=True,
             quality_score=0.9,
             created_at=now - timedelta(days=3),
+            metadata={"owner_review_status": "approved_for_training"},
         ),
         DistillationTrace(
             domain=DistillationDomain.TOOL_JSON,
@@ -138,6 +145,7 @@ async def test_chatml_export_deduplicates_by_quality_and_most_recent_tie_break(t
             accepted=True,
             quality_score=0.95,
             created_at=now - timedelta(days=2),
+            metadata={"owner_review_status": "approved_for_training"},
         ),
         DistillationTrace(
             domain=DistillationDomain.TOOL_JSON,
@@ -146,6 +154,7 @@ async def test_chatml_export_deduplicates_by_quality_and_most_recent_tie_break(t
             accepted=True,
             quality_score=0.95,
             created_at=now - timedelta(days=1),
+            metadata={"owner_review_status": "approved_for_training"},
         ),
         DistillationTrace(
             domain=DistillationDomain.TOOL_JSON,
@@ -154,6 +163,7 @@ async def test_chatml_export_deduplicates_by_quality_and_most_recent_tie_break(t
             accepted=True,
             quality_score=0.8,
             created_at=now,
+            metadata={"owner_review_status": "approved_for_training"},
         ),
     ]
     for trace in duplicates:

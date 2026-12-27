@@ -95,3 +95,6 @@ backend/azark_backend/native/azark_hwctl/target/
 # Allow tracked Python package core/runtime/
 !backend/azark_backend/core/runtime/
 !backend/azark_backend/core/runtime/**
+
+# Rust build artifacts
+azark-cognitive/target/

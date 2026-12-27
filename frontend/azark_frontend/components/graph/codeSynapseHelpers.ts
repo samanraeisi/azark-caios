@@ -35,6 +35,30 @@ export function getCodebaseDomain(filePath: string): string {
   return cleanPath.split("/")[0] || "workspace";
 }
 
+export function splitFilePath(filePath: string): { directory: string; fileName: string } {
+  const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!normalized) return { directory: "", fileName: "" };
+  const lastSlash = normalized.lastIndexOf("/");
+  if (lastSlash === -1) return { directory: "", fileName: normalized };
+  return {
+    directory: normalized.slice(0, lastSlash),
+    fileName: normalized.slice(lastSlash + 1),
+  };
+}
+
+export function getDomainColorSlot(domain: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < domain.length; i += 1) {
+    hash ^= domain.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % 6;
+}
+
+export function formatCompactCount(value: number): string {
+  return value.toLocaleString("en-US");
+}
+
 export function isCodebaseBuiltin(filePath: string): boolean {
   return /(?:^|\/)(?:node_modules|\.venv|vendor|dist|build)(?:\/|$)/i.test(filePath);
 }

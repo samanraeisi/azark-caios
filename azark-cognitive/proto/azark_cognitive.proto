@@ -1,0 +1,231 @@
+syntax = "proto3";
+
+package azark.cognitive.v1;
+
+// Versioned gRPC-over-UDS IPC contract for the AZARK CAIOS Rust cognitive engine.
+// Mirrors the zero-I/O contract types in crates/azark-cog-types.
+service CognitiveEngineService {
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+  rpc ExecuteWave(ExecuteWaveRequest) returns (ExecuteWaveResponse);
+  rpc CommitVerifiedOutcome(CommitVerifiedOutcomeRequest) returns (CommitVerifiedOutcomeResponse);
+  rpc QueryMemoryPrior(QueryMemoryPriorRequest) returns (QueryMemoryPriorResponse);
+  rpc ResetSessionMemory(ResetSessionMemoryRequest) returns (ResetSessionMemoryResponse);
+  rpc CreateSnapshot(CreateSnapshotRequest) returns (CreateSnapshotResponse);
+  rpc RollbackSnapshot(RollbackSnapshotRequest) returns (RollbackSnapshotResponse);
+  rpc CompileClusterManifest(CompileClusterManifestRequest) returns (CompileClusterManifestResponse);
+}
+
+enum GraphDomain {
+  GRAPH_DOMAIN_UNSPECIFIED = 0;
+  GRAPH_DOMAIN_KNOWLEDGE_GRAPH_REF = 1;
+  GRAPH_DOMAIN_COGNITIVE_GRAPH = 2;
+  GRAPH_DOMAIN_WORKFLOW_GRAPH_REF = 3;
+}
+
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  NODE_KIND_PERCEPTION = 1;
+  NODE_KIND_CLASSIFIER = 2;
+  NODE_KIND_PLANNER = 3;
+  NODE_KIND_REASONER = 4;
+  NODE_KIND_MEMORY_READER = 5;
+  NODE_KIND_MEMORY_ADVISOR = 6;
+  NODE_KIND_RETRIEVER = 7;
+  NODE_KIND_VERIFIER = 8;
+  NODE_KIND_CRITIC = 9;
+  NODE_KIND_SYNTHESIZER = 10;
+  NODE_KIND_ROUTER = 11;
+  NODE_KIND_COORDINATOR = 12;
+}
+
+enum LearningEligibility {
+  LEARNING_ELIGIBILITY_UNSPECIFIED = 0;
+  LEARNING_ELIGIBILITY_FROZEN = 1;
+  LEARNING_ELIGIBILITY_SESSION_WORKING_MEMORY_ONLY = 2;
+  LEARNING_ELIGIBILITY_VERIFIED_THREE_FACTOR_PLASTIC = 3;
+}
+
+enum SynapseKind {
+  SYNAPSE_KIND_UNSPECIFIED = 0;
+  SYNAPSE_KIND_DEPENDENCY = 1;
+  SYNAPSE_KIND_DATA_FLOW = 2;
+  SYNAPSE_KIND_ACTIVATION = 3;
+  SYNAPSE_KIND_LEARNED_ASSOCIATION = 4;
+  SYNAPSE_KIND_MEMORY_ASSOCIATION = 5;
+  SYNAPSE_KIND_DELEGATION = 6;
+  SYNAPSE_KIND_FEEDBACK = 7;
+}
+
+// Capability-free synaptic edge: carries no permission, ACL, credential, or tool fields.
+message Synapse {
+  uint32 id = 1;
+  uint32 source = 2;
+  uint32 target = 3;
+  GraphDomain domain = 4;
+  SynapseKind kind = 5;
+  float weight = 6;
+  float w_min = 7;
+  float w_max = 8;
+  float confidence = 9;
+  LearningEligibility eligibility = 10;
+  uint64 version = 11;
+}
+
+message ResourceBudget {
+  uint64 max_wall_time_ms = 1;
+  uint32 max_wave_steps = 2;
+  uint32 max_active_nodes = 3;
+  uint64 max_tokens = 4;
+  uint32 max_memory_mib = 5;
+}
+
+message VerifiedOutcomeReceipt {
+  string receipt_id = 1;
+  bytes session_id = 2; // 16-byte fixed session ID
+  string trace_id = 3;
+  float reward_signal = 4; // Bounded [-1.0, 1.0]
+  string verifier_id = 5;
+  bytes evidence_sha256 = 6; // 32-byte digest
+  string policy_clearance_id = 7;
+  uint64 verified_at_unix_ms = 8;
+}
+
+message LearningUpdate {
+  string update_id = 1;
+  uint32 synapse_id = 2;
+  float delta_weight = 3;
+  float new_weight = 4;
+  float new_confidence = 5;
+  bytes receipt_evidence_sha256 = 6; // 32-byte digest
+  bytes provenance_sha256 = 7; // 32-byte digest
+  uint64 version = 8;
+}
+
+// Explicitly read-only advisory prior retrieved from KnowledgeGraphRef or WorkflowGraphRef.
+message MemoryPrior {
+  string prior_id = 1;
+  GraphDomain domain = 2;
+  uint32 target_node = 3;
+  float score = 4; // Bounded [0.0, 1.0]
+  bytes source_digest = 5; // 32-byte digest
+  string summary = 6;
+  bool read_only_advisory = 7; // Must always be true
+}
+
+message AgentBuildManifest {
+  string schema_version = 1;
+  string agent_id = 2;
+  string source_cluster_id = 3;
+  string role = 4;
+  GraphDomain domain = 5;
+  repeated string capabilities = 6;
+  string input_schema_uri = 7;
+  string output_schema_uri = 8;
+  string runtime_adapter = 9;
+  string memory_scope = 10;
+  repeated string approved_tools = 11;
+  repeated string permission_scope = 12;
+  ResourceBudget resource_budget = 13;
+  bytes evaluation_report_sha256 = 14; // 32-byte digest
+  repeated bytes provenance_hashes = 15; // 32-byte digests
+  uint64 version = 16;
+  string rollback_ref = 17;
+  optional string founder_signature = 18;
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+  string status = 1;
+  string engine_version = 2;
+  string protocol_version = 3;
+  uint64 graph_version = 4;
+}
+
+message ExecuteWaveRequest {
+  bytes session_id = 1; // 16-byte fixed session ID
+  string trace_id = 2;
+  uint32 entry_node_id = 3;
+  bytes input_payload_json = 4;
+  ResourceBudget resource_budget = 5;
+  repeated MemoryPrior advisory_priors = 6;
+}
+
+message ExecuteWaveResponse {
+  bytes session_id = 1;
+  string trace_id = 2;
+  uint32 steps_executed = 3;
+  repeated uint32 activated_node_ids = 4;
+  bytes output_payload_json = 5;
+  uint64 graph_version = 6;
+  bool budget_exhausted = 7;
+}
+
+message CommitVerifiedOutcomeRequest {
+  VerifiedOutcomeReceipt receipt = 1;
+  repeated LearningUpdate proposed_updates = 2;
+}
+
+message CommitVerifiedOutcomeResponse {
+  bool accepted = 1;
+  repeated LearningUpdate applied_updates = 2;
+  uint64 new_graph_version = 3;
+  string rejection_reason = 4;
+}
+
+message QueryMemoryPriorRequest {
+  bytes session_id = 1;
+  GraphDomain source_domain = 2;
+  uint32 target_node_id = 3;
+  string query_text = 4;
+  uint32 max_priors = 5;
+}
+
+message QueryMemoryPriorResponse {
+  repeated MemoryPrior priors = 1;
+}
+
+message ResetSessionMemoryRequest {
+  bytes session_id = 1;
+  string reason = 2;
+}
+
+message ResetSessionMemoryResponse {
+  bool cleared = 1;
+  uint32 sessions_affected = 2;
+}
+
+message CreateSnapshotRequest {
+  string snapshot_label = 1;
+  string reason = 2;
+}
+
+message CreateSnapshotResponse {
+  string snapshot_id = 1;
+  uint64 graph_version = 2;
+  bytes snapshot_sha256 = 3; // 32-byte digest
+}
+
+message RollbackSnapshotRequest {
+  string snapshot_id = 1;
+  string reason = 2;
+}
+
+message RollbackSnapshotResponse {
+  bool rolled_back = 1;
+  uint64 restored_graph_version = 2;
+}
+
+message CompileClusterManifestRequest {
+  string cluster_id = 1;
+  string agent_id = 2;
+  string role = 3;
+  repeated string approved_tools = 4;
+  repeated string permission_scope = 5;
+  ResourceBudget resource_budget = 6;
+  bytes evaluation_report_sha256 = 7;
+}
+
+message CompileClusterManifestResponse {
+  AgentBuildManifest manifest = 1;
+}

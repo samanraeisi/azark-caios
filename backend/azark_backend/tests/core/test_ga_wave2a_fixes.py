@@ -377,7 +377,7 @@ def test_shell_workbench_pty_fit_and_resize_contract() -> None:
     assert "h-full w-full min-h-0 overflow-hidden" in source
     assert "flex h-full min-h-0 flex-col" in source
     # AZARK Code branding, no upstream branding in user-facing strings.
-    assert "AZARK Code Terminal" in source
+    assert '"AZARK Code"' in source
     assert "AZARK Code (Standby)" in source
     assert "Start AZARK Code" in source
     assert not re.search(r"opencode", source, flags=re.IGNORECASE)
