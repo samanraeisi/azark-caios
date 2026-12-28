@@ -1,0 +1,22 @@
+[package]
+name = "azark-cog-persistence"
+description = "Crash-safe ACID MVCC snapshot and rollback store backed by pure-Rust redb and BLAKE3 integrity checksums."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+azark-cog-graph = { path = "../azark-cog-graph" }
+azark-cog-types = { path = "../azark-cog-types" }
+blake3.workspace = true
+redb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
