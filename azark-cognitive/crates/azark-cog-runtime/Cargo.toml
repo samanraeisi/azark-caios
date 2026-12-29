@@ -1,0 +1,25 @@
+[package]
+name = "azark-cog-runtime"
+description = "Deterministic bounded-rayon wave activation scheduler with panic isolation, budget enforcement, and frozen P1 weights."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+azark-cog-compute = { path = "../azark-cog-compute" }
+azark-cog-graph = { path = "../azark-cog-graph" }
+azark-cog-types = { path = "../azark-cog-types" }
+blake3.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+azark-cog-persistence = { path = "../azark-cog-persistence" }
+tempfile.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,19 @@
+[package]
+name = "azark-cog-graph"
+description = "Structure-of-Arrays cognitive graph, synchronous node kernels, and wait-free arc-swap snapshot handles for AZARK CAIOS."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arc-swap.workspace = true
+azark-cog-compute = { path = "../azark-cog-compute" }
+azark-cog-types = { path = "../azark-cog-types" }
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
