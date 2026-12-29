@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   BookOpen,
   Brain,
+  Cpu,
   HardDrive,
   Network,
   ShieldCheck,
@@ -107,6 +108,10 @@ const ShellWorkbench = dynamic(() => import("@/components/shell/ShellWorkbench")
 const MemoryConsole = dynamic(() => import("@/components/memory/MemoryConsole"), {
   loading: () => <TabLoader label="Loading memory explorer..." />,
 });
+const CognitiveEngineConsole = dynamic(
+  () => import("@/components/cognitive/CognitiveEngineConsole"),
+  { loading: () => <TabLoader label="Loading Cognitive Engine..." /> }
+);
 const SentinelConsole = dynamic(
   () => import("@/components/security/SentinelConsole"),
   { loading: () => <TabLoader label="Loading security center..." /> }
@@ -133,6 +138,7 @@ const VALID_TABS: WorkspaceTab[] = [
   "MEMORY",
   "SECURITY",
   "CODE_SYNAPSE",
+  "COGNITIVE_ENGINE",
   "VAULT",
   "OFFLINE_SOURCES",
 ];
@@ -159,6 +165,7 @@ const TAB_HEADER_TEXT: Record<WorkspaceTab, { fa: string; en: string }> = {
   MEMORY: { fa: "حافظه و زمینه", en: "MEMORY & CONTEXT" },
   SECURITY: { fa: "سیستم و حاکمیت", en: "SYSTEM & POLICY" },
   CODE_SYNAPSE: { fa: "شبکه عصبی کد", en: "CODE SYNAPSE" },
+  COGNITIVE_ENGINE: { fa: "موتور شناختی", en: "COGNITIVE ENGINE" },
   VAULT: { fa: "خزانه دانش", en: "KNOWLEDGE VAULT" },
   OFFLINE_SOURCES: { fa: "منابع آفلاین", en: "OFFLINE SOURCES" },
 };
@@ -420,6 +427,14 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
         badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "زمینه" : "MEMORY"}</StatusBadge>,
       },
       {
+        id: "COGNITIVE_ENGINE",
+        section: "INTELLIGENCE",
+        label: locale === "fa" ? "موتور شناختی" : "Cognitive Engine",
+        shortLabel: locale === "fa" ? "شناختی" : "Cognitive",
+        icon: <Cpu className="h-4 w-4 shrink-0" />,
+        badge: <StatusBadge tone="neutral" className="azark-sidebar-badge">{locale === "fa" ? "شناختی" : "COGD"}</StatusBadge>,
+      },
+      {
         id: "VAULT",
         section: "INTELLIGENCE",
         label: locale === "fa" ? "خزانه دانش" : "Knowledge Vault",
@@ -612,6 +627,8 @@ function StudioWorkspace({ onLogout }: { onLogout: () => Promise<void> }) {
                   )}
 
                   {activeWorkspace === "MEMORY" && <MemoryConsole />}
+
+                  {activeWorkspace === "COGNITIVE_ENGINE" && <CognitiveEngineConsole />}
 
                   {activeWorkspace === "VAULT" && <VaultConsole />}
 
