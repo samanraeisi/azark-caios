@@ -31,6 +31,7 @@ export type PrimarySidebarTab =
   | "MEMORY"
   | "SECURITY"
   | "CODE_SYNAPSE"
+  | "COGNITIVE_ENGINE"
   | "VAULT"
   | "OFFLINE_SOURCES";
 

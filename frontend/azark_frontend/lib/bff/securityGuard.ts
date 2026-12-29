@@ -289,7 +289,38 @@ export function clearSessionCookie(response: NextResponse): NextResponse {
   return response;
 }
 
+const UPSTREAM_TIMEOUT_ERROR_NAMES = new Set([
+  "AbortError",
+  "TimeoutError",
+  "HeadersTimeoutError",
+  "BodyTimeoutError",
+]);
+
+const UPSTREAM_TIMEOUT_ERROR_CODES = new Set([
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+]);
+
+function matchesTimeoutErrorShape(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const record = value as { name?: unknown; code?: unknown };
+  if (typeof record.name === "string" && UPSTREAM_TIMEOUT_ERROR_NAMES.has(record.name)) {
+    return true;
+  }
+  if (typeof record.code === "string" && UPSTREAM_TIMEOUT_ERROR_CODES.has(record.code)) {
+    return true;
+  }
+  return false;
+}
+
+export function isUpstreamTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  if (matchesTimeoutErrorShape(err)) return true;
+  const cause = (err as { cause?: unknown }).cause;
+  return matchesTimeoutErrorShape(cause);
+}
+
 export function sanitizeErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.name === "AbortError") return "Upstream request timed out.";
+  if (isUpstreamTimeoutError(err)) return "Upstream request timed out.";
   return fallback;
 }
