@@ -343,7 +343,7 @@ class CognitiveAdvisoryBridge:
             trace_id = f"adv-{trace_hash}"
             client = self._get_client()
             deadline = time.monotonic() + self._consult_timeout_s
-            remaining_wave = deadline - time.monotonic()
+            remaining_wave = min(self._consult_timeout_s, deadline - time.monotonic())
             if remaining_wave <= 0.0:
                 raise CogdUnavailableError("consult budget exhausted before execute_wave")
             wave = client.execute_wave(
@@ -353,7 +353,7 @@ class CognitiveAdvisoryBridge:
                 input_vector=input_vec,
                 timeout_s=remaining_wave,
             )
-            remaining_prior = deadline - time.monotonic()
+            remaining_prior = min(self._consult_timeout_s, deadline - time.monotonic())
             if remaining_prior <= 0.0:
                 raise CogdUnavailableError("consult budget exhausted before query_memory_prior")
             priors = client.query_memory_prior(
