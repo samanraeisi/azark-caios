@@ -176,6 +176,7 @@ test("shell chrome and mounted workspace surfaces do not regress to hardcoded da
     "components/graph/CodebaseTree2D.tsx",
     "components/graph/CodebaseGraphView.tsx",
     "components/graph/CodeSynapseWorkspace.tsx",
+    "components/graph/NeuralSynapse3DCanvas.tsx",
     "components/graph/CodeSynapseCanvas2D.tsx",
     "components/graph/SigmaGraphCanvas.tsx",
     "components/graph/codeSynapseHelpers.ts",

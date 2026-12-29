@@ -105,6 +105,7 @@ function localizeRetrievalStatus(status: string, isFa: boolean): string {
   if (!isFa) return status.toUpperCase();
   if (key === "grounded") return "مستند";
   if (key === "partial") return "مستندسازی جزئی";
+  if (key === "failed") return "ناموفق";
   if (key === "empty" || key === "ungrounded") return "بدون سند";
   return status;
 }
@@ -560,7 +561,7 @@ export default function MemoryConsole() {
                     ? "متن دقیق دانش تأییدشده که باید با قابلیت بازگردانی در حافظه بلندمدت ثبت شود..."
                     : "Verified knowledge content to embed into Qdrant with audit trail..."
                 }
-                className="w-full rounded-md border border-input bg-canvas p-2.5 font-sans text-xs text-ink-primary focus:outline-none"
+                className="w-full rounded-md border border-input bg-canvas p-2.5 font-sans text-xs text-ink-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               />
               <div className="flex justify-end">
                 <Button
@@ -669,7 +670,13 @@ export default function MemoryConsole() {
                     {isFa ? `عمق: ${localizeDepthTier(ctxResult.depth, true)}` : `DEPTH: ${ctxResult.depth}`}
                   </StatusBadge>
                   <StatusBadge tone="neutral">
-                    <span className="tabular-nums">{isFa ? `${ctxResult.estimated_tokens} توکن` : `${ctxResult.estimated_tokens} tokens`}</span>
+                    <span className="font-mono tabular-nums">
+                      {Number.isFinite(ctxResult.estimated_tokens)
+                        ? isFa
+                          ? `${ctxResult.estimated_tokens} توکن`
+                          : `${ctxResult.estimated_tokens} tokens`
+                        : "--"}
+                    </span>
                   </StatusBadge>
                 </div>
               </div>
@@ -721,16 +728,16 @@ export default function MemoryConsole() {
       {subView === "HYBRID" && (
         <>
           <section className="azark-memory-header rounded-md border border-border-subtle bg-surface">
-            <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
-              <div className="flex items-center gap-2.5">
-                <Brain className="h-4 w-4 text-cyan-accent" />
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Brain className="h-4 w-4 shrink-0 text-cyan-accent" />
                 <div>
                   <h2 className="text-sm font-semibold text-ink-primary">
                     {isFa ? "نمایه دانش ترکیبی" : "HYBRID KNOWLEDGE INDEX"}
                   </h2>
                 </div>
               </div>
-              <StatusBadge tone="neutral" className="azark-memory-search-count">
+              <StatusBadge tone="neutral" className="azark-memory-search-count tabular-nums">
                 {isSearching
                   ? isFa
                     ? "در حال جستجو"
@@ -867,7 +874,13 @@ export default function MemoryConsole() {
                     <StatusBadge tone="neutral">
                       <span dir="ltr" className="tabular-nums">{formatMemoryTimestamp(item.updatedAt)}</span>
                     </StatusBadge>
-                    <StatusBadge tone="emerald">
+                    <StatusBadge
+                      tone={
+                        typeof item.similarity === "number" && Number.isFinite(item.similarity)
+                          ? "emerald"
+                          : "neutral"
+                      }
+                    >
                       <span className="tabular-nums">{formatScorePercent(item.similarity)}</span>
                     </StatusBadge>
                   </div>

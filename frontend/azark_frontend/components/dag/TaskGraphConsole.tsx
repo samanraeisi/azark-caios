@@ -83,7 +83,7 @@ const EDGE_COLORS: Record<OperatorGraphEdgeKind, string> = {
 };
 
 const STATUS_LEGEND = [
-  { key: "completed", dot: "bg-emerald-accent", en: "COMPLETED", fa: "تکمیل‌شده" },
+  { key: "completed", dot: "bg-emerald-accent/50 ring-1 ring-emerald-accent/40", en: "COMPLETED", fa: "تکمیل‌شده" },
   { key: "running", dot: "bg-primary", en: "RUNNING", fa: "در حال اجرا" },
   { key: "approval", dot: "bg-amber-accent", en: "APPROVAL", fa: "انتظار تأیید" },
   { key: "failed", dot: "bg-rose-accent", en: "FAILED", fa: "خطا" },
@@ -495,25 +495,31 @@ export default function TaskGraphConsole({
           source: edge.source,
           target: edge.target,
           type: "smoothstep",
+          pathOptions: { borderRadius: 6 },
           label: edge.label.replace(/_/g, " "),
           animated: false,
           zIndex: isActive ? 6 : 4,
           labelStyle: {
-            fill: isActive ? "var(--primary)" : "var(--ink-secondary)",
-            fontSize: 8.5,
-            fontFamily: "var(--font-mono, monospace)",
+            fill: isActive ? "var(--primary)" : "var(--text-secondary)",
+            fontSize: 9.5,
+            fontFamily: 'var(--font-mono, "JetBrains Mono", ui-monospace, monospace)',
             fontWeight: 600,
-            letterSpacing: "0.04em",
+            letterSpacing: "0.03em",
           },
-          labelBgStyle: { fill: "var(--bg-surface)", fillOpacity: 0.94 },
-          labelBgPadding: [4, 2] as [number, number],
+          labelBgStyle: {
+            fill: "var(--bg-surface)",
+            fillOpacity: 0.96,
+            stroke: isActive ? color : "var(--border-subtle)",
+            strokeWidth: isActive ? 0.9 : 0.6,
+          },
+          labelBgPadding: [6, 3] as [number, number],
           labelBgBorderRadius: 3,
           style: {
             stroke: color,
-            strokeWidth: isActive ? 2 : 1.2,
-            opacity: isActive ? 1 : 0.82,
+            strokeWidth: isActive ? 2 : 1.25,
+            opacity: isActive ? 1 : 0.85,
           },
-          markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+          markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
         };
       }) ?? [],
     [graph]
@@ -575,7 +581,7 @@ export default function TaskGraphConsole({
               {graphState}
             </StatusBadge>
           )}
-          <span className="font-mono text-[9px] text-ink-muted tabular-nums">
+          <span className="shrink-0 whitespace-nowrap rounded-sm border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-ink-secondary tabular-nums">
             {graph ? `${graph.nodes.length}N · ${graph.edges.length}E` : "--"}
           </span>
 
@@ -583,6 +589,7 @@ export default function TaskGraphConsole({
             <div className="flex items-center rounded-md border border-border-subtle bg-canvas p-0.5 font-mono text-[9px]">
               <button
                 type="button"
+                aria-pressed={sourceMode === "missions"}
                 onClick={() => {
                   setSourceMode("missions");
                   setShowMissionInspector(false);
@@ -598,6 +605,7 @@ export default function TaskGraphConsole({
               </button>
               <button
                 type="button"
+                aria-pressed={sourceMode === "dag"}
                 disabled={!activeDag}
                 onClick={() => {
                   setSourceMode("dag");
@@ -617,6 +625,7 @@ export default function TaskGraphConsole({
             <div className="flex items-center rounded-md border border-border-subtle bg-canvas p-0.5">
               <button
                 type="button"
+                aria-pressed={direction === "LR"}
                 onClick={() => setDirection("LR")}
                 aria-label="Layout left to right"
                 title="Layout left to right"
@@ -632,6 +641,7 @@ export default function TaskGraphConsole({
               </button>
               <button
                 type="button"
+                aria-pressed={direction === "TB"}
                 onClick={() => setDirection("TB")}
                 aria-label="Layout top to bottom"
                 title="Layout top to bottom"
@@ -682,11 +692,6 @@ export default function TaskGraphConsole({
                   </option>
                 ))}
               </select>
-              {selectedTask && (
-                <StatusBadge tone={taskStateTone(selectedTask.state)} className="text-[9px]">
-                  {selectedTask.state}
-                </StatusBadge>
-              )}
               {selectedTask?.verification?.verified && (
                 <StatusBadge tone="emerald" className="text-[9px]">
                   <CheckCircle2 className="h-3 w-3" />
@@ -696,10 +701,10 @@ export default function TaskGraphConsole({
             </>
           ) : (
             <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10px] text-ink-muted">
-              <Network className="h-3.5 w-3.5 text-primary" />
+              <Network className="h-3.5 w-3.5 shrink-0 text-primary" />
               <span>{isFa ? "طرح DAG فعال" : "ACTIVE DAG PLAN"}</span>
               {activeDag && (
-                <span dir="ltr" className="text-ink-secondary tabular-nums">
+                <span dir="ltr" className="shrink-0 whitespace-nowrap text-ink-secondary tabular-nums">
                   {activeDag.plan_id} · v{activeDag.version}
                 </span>
               )}
@@ -752,10 +757,10 @@ export default function TaskGraphConsole({
             </div>
           ) : flowNodes.length > 0 ? (
             <>
-              <div className="pointer-events-none absolute start-2.5 top-2.5 z-10 flex max-w-[calc(100%-1.25rem)] flex-wrap items-center gap-x-2.5 gap-y-1 rounded-md border border-border-subtle bg-surface/95 px-2 py-1 font-mono text-[9px] text-ink-secondary">
+              <div className="pointer-events-none absolute start-2.5 top-2.5 z-10 flex max-w-[calc(100%-1.25rem)] flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-[9.5px] font-medium text-ink-secondary">
                 {STATUS_LEGEND.map((item) => (
-                  <span key={item.key} className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <span className={cn("h-1.5 w-1.5 rounded-full", item.dot)} />
+                  <span key={item.key} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.dot)} />
                     {isFa ? item.fa : item.en}
                   </span>
                 ))}
@@ -811,7 +816,9 @@ export default function TaskGraphConsole({
                       if (data.status === "FAILED") return "var(--accent-danger)";
                       if (data.status === "PAUSED_FOR_APPROVAL") return "var(--accent-warning)";
                       if (data.status === "RUNNING") return "var(--primary)";
-                      if (data.status === "COMPLETED") return "var(--accent-primary)";
+                      if (data.status === "COMPLETED") {
+                        return "color-mix(in srgb, var(--accent-primary) 52%, var(--bg-surface))";
+                      }
                       return "var(--border-strong)";
                     }}
                   />
@@ -890,11 +897,24 @@ export default function TaskGraphConsole({
                   <StatusBadge tone={taskStateTone(selectedNode.data.status)} className="text-[9px]">
                     {selectedNode.data.status}
                   </StatusBadge>
-                  <span className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-secondary">
+                  <span className="shrink-0 whitespace-nowrap rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-ink-secondary">
                     {selectedNode.data.kind}
                   </span>
+                  {typeof selectedNode.data.meta?.stepIndex === "number" && (
+                    <span className="shrink-0 whitespace-nowrap rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-ink-secondary tabular-nums">
+                      {typeof selectedNode.data.meta?.stepCount === "number"
+                        ? `STEP ${String(selectedNode.data.meta.stepIndex).padStart(2, "0")}/${String(selectedNode.data.meta.stepCount).padStart(2, "0")}`
+                        : `STEP ${String(selectedNode.data.meta.stepIndex).padStart(2, "0")}`}
+                    </span>
+                  )}
+                  {typeof selectedNode.data.meta?.duration === "string" &&
+                    selectedNode.data.meta.duration.length > 0 && (
+                      <span className="shrink-0 whitespace-nowrap rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-ink-secondary tabular-nums">
+                        {selectedNode.data.meta.duration}
+                      </span>
+                    )}
                   {selectedNode.data.riskLevel && (
-                    <StatusBadge tone={String(selectedNode.data.riskLevel).toUpperCase().includes("HIGH") ? "rose" : "amber"} className="text-[9px]">
+                    <StatusBadge tone={String(selectedNode.data.riskLevel).toUpperCase().includes("HIGH") ? "rose" : "amber"} className="shrink-0 whitespace-nowrap text-[9.5px]">
                       {isFa ? "ریسک" : "RISK"} {selectedNode.data.riskLevel}
                     </StatusBadge>
                   )}
@@ -912,7 +932,7 @@ export default function TaskGraphConsole({
                   </div>
                   <pre
                     dir="ltr"
-                    className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-canvas p-2.5 text-[10px] leading-4 text-ink-secondary"
+                    className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border-subtle bg-surface p-2.5 text-[10px] leading-4 text-ink-secondary"
                   >
                     {JSON.stringify(
                       {

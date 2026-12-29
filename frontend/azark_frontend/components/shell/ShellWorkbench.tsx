@@ -117,6 +117,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
   const wsRef = useRef<WebSocket | null>(null);
   const mountedRef = useRef<boolean>(true);
   const autoAttachedRef = useRef<boolean>(false);
+  const resolvedThemeRef = useRef<"dark" | "light">(resolvedTheme);
 
   const activeSession = sessions.find((s) => s.session_id === activeSessionId) || null;
   const connectionStateLabel = isFa
@@ -324,7 +325,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
       lineHeight: 1.35,
       letterSpacing: 0,
       scrollback: 5000,
-      theme: getTerminalTheme(resolvedTheme),
+      theme: getTerminalTheme(resolvedThemeRef.current),
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -378,6 +379,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
   }, [detachSocket, refreshData, scheduleSendResize, sendResize]);
 
   useEffect(() => {
+    resolvedThemeRef.current = resolvedTheme;
     if (!termRef.current) return;
     termRef.current.options.theme = getTerminalTheme(resolvedTheme);
     scheduleSendResize();
@@ -568,7 +570,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
               style={{ unicodeBidi: "isolate" }}
               className={cn(
                 "min-h-0 flex-1 overflow-hidden px-3 pb-3 pt-2 text-left",
-                resolvedTheme === "dark" ? "bg-[#0A0A0C]" : "bg-white"
+                resolvedTheme === "dark" ? "bg-[#0A0A0C]" : "bg-surface"
               )}
               onClick={() => termRef.current?.focus()}
             >
@@ -611,7 +613,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                 <span
                   className={cn(
                     "block truncate font-semibold",
-                    shellMeta?.image_ready ? "text-primary" : "text-amber-300"
+                    shellMeta?.image_ready ? "text-primary" : "text-accent-warning"
                   )}
                   title={shellMeta?.image}
                 >
@@ -803,7 +805,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                 <button
                   type="button"
                   onClick={() => setMcpExpanded((v) => !v)}
-                  className="flex w-full items-center justify-between px-3 py-2.5 text-ink-secondary transition-colors hover:bg-white/[0.03] hover:text-foreground cursor-pointer"
+                  className="flex w-full items-center justify-between px-3 py-2.5 text-ink-secondary transition-colors hover:bg-surface-elevated hover:text-foreground cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5 font-semibold uppercase">
                     <Plug className="h-3 w-3 text-primary" />
@@ -816,7 +818,7 @@ export default function ShellWorkbench({ isVisible = true }: { isVisible?: boole
                     {mcpExpanded ? (
                       <ChevronDown className="h-3.5 w-3.5" />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
                     )}
                   </span>
                 </button>
