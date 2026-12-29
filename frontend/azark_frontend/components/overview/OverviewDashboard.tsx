@@ -620,7 +620,7 @@ export default function OverviewDashboard({
                   ? "چه مأموریتی برای AZARK اجرا شود؟ (مثلاً: وضعیت ریپازیتوری و فایل‌های ریشه را بررسی کن...)"
                   : "What outcome should AZARK achieve? Dispatch a bounded Mission..."
               }
-              dir="auto" className="h-10 w-full rounded-lg border border-border-subtle bg-canvas ps-9 pe-3 font-sans text-sm text-ink-primary placeholder:text-ink-muted focus:border-primary/60 focus:outline-none"
+              dir="auto" className="h-10 w-full rounded-lg border border-border-subtle bg-canvas ps-9 pe-3 font-sans text-sm text-ink-primary placeholder:text-ink-muted focus-visible:border-primary/60 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary"
             />
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -802,8 +802,11 @@ export default function OverviewDashboard({
                     </span>
                   </div>
                 </div>
-                <div dir="ltr" className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5 font-mono text-[10px] text-ink-muted tabular-nums">
-                  <span>{isFa ? "دیسک" : "Disk"} {typeof hw?.disk_percent === "number" ? `${hw.disk_percent}%` : "--"}</span>
+                <div className="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5 font-mono text-[10px] text-ink-muted tabular-nums">
+                  <span>
+                    {isFa ? "دیسک" : "Disk"}{" "}
+                    <span dir="ltr">{typeof hw?.disk_percent === "number" ? `${hw.disk_percent}%` : "--"}</span>
+                  </span>
                   <span
                     className={cn(
                       "truncate",
@@ -1049,10 +1052,7 @@ export default function OverviewDashboard({
                         <p
                           dir="auto"
                           style={{ unicodeBidi: "plaintext" }}
-                          className={cn(
-                            "mt-1.5 font-sans text-xs font-medium text-ink-primary",
-                            isFa ? "text-right" : "text-left"
-                          )}
+                          className="mt-1.5 text-start font-sans text-xs font-medium text-ink-primary"
                         >
                           {mission.instruction}
                         </p>
@@ -1241,7 +1241,7 @@ export default function OverviewDashboard({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border-subtle bg-canvas p-0.5 font-mono text-[11px]">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border-subtle bg-canvas p-0.5 font-mono text-[11px] tabular-nums">
             <button
               type="button"
               onClick={() => setInventoryTab("agents")}
@@ -1357,6 +1357,49 @@ export default function OverviewDashboard({
           </div>
         )}
 
+        {/* Tab 1b: Progressive Disclosure Skill Modules */}
+        {inventoryTab === "skills" && (
+          skills.length > 0 ? (
+            <div className="grid grid-cols-1 gap-3 @lg/workspace:grid-cols-2 @3xl/workspace:grid-cols-3">
+              {skills.map((skill) => (
+                <div
+                  key={skill.name}
+                  className="flex flex-col justify-between rounded-lg border border-border-subtle bg-canvas p-3.5 transition-colors hover:border-cyan-accent/35"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-xs font-semibold text-primary">{skill.name}</div>
+                        <div className="mt-0.5 font-mono text-[10px] text-ink-muted">{skill.source}</div>
+                      </div>
+                      <span className="shrink-0 rounded border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-[9px] text-ink-secondary tabular-nums">
+                        {Number.isFinite(skill.estimated_tokens) ? `${skill.estimated_tokens}t` : "--"}
+                      </span>
+                    </div>
+                    <p dir="auto" className="mt-1.5 line-clamp-2 font-sans text-xs text-ink-secondary">
+                      {skill.description}
+                    </p>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-2 font-mono text-[9px] tabular-nums">
+                    {skill.tiers.map((tier) => (
+                      <span key={tier} className="rounded border border-cyan-accent/35 bg-cyan-accent/10 px-1.5 py-0.5 uppercase text-primary">
+                        {tier}
+                      </span>
+                    ))}
+                    <span className="ms-auto text-ink-muted">
+                      {isFa ? "تریگرها" : "triggers"}: {Number.isFinite(skill.triggers_count) ? skill.triggers_count : "--"}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-border-subtle p-6 text-center font-mono text-xs text-ink-muted">
+              {isFa ? "هیچ ماژول مهارتی گزارش نشده است." : "No skill modules reported."}
+            </div>
+          )
+        )}
+
         {/* Tab 2: Live Sentinel Security Audit Stream — single-line cells, no ugly wrapping */}
         {inventoryTab === "audit" && (
           <div className="space-y-2.5">
@@ -1463,11 +1506,19 @@ export default function OverviewDashboard({
                     </div>
                     <div>
                       <div className="text-ink-muted">{isFa ? "حافظه آزاد" : "RAM FREE"}</div>
-                      <div className="text-ink-primary">{(atlas.ram_available_mib / 1024).toFixed(1)} GB</div>
+                      <div className="text-ink-primary">
+                        {typeof atlas.ram_available_mib === "number" && Number.isFinite(atlas.ram_available_mib)
+                          ? `${(atlas.ram_available_mib / 1024).toFixed(1)} GB`
+                          : "--"}
+                      </div>
                     </div>
                     <div>
                       <div className="text-ink-muted">{isFa ? "ظرفیت پردازنده" : "CPU BUDGET"}</div>
-                      <div className="text-lime-accent">{atlas.recommended_cpu_threads}T</div>
+                      <div className="text-lime-accent">
+                        {typeof atlas.recommended_cpu_threads === "number" && Number.isFinite(atlas.recommended_cpu_threads)
+                          ? `${atlas.recommended_cpu_threads}T`
+                          : "--"}
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -187,10 +187,10 @@ test("Intelligence and Memory navigation is flat, localized, and keeps BottomDoc
   assert.doesNotMatch(dock, /id: "(?:MEMORY|VAULT|ATLAS|OFFLINE_SOURCES|DAG|GRAPH)"/);
 });
 
-test("Code Synapse starts in standby, is not kept alive, and releases graph and WebGL resources", () => {
+test("Code Synapse auto-loads the 3D neural engine, is not kept alive, and releases GPU/VRAM resources", () => {
   const app = read("app/page.tsx");
   const workspace = read("components/graph/CodeSynapseWorkspace.tsx");
-  const sigma = read("components/graph/SigmaGraphCanvas.tsx");
+  const neural3d = read("components/graph/NeuralSynapse3DCanvas.tsx");
   const spotlight = read("components/shell/GlobalSpotlight.tsx");
 
   const synapseBranch = app.indexOf('activeWorkspace === "CODE_SYNAPSE" ? (');
@@ -200,21 +200,25 @@ test("Code Synapse starts in standby, is not kept alive, and releases graph and 
   assert.match(app.slice(synapseBranch, transitionBranch), /<CodeSynapseWorkspace\s*\/>/);
   assert.doesNotMatch(app.slice(synapseBranch, transitionBranch), /KeepAliveTabPane/);
 
-  assert.match(workspace, /useState<EngineState>\("standby"\)/);
-  assert.match(workspace, /Standby · Engine Off · 0 MB graph loaded · 0 WebGL contexts/);
-  assert.match(workspace, /Ignite Neural Graph \(Macro \/ Synapse\)/);
-  assert.match(workspace, /Ignite Full WebGL Network/);
-  assert.match(workspace, /await requestGraph\(\{ mode: "architecture" \}\)/);
+  assert.match(workspace, /useState<WorkspaceMode>\("code3d"\)/);
+  assert.match(workspace, /useState<EngineState>\("loading"\)/);
+  assert.match(workspace, /requestGraph\(\{ mode: "full" \}\)/);
   assert.match(workspace, /new AbortController\(\)/);
   assert.match(workspace, /controller\.abort\(\)/);
-  assert.match(workspace, /dynamic\(\(\) => import\("@\/components\/graph\/SigmaGraphCanvas"\),\s*\{\s*ssr: false/);
+  assert.match(workspace, /dynamic\(\s*\(\) => import\("@\/components\/graph\/NeuralSynapse3DCanvas"\),\s*\{\s*ssr: false/);
+  assert.match(workspace, /Release GPU/);
+  assert.match(workspace, /Fire Forward Pass/);
   assert.match(workspace, /removeEventListener\("azark:ws:live-event"/);
   assert.doesNotMatch(spotlight, /\/api\/codebase\/graph/);
 
-  assert.match(sigma, /renderer\?\.kill\(\)/);
-  assert.match(sigma, /WEBGL_lose_context/);
-  assert.match(sigma, /graph\?\.clear\(\)/);
-  assert.match(sigma, /worker\?\.terminate\(\)/);
+  assert.match(neural3d, /cancelAnimationFrame/);
+  assert.match(neural3d, /disposeObjectTree/);
+  assert.match(neural3d, /EffectComposer/);
+  assert.match(neural3d, /UnrealBloomPass/);
+  assert.match(neural3d, /OrbitControls/);
+  assert.match(neural3d, /renderer\.dispose\(\)/);
+  assert.match(neural3d, /renderer\.forceContextLoss\(\)/);
+  assert.match(neural3d, /WEBGL_lose_context/);
 });
 
 test("Memory recency and validity filters use returned timestamps and promotion records", () => {

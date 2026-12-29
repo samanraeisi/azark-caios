@@ -74,11 +74,11 @@ function renderSyntaxJson(value: unknown): React.ReactNode {
     if (token.startsWith('"')) {
       tokenClass = token.endsWith(":") ? "font-semibold text-foreground" : "text-primary";
     } else if (token === "true" || token === "false") {
-      tokenClass = "font-medium text-[var(--accent-secondary)]";
+      tokenClass = "font-medium text-accent-secondary";
     } else if (token === "null") {
       tokenClass = "italic text-muted-foreground";
     } else {
-      tokenClass = "font-medium text-[var(--chart-2)]";
+      tokenClass = "font-medium text-accent-warning";
     }
     nodes.push(
       <span key={`t-${idx++}`} className={tokenClass}>
@@ -382,7 +382,7 @@ export default function ApprovalInterceptorModal({
             </div>
           )}
 
-          <div>
+          <div className="min-w-0">
             <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-ink-secondary">
               <span className="flex items-center gap-1.5 font-medium">
                 <FileCode className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
@@ -394,7 +394,7 @@ export default function ApprovalInterceptorModal({
             </div>
             <pre
               dir="ltr"
-              className="max-h-48 select-all overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-canvas p-3.5 text-start font-mono text-xs leading-relaxed"
+              className="max-h-48 min-w-0 max-w-full select-all overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-canvas p-3.5 text-start font-mono text-xs leading-relaxed"
             >
               {highlightedArguments}
             </pre>
