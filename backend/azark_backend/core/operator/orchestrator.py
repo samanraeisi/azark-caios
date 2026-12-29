@@ -133,6 +133,7 @@ class RoadMapOperator:
             model_name=self.lite_model,
         )
         self.boost_coordinator = boost_coordinator or BoostExecutionCoordinator()
+        self._in_flight_boost_tasks: set[str] = set()
         self._diagnosis_provider = diagnosis_provider
         self.harness_middleware = harness_middleware or get_default_harness_middleware()
         self.enable_system_one_harness = (
@@ -435,50 +436,59 @@ class RoadMapOperator:
                 "resolve or cancel it before escalating to Operator Boost."
             )
 
-        # Ensure live observation exists if task was interrupted early
-        if record.observation is None:
-            record.observation = await asyncio.to_thread(self._run_observe_stage)
+        if task_id in self._in_flight_boost_tasks:
+            raise ValueError(
+                f"Operator Boost is already running for task '{task_id}'."
+            )
 
-        record.state = OperatorTaskState.DIAGNOSING
-        record.error_message = None
-        await self.journal.save(record)
-
+        self._in_flight_boost_tasks.add(task_id)
         try:
-            boost_report, proposed_plan = await self.boost_coordinator.execute_boost(record)
-            record.engine = "operator_boost_27b"
-            record.boost_report = boost_report
-            validated_plan = self._validate_plan(proposed_plan)
-            record.validated_plan = validated_plan
+            # Ensure live observation exists if task was interrupted early
+            if record.observation is None:
+                record.observation = await asyncio.to_thread(self._run_observe_stage)
+
+            record.state = OperatorTaskState.DIAGNOSING
+            record.error_message = None
+            await self.journal.save(record)
 
             try:
-                from core.communication.ws_manager import ws_manager
+                boost_report, proposed_plan = await self.boost_coordinator.execute_boost(record)
+                record.engine = "operator_boost_27b"
+                record.boost_report = boost_report
+                validated_plan = self._validate_plan(proposed_plan)
+                record.validated_plan = validated_plan
 
-                ws_manager.broadcast_sync(
-                    {
-                        "eventId": str(uuid4()),
-                        "eventType": "operator.task.boost_completed",
-                        "schemaVersion": "1.0",
-                        "occurredAt": boost_report.executed_at.isoformat(),
-                        "source": "operator.boost_coordinator",
-                        "payload": {
-                            "task_id": record.task_id,
-                            "boost_run_id": boost_report.boost_run_id,
-                            "provider_used": boost_report.provider_used,
-                            "confidence_estimate": boost_report.confidence_estimate,
-                            "latency_ms": boost_report.latency_ms,
-                        },
-                    }
-                )
-            except Exception:
-                pass
+                try:
+                    from core.communication.ws_manager import ws_manager
 
-            return await self._dispatch_validated_plan(record, validated_plan)
-        except Exception as exc:
-            logger.error(f"Operator Boost escalation failed for task '{task_id}': {exc}")
-            record.state = OperatorTaskState.FAILED
-            record.error_message = f"Operator Boost failed: {exc}"
-            await self.journal.save(record)
-            return record
+                    ws_manager.broadcast_sync(
+                        {
+                            "eventId": str(uuid4()),
+                            "eventType": "operator.task.boost_completed",
+                            "schemaVersion": "1.0",
+                            "occurredAt": boost_report.executed_at.isoformat(),
+                            "source": "operator.boost_coordinator",
+                            "payload": {
+                                "task_id": record.task_id,
+                                "boost_run_id": boost_report.boost_run_id,
+                                "provider_used": boost_report.provider_used,
+                                "confidence_estimate": boost_report.confidence_estimate,
+                                "latency_ms": boost_report.latency_ms,
+                            },
+                        }
+                    )
+                except Exception:
+                    pass
+
+                return await self._dispatch_validated_plan(record, validated_plan)
+            except Exception as exc:
+                logger.error(f"Operator Boost escalation failed for task '{task_id}': {exc}")
+                record.state = OperatorTaskState.FAILED
+                record.error_message = f"Operator Boost failed: {exc}"
+                await self.journal.save(record)
+                return record
+        finally:
+            self._in_flight_boost_tasks.discard(task_id)
 
     def _run_observe_stage(self) -> ObservationSnapshot:
         """Executes read-only observation tools concurrently without requiring elevated grants."""

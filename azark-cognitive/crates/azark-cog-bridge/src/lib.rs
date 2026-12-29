@@ -49,11 +49,19 @@ pub const PROTOCOL_VERSION: &str = "azark.cognitive.v1";
 pub struct CognitiveEngineGrpc {
     runtime: Arc<CognitiveRuntime>,
     store: Arc<SnapshotStore>,
+    /// Serializes all version-advancing / snapshot-mutating RPC critical sections.
+    /// Read-only paths (`health_check`, `execute_wave`, `query_memory_prior`,
+    /// `dry_run=true` consolidation) never acquire this lock.
+    write_mutex: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl CognitiveEngineGrpc {
     pub fn new(runtime: Arc<CognitiveRuntime>, store: Arc<SnapshotStore>) -> Self {
-        Self { runtime, store }
+        Self {
+            runtime,
+            store,
+            write_mutex: Arc::new(tokio::sync::Mutex::new(())),
+        }
     }
 
     pub fn into_server(self) -> CognitiveEngineServiceServer<Self> {
@@ -156,6 +164,7 @@ impl CognitiveEngineService for CognitiveEngineGrpc {
         let runtime = Arc::clone(&self.runtime);
         let store = Arc::clone(&self.store);
         let reason = format!("verified_outcome:{}", receipt.receipt_id);
+        let _write_guard = self.write_mutex.lock().await;
 
         let (applied_updates, new_graph_version, new_state_digest) =
             tokio::task::spawn_blocking(move || -> Result<_, Box<Status>> {
@@ -273,6 +282,7 @@ impl CognitiveEngineService for CognitiveEngineGrpc {
         request: Request<CreateSnapshotRequest>,
     ) -> Result<Response<CreateSnapshotResponse>, Status> {
         let req = request.into_inner();
+        let _write_guard = self.write_mutex.lock().await;
         let graph = self.runtime.shared_graph().load_full();
         let snapshot_id = SnapshotStore::generate_snapshot_id(graph.version(), &req.snapshot_label);
         let store = Arc::clone(&self.store);
@@ -306,6 +316,7 @@ impl CognitiveEngineService for CognitiveEngineGrpc {
         let shared = runtime.shared_graph().clone();
         let snapshot_id = req.snapshot_id;
         let reason = req.reason;
+        let _write_guard = self.write_mutex.lock().await;
 
         let metadata = tokio::task::spawn_blocking(move || -> Result<_, Box<Status>> {
             let meta = if let Some(ver_str) = snapshot_id.strip_prefix("version:") {
@@ -369,6 +380,13 @@ impl CognitiveEngineService for CognitiveEngineGrpc {
 
         let runtime = Arc::clone(&self.runtime);
         let store = Arc::clone(&self.store);
+        // Only mutating consolidation runs acquire the write/commit mutex; dry_run=true
+        // remains lock-free over an immutable Arc snapshot.
+        let _write_guard = if !config.dry_run && !config.policy_clearance_id.is_empty() {
+            Some(self.write_mutex.lock().await)
+        } else {
+            None
+        };
 
         let response = tokio::task::spawn_blocking(move || -> Result<_, Box<Status>> {
             // 1. Tamper-checked full provenance ledger replay (fail closed immediately on tamper).
@@ -1674,6 +1692,145 @@ mod tests {
         assert!(rb_v4.rolled_back);
         assert_eq!(rb_v4.restored_graph_version, 4);
         assert_eq!(shared.load().compute_canonical_digest(), v4_digest);
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn concurrent_commits_and_consolidation_preserve_monotonic_versions_and_ledger() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("cog_concurrent.redb");
+        let store = Arc::new(SnapshotStore::open(&db_path).expect("open store"));
+        let graph =
+            azark_cog_graph::build_routing_plastic_graph(12, 36, 16, 2026).expect("routing graph");
+        let shared = SharedGraph::new(graph);
+        let runtime =
+            Arc::new(CognitiveRuntime::new(shared.clone(), RuntimeConfig::default()).expect("rt"));
+        let svc = CognitiveEngineGrpc::new(runtime, Arc::clone(&store));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let incoming = TcpListenerStream::new(listener);
+        let handle = tokio::spawn(async move {
+            let _ = Server::builder()
+                .add_service(svc.into_server())
+                .serve_with_incoming(incoming)
+                .await;
+        });
+
+        let endpoint = format!("http://{addr}");
+        let mut seed_client = CognitiveEngineServiceClient::connect(endpoint.clone())
+            .await
+            .expect("seed connect");
+
+        // Pre-seed 4 sessions with non-zero eligibility traces.
+        for i in 0..4u8 {
+            let _ = seed_client
+                .execute_wave(ExecuteWaveRequest {
+                    session_id: vec![0x90 + i; 16],
+                    trace_id: format!("conc-seed-{i}"),
+                    entry_node_id: 0,
+                    input_payload_json: br#"{"input_vector":[0.5,0.4,0.3,0.2]}"#.to_vec(),
+                    resource_budget: Some(proto::ResourceBudget {
+                        max_wall_time_ms: 500,
+                        max_wave_steps: 4,
+                        max_active_nodes: 12,
+                        max_tokens: 0,
+                        max_memory_mib: 64,
+                    }),
+                    advisory_priors: vec![],
+                })
+                .await
+                .expect("seed wave");
+        }
+
+        // Fire 4 concurrent verified outcome commits + 2 concurrent apply consolidations.
+        let mut tasks = Vec::new();
+        for i in 0..4u8 {
+            let ep = endpoint.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut c = CognitiveEngineServiceClient::connect(ep)
+                    .await
+                    .expect("connect commit");
+                let resp = c
+                    .commit_verified_outcome(CommitVerifiedOutcomeRequest {
+                        receipt: Some(proto::VerifiedOutcomeReceipt {
+                            receipt_id: format!("conc-rcpt-{i}"),
+                            session_id: vec![0x90 + i; 16],
+                            trace_id: format!("conc-seed-{i}"),
+                            reward_signal: 0.9,
+                            verifier_id: "conc-verifier".into(),
+                            evidence_sha256: vec![0x40 + i; 32],
+                            policy_clearance_id: "clr-conc".into(),
+                            verified_at_unix_ms: 1_766_869_000_000 + i as u64,
+                        }),
+                        proposed_updates: vec![],
+                    })
+                    .await
+                    .expect("commit ok")
+                    .into_inner();
+                assert!(resp.accepted);
+                ("commit", resp.new_graph_version)
+            }));
+        }
+        for i in 0..2u8 {
+            let ep = endpoint.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut c = CognitiveEngineServiceClient::connect(ep)
+                    .await
+                    .expect("connect cons");
+                let resp = c
+                    .run_consolidation(ConsolidationRequest {
+                        dry_run: Some(false),
+                        min_verified_receipts: Some(1),
+                        decay_factor: Some(0.05),
+                        prune_epsilon: Some(0.05),
+                        max_allowed_regression: 0.0,
+                        policy_clearance_id: "clr-conc-apply".into(),
+                        reason: format!("conc-cons-{i}"),
+                        force_reject_for_test: false,
+                    })
+                    .await
+                    .expect("cons ok")
+                    .into_inner();
+                if resp.applied {
+                    ("cons_applied", resp.version_after)
+                } else {
+                    assert_eq!(
+                        resp.status,
+                        ProtoConsolidationStatus::SkippedInsufficientData as i32
+                    );
+                    ("cons_skipped", resp.version_after)
+                }
+            }));
+        }
+
+        let mut applied_versions = Vec::new();
+        let mut applied_cons = 0usize;
+        for t in tasks {
+            let (kind, ver) = t.await.expect("task join");
+            if kind == "commit" || kind == "cons_applied" {
+                applied_versions.push(ver);
+            }
+            if kind == "cons_applied" {
+                applied_cons += 1;
+            }
+        }
+
+        // Every applied transition gets a unique contiguous version starting at 2.
+        applied_versions.sort_unstable();
+        let expected_final = 1 + applied_versions.len() as u64;
+        let expected_versions: Vec<u64> = (2..=expected_final).collect();
+        assert_eq!(applied_versions, expected_versions);
+        assert_eq!(shared.current_version(), expected_final);
+
+        // Tamper-checked contiguous replay of the full interleaved ledger succeeds.
+        let replayed = store
+            .verify_and_replay_provenance_ledger()
+            .expect("contiguous ledger intact");
+        assert_eq!(replayed.verified_receipt_count, 4);
+        assert_eq!(replayed.consolidation_receipts.len(), applied_cons);
+        assert_eq!(4 + applied_cons, applied_versions.len());
 
         handle.abort();
     }

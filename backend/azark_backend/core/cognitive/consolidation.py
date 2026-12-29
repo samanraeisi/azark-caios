@@ -197,6 +197,16 @@ class CognitiveConsolidationRunner:
         self._lock = threading.Lock()
         self._last_report: ConsolidationRunReport | None = None
         self._runs_total = 0
+        self._background_tasks: set[asyncio.Task[Any]] = set()
+
+    def set_event_bus(self, event_bus: Any) -> None:
+        """Attach or clear the Canonical EventBus used for consolidation telemetry."""
+        with self._lock:
+            self._event_bus = event_bus
+
+    def _get_event_bus(self) -> Any:
+        with self._lock:
+            return self._event_bus
 
     def _resolve_client(self, override: CogdClient | None = None) -> CogdClient:
         if override is not None:
@@ -235,8 +245,34 @@ class CognitiveConsolidationRunner:
             logger.warning("Failed to construct %s event: %s", CONSOLIDATION_EVENT_TYPE, exc)
             return None
 
+    def _on_background_task_done(self, task: asyncio.Task[Any]) -> None:
+        with self._lock:
+            self._background_tasks.discard(task)
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except Exception:  # noqa: BLE001 - best-effort cleanup
+            return
+        if exc is not None:
+            logger.warning(
+                "EventBus background publish task failed for %s (non-fatal): %s",
+                CONSOLIDATION_EVENT_TYPE,
+                exc,
+            )
+
+    async def _await_publish_safely(self, awaitable: Any) -> None:
+        try:
+            await awaitable
+        except Exception as exc:  # noqa: BLE001 - telemetry emission must never fail consolidation
+            logger.warning(
+                "EventBus publish failed for %s (non-fatal): %s",
+                CONSOLIDATION_EVENT_TYPE,
+                exc,
+            )
+
     async def _publish_event_async(self, report: ConsolidationRunReport, event_bus: Any = None) -> None:
-        bus = self._event_bus if event_bus is None else event_bus
+        bus = self._get_event_bus() if event_bus is None else event_bus
         if bus is None or not hasattr(bus, "publish"):
             return
         event = self._build_event(report)
@@ -254,7 +290,7 @@ class CognitiveConsolidationRunner:
             )
 
     def _emit_event_sync_best_effort(self, report: ConsolidationRunReport) -> None:
-        bus = self._event_bus
+        bus = self._get_event_bus()
         if bus is None or not hasattr(bus, "publish"):
             return
         event = self._build_event(report)
@@ -266,9 +302,12 @@ class CognitiveConsolidationRunner:
                 try:
                     loop = asyncio.get_running_loop()
                 except RuntimeError:
-                    asyncio.run(res)
+                    asyncio.run(self._await_publish_safely(res))
                 else:
-                    loop.create_task(res)
+                    task = loop.create_task(self._await_publish_safely(res))
+                    with self._lock:
+                        self._background_tasks.add(task)
+                    task.add_done_callback(self._on_background_task_done)
         except Exception as exc:  # noqa: BLE001 - telemetry emission must never fail consolidation
             logger.warning(
                 "EventBus publish failed for %s (non-fatal): %s",
@@ -297,10 +336,24 @@ class CognitiveConsolidationRunner:
             raise CogdValidationError("dry_run must be a boolean")
         if not isinstance(confirm, bool):
             raise CogdValidationError("confirm must be a boolean")
-        if not isinstance(policy_clearance_id, str):
-            raise CogdValidationError("policy_clearance_id must be a string")
+        if not isinstance(force_reject_for_test, bool):
+            raise CogdValidationError("force_reject_for_test must be a boolean")
         if not isinstance(reason, str):
             raise CogdValidationError("reason must be a string")
+        if not isinstance(policy_clearance_id, str):
+            report = self._record_report(
+                _denied_report(
+                    dry_run=dry_run,
+                    confirm=confirm,
+                    policy_clearance_id="",
+                    reason=reason,
+                    rejection_reason="policy_clearance_id must be a string",
+                    source=source,
+                )
+            )
+            if emit_event:
+                self._emit_event_sync_best_effort(report)
+            return report
 
         clearance = policy_clearance_id.strip()
 
@@ -385,6 +438,24 @@ class CognitiveConsolidationRunner:
             return report
 
         latency_ms = (time.perf_counter() - t0) * 1000.0
+        if force_reject_for_test and res.applied:
+            logger.error(
+                "force_reject_for_test invariant violated by daemon response; denying fail-closed"
+            )
+            report = self._record_report(
+                _denied_report(
+                    dry_run=dry_run,
+                    confirm=confirm,
+                    policy_clearance_id=clearance,
+                    reason=reason,
+                    rejection_reason="force_reject_for_test cannot produce applied=True",
+                    source=source,
+                )
+            )
+            if emit_event:
+                self._emit_event_sync_best_effort(report)
+            return report
+
         report = self._record_report(
             ConsolidationRunReport(
                 status=res.status,
@@ -468,6 +539,20 @@ class CognitiveConsolidationRunner:
     ) -> ConsolidationRunReport:
         """Nightly Evolution / Sleep-Gate hook defaulting strictly to ``dry_run=True``."""
         reason = f"nightly_evolution:{cycle_id.strip()}" if cycle_id.strip() else "nightly_evolution"
+        if not isinstance(policy_clearance_id, str):
+            report = self._record_report(
+                _denied_report(
+                    dry_run=dry_run,
+                    confirm=confirm,
+                    policy_clearance_id="",
+                    reason=reason,
+                    rejection_reason="policy_clearance_id must be a string",
+                    source="nightly_evolution",
+                )
+            )
+            self._emit_event_sync_best_effort(report)
+            return report
+        clearance = policy_clearance_id.strip()
 
         gate_allowed: bool | None = sleep_gate_allowed
         gate_reasons: list[str] = []
@@ -484,7 +569,7 @@ class CognitiveConsolidationRunner:
                 _denied_report(
                     dry_run=dry_run,
                     confirm=confirm,
-                    policy_clearance_id=policy_clearance_id.strip(),
+                    policy_clearance_id=clearance,
                     reason=reason,
                     rejection_reason=detail,
                     source="nightly_evolution",
@@ -498,7 +583,7 @@ class CognitiveConsolidationRunner:
                 _denied_report(
                     dry_run=False,
                     confirm=confirm,
-                    policy_clearance_id=policy_clearance_id.strip(),
+                    policy_clearance_id=clearance,
                     reason=reason,
                     rejection_reason="sleep_gate approval is required when dry_run=False",
                     source="nightly_evolution",
@@ -514,7 +599,7 @@ class CognitiveConsolidationRunner:
             decay_factor=decay_factor,
             prune_epsilon=prune_epsilon,
             max_allowed_regression=max_allowed_regression,
-            policy_clearance_id=policy_clearance_id,
+            policy_clearance_id=clearance,
             reason=reason,
             source="nightly_evolution",
         )
@@ -522,6 +607,19 @@ class CognitiveConsolidationRunner:
 
 _RUNNER_LOCK = threading.Lock()
 _DEFAULT_RUNNER: CognitiveConsolidationRunner | None = None
+_DEFAULT_EVENT_BUS: Any = None
+
+
+def configure_consolidation_event_bus(event_bus: Any) -> CognitiveConsolidationRunner:
+    """Attach or clear the Canonical EventBus on the shared consolidation runner."""
+    global _DEFAULT_EVENT_BUS, _DEFAULT_RUNNER
+    with _RUNNER_LOCK:
+        _DEFAULT_EVENT_BUS = event_bus
+        if _DEFAULT_RUNNER is None:
+            _DEFAULT_RUNNER = CognitiveConsolidationRunner(event_bus=event_bus)
+        else:
+            _DEFAULT_RUNNER.set_event_bus(event_bus)
+        return _DEFAULT_RUNNER
 
 
 def get_consolidation_runner(
@@ -541,15 +639,19 @@ def get_consolidation_runner(
         )
     with _RUNNER_LOCK:
         if _DEFAULT_RUNNER is None:
-            _DEFAULT_RUNNER = CognitiveConsolidationRunner(timeout_s=timeout_s)
+            _DEFAULT_RUNNER = CognitiveConsolidationRunner(
+                event_bus=_DEFAULT_EVENT_BUS,
+                timeout_s=timeout_s,
+            )
         return _DEFAULT_RUNNER
 
 
 def reset_consolidation_runner() -> None:
-    """Reset the cached default ``CognitiveConsolidationRunner`` singleton."""
-    global _DEFAULT_RUNNER
+    """Reset the cached default ``CognitiveConsolidationRunner`` singleton and event bus."""
+    global _DEFAULT_RUNNER, _DEFAULT_EVENT_BUS
     with _RUNNER_LOCK:
         _DEFAULT_RUNNER = None
+        _DEFAULT_EVENT_BUS = None
 
 
 __all__ = [
@@ -559,6 +661,7 @@ __all__ = [
     "DEFAULT_DRY_RUN",
     "CognitiveConsolidationRunner",
     "ConsolidationRunReport",
+    "configure_consolidation_event_bus",
     "get_consolidation_runner",
     "reset_consolidation_runner",
 ]

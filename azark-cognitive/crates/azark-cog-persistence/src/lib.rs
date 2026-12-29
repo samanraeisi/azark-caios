@@ -486,6 +486,11 @@ impl SnapshotStore {
                 actual: receipt.version_after,
             });
         }
+        receipt.validate().map_err(|e| {
+            PersistenceError::ChainIntegrityViolation(format!(
+                "invalid consolidation receipt v{version}: {e}"
+            ))
+        })?;
         Ok(receipt)
     }
 
@@ -514,6 +519,11 @@ impl SnapshotStore {
                     actual: receipt.version_after,
                 });
             }
+            receipt.validate().map_err(|e| {
+                PersistenceError::ChainIntegrityViolation(format!(
+                    "invalid consolidation receipt v{version}: {e}"
+                ))
+            })?;
             out.push(receipt);
         }
         out.sort_by_key(|r| r.version_after);
@@ -628,8 +638,24 @@ impl SnapshotStore {
                     r.provenance_chain_head,
                 ),
             };
+            if prev_ver.saturating_add(1) != ver {
+                return Err(PersistenceError::ChainIntegrityViolation(format!(
+                    "non-unit version step in ledger: v{prev_ver} -> v{ver}"
+                )));
+            }
+            if chain_head.as_bytes() == &[0u8; 32] {
+                return Err(PersistenceError::ChainIntegrityViolation(format!(
+                    "zero provenance_chain_head at v{ver}"
+                )));
+            }
             if let Some((last_ver, last_digest)) = last_state {
-                if prev_ver == last_ver && prev_digest != last_digest {
+                let expected_ver = last_ver.saturating_add(1);
+                if ver != expected_ver || prev_ver != last_ver {
+                    return Err(PersistenceError::ChainIntegrityViolation(format!(
+                        "missing or discontinuous ledger version after v{last_ver}: found v{prev_ver} -> v{ver} (expected v{expected_ver})"
+                    )));
+                }
+                if prev_digest != last_digest {
                     return Err(PersistenceError::ChainIntegrityViolation(format!(
                         "state digest break between v{last_ver} and v{ver}"
                     )));
@@ -1633,6 +1659,144 @@ mod tests {
         assert!(matches!(
             reopened.verify_and_replay_provenance_ledger(),
             Err(PersistenceError::MissingChecksum(_))
+        ));
+    }
+
+    #[test]
+    fn replay_rejects_deleted_intermediate_row_from_both_tables() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("gap.redb");
+        let store = SnapshotStore::open(&db_path).expect("open store");
+        let g0 = azark_cog_graph::build_routing_plastic_graph(8, 24, 16, 99).expect("g0");
+        let engine = SynapseEngine::new(PlasticityConfig::default()).expect("engine");
+
+        let mut curr = g0;
+        let mut traces = vec![0.0_f32; curr.num_synapses()];
+        for step in 0..3u8 {
+            accumulate_eligibility_traces(
+                &curr,
+                0.85,
+                &vec![0.8; curr.num_nodes()],
+                &vec![0.75; curr.num_nodes()],
+                &mut traces,
+                None,
+            )
+            .expect("traces");
+            let receipt = VerifiedOutcomeReceipt {
+                receipt_id: format!("gap-rcpt-{step}"),
+                session_id: SessionId::new([0x51; 16]),
+                trace_id: format!("gap-trace-{step}"),
+                reward_signal: 0.75,
+                verifier_id: "pytest".into(),
+                evidence_sha256: Digest256::new([0x30 + step; 32]),
+                policy_clearance_id: "clr-gap".into(),
+                verified_at_unix_ms: 1_766_868_400_000 + step as u64,
+            };
+            let out = engine
+                .commit_verified_outcome(
+                    &curr,
+                    &receipt,
+                    &traces,
+                    &vec![0.75; curr.num_nodes()],
+                    None,
+                )
+                .expect("commit");
+            store
+                .commit_plastic_transition(
+                    &curr,
+                    &out.next_graph,
+                    &receipt,
+                    &out.applied_updates,
+                    "seed",
+                )
+                .expect("persist");
+            curr = out.next_graph;
+        }
+        assert_eq!(curr.version(), 4);
+        assert!(store.verify_and_replay_provenance_ledger().is_ok());
+        drop(store);
+
+        // Delete BOTH provenance row AND checksum row for intermediate version 3.
+        {
+            let raw_db = Database::create(&db_path).expect("raw db");
+            let write_txn = raw_db.begin_write().expect("write");
+            {
+                let mut ledger = write_txn
+                    .open_table(PROVENANCE_LEDGER_TABLE)
+                    .expect("ledger");
+                let mut cs = write_txn.open_table(PROVENANCE_CHECKSUM_TABLE).expect("cs");
+                assert!(ledger.remove(3).expect("remove ledger v3").is_some());
+                assert!(cs.remove(3).expect("remove cs v3").is_some());
+            }
+            write_txn.commit().expect("commit gap");
+        }
+
+        let reopened = SnapshotStore::open(&db_path).expect("reopen");
+        let err = reopened
+            .verify_and_replay_provenance_ledger()
+            .expect_err("deleted intermediate row must fail closed");
+        assert!(matches!(err, PersistenceError::ChainIntegrityViolation(_)));
+    }
+
+    #[test]
+    fn consolidation_receipt_read_revalidates_checksummed_payload() {
+        use azark_cog_types::ConsolidationStatus;
+
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("invalid_cons.redb");
+        let store = SnapshotStore::open(&db_path).expect("open store");
+        drop(store);
+
+        // Craft a semantically invalid Applied ConsolidationReceipt (empty policy_clearance_id)
+        // with a VALID matching BLAKE3 checksum.
+        let bad_receipt = ConsolidationReceipt {
+            receipt_id: "bad-cons-v5".into(),
+            version_before: 4,
+            version_after: 5,
+            policy_clearance_id: String::new(),
+            reason: "forged-empty-clearance".into(),
+            status: ConsolidationStatus::Applied,
+            receipts_analyzed: 3,
+            pruned_edges: 0,
+            stabilized_edges: 0,
+            baseline_score: 0.5,
+            candidate_score: 0.5,
+            regression_delta: 0.0,
+            structural_invariants_ok: true,
+            rollback_verified: false,
+            pre_state_digest: Digest256::new([0x11; 32]),
+            post_state_digest: Digest256::new([0x22; 32]),
+            provenance_chain_head: Digest256::new([0x33; 32]),
+            consolidated_at_unix_ms: 1_766_868_500_000,
+        };
+        let payload = serde_json::to_vec(&bad_receipt).expect("serialize");
+        let valid_cs = SnapshotStore::compute_blake3_digest(&payload);
+
+        {
+            let raw_db = Database::create(&db_path).expect("raw db");
+            let write_txn = raw_db.begin_write().expect("write");
+            {
+                let mut tbl = write_txn
+                    .open_table(CONSOLIDATION_LEDGER_TABLE)
+                    .expect("cons tbl");
+                let mut cs = write_txn
+                    .open_table(CONSOLIDATION_CHECKSUM_TABLE)
+                    .expect("cons cs");
+                tbl.insert(5, payload.as_slice()).expect("insert");
+                cs.insert(5, valid_cs.as_bytes().as_slice())
+                    .expect("insert cs");
+            }
+            write_txn.commit().expect("commit");
+        }
+
+        let reopened = SnapshotStore::open(&db_path).expect("reopen");
+        assert!(matches!(
+            reopened.load_consolidation_receipt(5),
+            Err(PersistenceError::ChainIntegrityViolation(_))
+        ));
+        assert!(matches!(
+            reopened.list_consolidation_receipts(),
+            Err(PersistenceError::ChainIntegrityViolation(_))
         ));
     }
 }

@@ -24,8 +24,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use consolidation::{
-    build_consolidation_candidate, evaluate_replay_gate_for_graphs, ConsolidationCandidate,
-    ConsolidationConfig, ConsolidationReport, ProvenanceSignal, ReplayGateEvaluation,
+    build_consolidation_candidate, compute_prune_floor, evaluate_replay_gate_for_graphs,
+    ConsolidationCandidate, ConsolidationConfig, ConsolidationReport, ProvenanceSignal,
+    ReplayGateEvaluation,
 };
 pub use plasticity::{
     accumulate_eligibility_traces, activation_phi, assert_synapse_capability_free,

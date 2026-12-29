@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import sys
@@ -25,6 +26,8 @@ from core.cognitive import (
     CogdUnavailableError,
     CogdValidationError,
     CognitiveConsolidationRunner,
+    configure_consolidation_event_bus,
+    get_consolidation_runner,
     reset_cogd_client,
     reset_consolidation_runner,
 )
@@ -452,3 +455,145 @@ def test_ci_workflow_wires_p5_consolidation_suite() -> None:
         if step.get("name") == "Run offline backend and voice tests"
     )
     assert "backend/azark_backend/tests/core/test_p5_cognitive_consolidation.py" in run_step["run"]
+
+
+def test_configure_consolidation_event_bus_publishes_and_clears(
+    offline_cogd_env,
+    configured_auth,
+) -> None:
+    bus = _RecordingEventBus()
+    runner = configure_consolidation_event_bus(bus)
+    assert get_consolidation_runner() is runner
+
+    client = _make_app_client()
+    admin_headers = {"X-AZARK-API-KEY": ADMIN_KEY}
+    resp = client.post("/api/v1/cognitive/consolidate", headers=admin_headers, json={})
+    assert resp.status_code == 503
+    assert len(bus.events) == 1
+    assert bus.events[0].type == CONSOLIDATION_EVENT_TYPE
+    assert bus.events[0].data["status"] == CONSOLIDATION_STATUS_OFFLINE
+
+    configure_consolidation_event_bus(None)
+    resp2 = client.post("/api/v1/cognitive/consolidate", headers=admin_headers, json={})
+    assert resp2.status_code == 503
+    assert len(bus.events) == 1
+
+
+@pytest.mark.asyncio
+async def test_emit_event_sync_retains_and_cleans_background_tasks() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    published: list[Any] = []
+
+    class _ControlledEventBus:
+        def __init__(self, should_raise: bool = False) -> None:
+            self.should_raise = should_raise
+
+        async def publish(self, event: Any) -> None:
+            started.set()
+            await release.wait()
+            if self.should_raise:
+                raise RuntimeError("simulated event bus failure")
+            published.append(event)
+
+    # 1. Normal completion: task retained while running, discarded after done.
+    runner = CognitiveConsolidationRunner(
+        client=_RecordingConsolidationClient(),  # type: ignore[arg-type]
+        event_bus=_ControlledEventBus(should_raise=False),
+    )
+    report = runner.run()
+    assert report.status == CONSOLIDATION_STATUS_DRY_RUN_PASS
+    assert len(runner._background_tasks) == 1
+    task = next(iter(runner._background_tasks))
+    await started.wait()
+    assert task in runner._background_tasks
+    release.set()
+    await task
+    await asyncio.sleep(0)
+    assert len(runner._background_tasks) == 0
+    assert len(published) == 1
+
+    # 2. Exception in publish coroutine: retained then cleaned with no unretrieved exception.
+    started.clear()
+    release.clear()
+    failing_runner = CognitiveConsolidationRunner(
+        client=_RecordingConsolidationClient(),  # type: ignore[arg-type]
+        event_bus=_ControlledEventBus(should_raise=True),
+    )
+    failing_runner.run()
+    assert len(failing_runner._background_tasks) == 1
+    failing_task = next(iter(failing_runner._background_tasks))
+    await started.wait()
+    release.set()
+    await failing_task
+    await asyncio.sleep(0)
+    assert len(failing_runner._background_tasks) == 0
+    assert failing_task.done()
+    assert failing_task.exception() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_clearance", [123, ["id"], {}])
+async def test_non_string_policy_clearance_id_fails_closed_without_attribute_error(
+    bad_clearance: Any,
+) -> None:
+    client = _RecordingConsolidationClient()
+    runner = CognitiveConsolidationRunner(client=client)  # type: ignore[arg-type]
+
+    r_sync = runner.run(dry_run=False, confirm=True, policy_clearance_id=bad_clearance)
+    assert r_sync.status == CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED
+    assert r_sync.applied is False
+    assert "string" in r_sync.rejection_reason
+
+    r_async = await runner.run_async(dry_run=False, confirm=True, policy_clearance_id=bad_clearance)
+    assert r_async.status == CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED
+    assert r_async.applied is False
+    assert "string" in r_async.rejection_reason
+
+    r_nightly = runner.run_for_nightly_cycle(
+        cycle_id="nightly-bad-type",
+        sleep_gate=_StaticSleepGate(True),
+        dry_run=False,
+        confirm=True,
+        policy_clearance_id=bad_clearance,
+    )
+    assert r_nightly.status == CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED
+    assert r_nightly.applied is False
+    assert "string" in r_nightly.rejection_reason
+    assert len(client.calls) == 0
+
+
+def test_force_reject_for_test_never_produces_applied_true() -> None:
+    class _MisbehavingApplyClient:
+        def run_consolidation(self, **kwargs: Any) -> CogdConsolidationResult:
+            return CogdConsolidationResult(
+                status=CONSOLIDATION_STATUS_APPLIED,
+                applied=True,
+                dry_run=False,
+                version_before=4,
+                version_after=5,
+                receipts_analyzed=3,
+                pruned_edges=0,
+                stabilized_edges=1,
+                baseline_score=0.5,
+                candidate_score=0.6,
+                regression_delta=0.0,
+                structural_invariants_ok=True,
+                rollback_verified=False,
+                rejection_reason="",
+                pre_state_digest_hex="aa" * 32,
+                post_state_digest_hex="bb" * 32,
+                receipt=None,
+            )
+
+    runner = CognitiveConsolidationRunner(client=_MisbehavingApplyClient())  # type: ignore[arg-type]
+    report = runner.run(
+        dry_run=False,
+        confirm=True,
+        policy_clearance_id="clearance-valid-001",
+        force_reject_for_test=True,
+        reason="verify-monotonic-force-reject",
+    )
+    assert report.applied is False
+    assert report.status == CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED
+    assert "force_reject_for_test" in report.rejection_reason

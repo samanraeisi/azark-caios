@@ -210,3 +210,79 @@ async def test_boost_fails_closed_when_gpu_lease_already_held(tmp_path: Path):
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_boost_same_task_rejected_without_clobbering_state(tmp_path: Path):
+    import asyncio
+
+    lock_path = tmp_path / "inflight_boost.lock"
+    governor = ResourceGovernor(lock_file_path=str(lock_path))
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_boost(_handoff):
+        started.set()
+        await release.wait()
+        return {
+            "analysis_summary": "Slow 27B run finished cleanly.",
+            "findings": [],
+            "supporting_evidence": [],
+            "uncertainties": [],
+            "recommendations": [],
+            "confidence_estimate": 0.9,
+            "proposed_steps": [],
+        }
+
+    coordinator = BoostExecutionCoordinator(
+        resource_governor=governor,
+        boost_provider=_slow_boost,
+        evict_vram_before_boost=False,
+    )
+    sec_reg = TrustedExecutionRegistry()
+    gate = PolicyGate(registry=sec_reg, store=PendingApprovalStore())
+    journal = OperatorTaskJournal()
+    tool_reg = ToolRegistry()
+    tool_reg.register(GitStatusInspectTool())
+    tool_reg.register(WorkspaceListTool(workspace_root=tmp_path))
+
+    mock_rag = AsyncMock()
+    mock_rag.answer_query = AsyncMock(
+        return_value={
+            "query": "q",
+            "answer": "ok",
+            "retrieval_status": "none",
+            "model_used": "qwen2.5-coder:3b",
+            "sources": [],
+        }
+    )
+
+    operator = RoadMapOperator(
+        tool_registry=tool_reg,
+        policy_gate=gate,
+        journal=journal,
+        rag_pipeline=mock_rag,
+        boost_coordinator=coordinator,
+    )
+    task = await operator.submit_task(instruction="Inspect repository")
+
+    first = asyncio.create_task(operator.escalate_to_boost(task.task_id))
+    await started.wait()
+
+    # Duplicate retry (e.g., after BFF timeout) must fail closed with ValueError (HTTP 409)
+    # without clobbering the active task's state to FAILED.
+    with pytest.raises(ValueError, match="already running"):
+        await operator.escalate_to_boost(task.task_id)
+
+    current = await journal.get_task(task.task_id)
+    assert current is not None
+    assert current.state == OperatorTaskState.DIAGNOSING
+
+    release.set()
+    completed = await first
+    assert completed.state == OperatorTaskState.COMPLETED
+    assert completed.boost_report is not None
+    assert completed.boost_report.analysis_summary == "Slow 27B run finished cleanly."
+    assert governor.is_gpu_lease_active() is False
+    # After completion, task_id is released from the in-flight guard.
+    assert task.task_id not in operator._in_flight_boost_tasks
