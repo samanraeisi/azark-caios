@@ -65,6 +65,7 @@ from .consolidation import (
     DEFAULT_DRY_RUN,
     CognitiveConsolidationRunner,
     ConsolidationRunReport,
+    configure_consolidation_event_bus,
     get_consolidation_runner,
     reset_consolidation_runner,
 )
@@ -120,6 +121,7 @@ __all__ = [
     "CognitiveAdvisoryBridge",
     "CognitiveConsolidationRunner",
     "ConsolidationRunReport",
+    "configure_consolidation_event_bus",
     "default_socket_path",
     "derive_session_id",
     "encode_feature_vector",

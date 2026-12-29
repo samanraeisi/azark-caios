@@ -37,6 +37,7 @@ from core.security.tool_audit import (
 from api.v1.security_router import router as security_router
 from api.v1.overview_router import router as overview_router
 from api.v1.cognitive_router import router as cognitive_router
+from core.cognitive import configure_consolidation_event_bus
 from api.v1.dag_router import router as dag_router
 from api.v1.skills_router import router as skills_router
 from api.v1.voice_router import router as voice_router
@@ -105,6 +106,7 @@ async def lifespan(app: FastAPI):
             logger.warning("Could not bridge a Nexus event to the WebSocket stream: %s", exc)
 
     nexus_gateway.event_bus.subscribe("*", event_stream_bridge)
+    configure_consolidation_event_bus(nexus_gateway.event_bus)
 
     # 3. Mount Canonical Runtime to App State (ensure workspace tool registration)
     if "opencode_engine" not in nexus_gateway.tool_registry._tools:
@@ -258,6 +260,7 @@ async def lifespan(app: FastAPI):
     OperatorToolAuditLedger.set_store(None)
     NetworkAuditLedger.set_local_store(None)
     OperatorToolAuditLedger.set_local_store(None)
+    configure_consolidation_event_bus(None)
     
     logger.info(">>> [AZARK OS] Shutting down Runtime gracefully.")
 

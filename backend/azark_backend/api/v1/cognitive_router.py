@@ -159,7 +159,13 @@ class ConsolidationRunRequest(BaseModel):
     max_allowed_regression: float = Field(default=0.0, ge=0.0, le=10.0)
     policy_clearance_id: str = Field(default="", max_length=256)
     reason: str = Field(default="", max_length=512)
-    force_reject_for_test: bool = False
+    force_reject_for_test: bool = Field(
+        default=False,
+        description=(
+            "Monotonic fail-safe switch: may only force ReplayGate rejection/ROLLED_BACK "
+            "and can never bypass gates or produce applied=True."
+        ),
+    )
 
 
 @router.get("/status", summary="Return live azark-cogd health status")
@@ -436,7 +442,7 @@ async def run_cognitive_consolidation(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="dry_run=False requires confirm=True",
             )
-        if not body.policy_clearance_id.strip():
+        if not isinstance(body.policy_clearance_id, str) or not body.policy_clearance_id.strip():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="dry_run=False requires a non-empty policy_clearance_id",

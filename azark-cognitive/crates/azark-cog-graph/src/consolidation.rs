@@ -167,6 +167,17 @@ impl EdgeRewardStats {
     }
 }
 
+/// Returns the valid pruning floor for a plastic synapse without violating `[w_min, w_max]`.
+///
+/// - When `0.0` is within `[w_min, w_max]` (e.g. `w_min == 0.0`), dead near-zero edges are
+///   pruned to exact `0.0`.
+/// - When `w_min > 0.0` (e.g. routing edges bounded to `[0.05, 0.95]`), pruning clamps
+///   strictly to `w_min` so `Synapse::validate()` bounds invariants remain satisfied.
+#[inline]
+pub fn compute_prune_floor(w_min: f32, w_max: f32) -> f32 {
+    0.0_f32.clamp(w_min, w_max)
+}
+
 /// Builds a deterministic candidate consolidated graph from verified provenance history
 /// and scores it against `baseline` using the offline golden replay wave benchmark.
 pub fn build_consolidation_candidate(
@@ -206,19 +217,20 @@ pub fn build_consolidation_candidate(
 
         let old_weight = syn.weight;
         let old_conf = syn.confidence;
-        let prune_floor = 0.0_f32.clamp(syn.w_min, syn.w_max);
+        let prune_floor = compute_prune_floor(syn.w_min, syn.w_max);
         let neutral = 0.5 * (syn.w_min + syn.w_max);
 
         let (mut new_weight, mut new_conf, was_pruned, was_stabilized) =
             if old_weight.abs() < config.prune_epsilon {
-                // Prune dead near-zero plastic weight (clamped to valid [w_min, w_max]).
-                let pruned_conf = if prune_floor < old_weight {
+                // Prune dead near-zero plastic weight: exact 0.0 when 0.0 in [w_min, w_max],
+                // otherwise strictly clamped to w_min to preserve Synapse::validate bounds.
+                let changed = prune_floor.to_bits() != old_weight.to_bits()
+                    || (prune_floor == 0.0 && old_weight.abs() > 0.0);
+                let pruned_conf = if changed && prune_floor < old_weight {
                     (old_conf * 0.5).clamp(0.0, 1.0)
                 } else {
                     old_conf
                 };
-                let changed = prune_floor.to_bits() != old_weight.to_bits()
-                    || (prune_floor == 0.0 && old_weight.abs() > 0.0);
                 (prune_floor, pruned_conf, changed, false)
             } else if let Some(edge_stats) = stats_by_syn.get(&syn.id) {
                 let mean_r = edge_stats.mean_reward();
@@ -726,5 +738,117 @@ mod tests {
         let eval = evaluate_replay_gate_for_graphs(&g, &tampered, &signals);
         assert!(!eval.structural_invariants_ok);
         assert!(!eval.frozen_edges_unchanged);
+    }
+
+    #[test]
+    fn pruning_zeroes_when_w_min_is_zero_and_clamps_strictly_when_w_min_positive() {
+        assert_eq!(compute_prune_floor(0.0, 1.0), 0.0);
+        assert_eq!(compute_prune_floor(-0.5, 0.5), 0.0);
+        assert_eq!(compute_prune_floor(0.05, 0.95), 0.05);
+        assert_eq!(compute_prune_floor(0.10, 0.90), 0.10);
+
+        let nodes = vec![
+            NodeSpec {
+                id: NodeId(0),
+                kind: NodeKind::Perception,
+                threshold: 0.2,
+                initial_state: vec![0.3; 4],
+                label: "n0".into(),
+            },
+            NodeSpec {
+                id: NodeId(1),
+                kind: NodeKind::Reasoner,
+                threshold: 0.2,
+                initial_state: vec![0.2; 4],
+                label: "n1".into(),
+            },
+        ];
+        let synapses = vec![
+            // w_min == 0.0: must prune to exact 0.0.
+            Synapse::new(
+                SynapseId(1),
+                NodeId(0),
+                NodeId(1),
+                GraphDomain::CognitiveGraph,
+                SynapseKind::Activation,
+                0.03,
+                0.0,
+                1.0,
+                0.4,
+                LearningEligibility::VerifiedThreeFactorPlastic,
+                1,
+            )
+            .expect("zero-floor edge"),
+            // w_min > 0.0: must clamp strictly to w_min (0.05) and remain valid.
+            Synapse::new(
+                SynapseId(2),
+                NodeId(0),
+                NodeId(1),
+                GraphDomain::CognitiveGraph,
+                SynapseKind::LearnedAssociation,
+                0.07,
+                0.05,
+                0.95,
+                0.6,
+                LearningEligibility::VerifiedThreeFactorPlastic,
+                1,
+            )
+            .expect("positive-floor edge"),
+            // Already at positive w_min: idempotent, not re-counted as pruned.
+            Synapse::new(
+                SynapseId(3),
+                NodeId(0),
+                NodeId(1),
+                GraphDomain::CognitiveGraph,
+                SynapseKind::Delegation,
+                0.05,
+                0.05,
+                0.90,
+                0.5,
+                LearningEligibility::VerifiedThreeFactorPlastic,
+                1,
+            )
+            .expect("already-at-floor edge"),
+        ];
+        let g = CognitiveGraph::build(1, 4, nodes, synapses).expect("graph");
+        let cfg = ConsolidationConfig {
+            dry_run: true,
+            min_verified_receipts: 0,
+            decay_factor: 0.05,
+            prune_epsilon: 0.08,
+            ..ConsolidationConfig::default()
+        };
+
+        let cand1 = build_consolidation_candidate(&g, &cfg, 0, &[]).expect("pass 1");
+        assert_eq!(cand1.pruned_edges, 2);
+        let e1 = cand1.candidate_graph.synapse_by_id(SynapseId(1)).unwrap();
+        let e2 = cand1.candidate_graph.synapse_by_id(SynapseId(2)).unwrap();
+        let e3 = cand1.candidate_graph.synapse_by_id(SynapseId(3)).unwrap();
+        assert_eq!(e1.weight, 0.0);
+        assert_eq!(e2.weight, 0.05);
+        assert_eq!(e3.weight, 0.05);
+        assert!(e1.weight.is_finite() && e2.weight.is_finite() && e3.weight.is_finite());
+        assert!(e1.validate().is_ok() && e2.validate().is_ok() && e3.validate().is_ok());
+
+        // Second pass on already-pruned graph is idempotent (0 newly pruned edges).
+        let cand2 =
+            build_consolidation_candidate(&cand1.candidate_graph, &cfg, 0, &[]).expect("pass 2");
+        assert_eq!(cand2.pruned_edges, 0);
+        assert_eq!(
+            cand2
+                .candidate_graph
+                .synapse_by_id(SynapseId(1))
+                .unwrap()
+                .weight,
+            0.0
+        );
+        assert_eq!(
+            cand2
+                .candidate_graph
+                .synapse_by_id(SynapseId(2))
+                .unwrap()
+                .weight,
+            0.05
+        );
     }
 }
