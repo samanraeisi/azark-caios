@@ -47,7 +47,26 @@ ENV_COGD_TCP_ADDR = "AZARK_COGD_TCP_ADDR"
 
 DEFAULT_READ_TIMEOUT_S = 0.25
 DEFAULT_WRITE_TIMEOUT_S = 0.50
+DEFAULT_CONSOLIDATION_TIMEOUT_S = 5.0
 DEFAULT_WINDOWS_TCP_ADDR = "127.0.0.1:50051"
+
+CONSOLIDATION_STATUS_UNSPECIFIED = "UNSPECIFIED"
+CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA = "SKIPPED_INSUFFICIENT_DATA"
+CONSOLIDATION_STATUS_DRY_RUN_PASS = "DRY_RUN_PASS"
+CONSOLIDATION_STATUS_DRY_RUN_REJECT = "DRY_RUN_REJECT"
+CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED = "DENIED_FAIL_CLOSED"
+CONSOLIDATION_STATUS_APPLIED = "APPLIED"
+CONSOLIDATION_STATUS_ROLLED_BACK = "ROLLED_BACK"
+
+_CONSOLIDATION_STATUS_MAP: dict[int, str] = {
+    0: CONSOLIDATION_STATUS_UNSPECIFIED,
+    1: CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA,
+    2: CONSOLIDATION_STATUS_DRY_RUN_PASS,
+    3: CONSOLIDATION_STATUS_DRY_RUN_REJECT,
+    4: CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED,
+    5: CONSOLIDATION_STATUS_APPLIED,
+    6: CONSOLIDATION_STATUS_ROLLED_BACK,
+}
 
 SESSION_ID_LEN = 16
 DIGEST256_LEN = 32
@@ -173,6 +192,96 @@ class CogdRollbackResult:
 
     rolled_back: bool
     restored_graph_version: int
+
+
+@dataclass(frozen=True)
+class CogdConsolidationReceipt:
+    """Capability-free provenance receipt emitted by ``RunConsolidation``."""
+
+    receipt_id: str
+    version_before: int
+    version_after: int
+    policy_clearance_id: str
+    reason: str
+    status: str
+    receipts_analyzed: int
+    pruned_edges: int
+    stabilized_edges: int
+    baseline_score: float
+    candidate_score: float
+    regression_delta: float
+    structural_invariants_ok: bool
+    rollback_verified: bool
+    pre_state_digest_hex: str
+    post_state_digest_hex: str
+    provenance_chain_head_hex: str
+    consolidated_at_unix_ms: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "receipt_id": self.receipt_id,
+            "version_before": self.version_before,
+            "version_after": self.version_after,
+            "policy_clearance_id": self.policy_clearance_id,
+            "reason": self.reason,
+            "status": self.status,
+            "receipts_analyzed": self.receipts_analyzed,
+            "pruned_edges": self.pruned_edges,
+            "stabilized_edges": self.stabilized_edges,
+            "baseline_score": self.baseline_score,
+            "candidate_score": self.candidate_score,
+            "regression_delta": self.regression_delta,
+            "structural_invariants_ok": self.structural_invariants_ok,
+            "rollback_verified": self.rollback_verified,
+            "pre_state_digest_hex": self.pre_state_digest_hex,
+            "post_state_digest_hex": self.post_state_digest_hex,
+            "provenance_chain_head_hex": self.provenance_chain_head_hex,
+            "consolidated_at_unix_ms": self.consolidated_at_unix_ms,
+        }
+
+
+@dataclass(frozen=True)
+class CogdConsolidationResult:
+    """Result of ``RunConsolidation``."""
+
+    status: str
+    applied: bool
+    dry_run: bool
+    version_before: int
+    version_after: int
+    receipts_analyzed: int
+    pruned_edges: int
+    stabilized_edges: int
+    baseline_score: float
+    candidate_score: float
+    regression_delta: float
+    structural_invariants_ok: bool
+    rollback_verified: bool
+    rejection_reason: str
+    pre_state_digest_hex: str
+    post_state_digest_hex: str
+    receipt: CogdConsolidationReceipt | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "applied": self.applied,
+            "dry_run": self.dry_run,
+            "version_before": self.version_before,
+            "version_after": self.version_after,
+            "receipts_analyzed": self.receipts_analyzed,
+            "pruned_edges": self.pruned_edges,
+            "stabilized_edges": self.stabilized_edges,
+            "baseline_score": self.baseline_score,
+            "candidate_score": self.candidate_score,
+            "regression_delta": self.regression_delta,
+            "structural_invariants_ok": self.structural_invariants_ok,
+            "rollback_verified": self.rollback_verified,
+            "rejection_reason": self.rejection_reason,
+            "pre_state_digest_hex": self.pre_state_digest_hex,
+            "post_state_digest_hex": self.post_state_digest_hex,
+            "receipt": self.receipt.to_dict() if self.receipt is not None else None,
+        }
 
 
 def is_transport_available() -> bool:
@@ -879,6 +988,118 @@ class CogdClient:
             restored_graph_version=int(resp.restored_graph_version),
         )
 
+    def run_consolidation(
+        self,
+        *,
+        dry_run: bool = True,
+        min_verified_receipts: int = 3,
+        decay_factor: float = 0.05,
+        prune_epsilon: float = 0.05,
+        max_allowed_regression: float = 0.0,
+        policy_clearance_id: str = "",
+        reason: str = "",
+        force_reject_for_test: bool = False,
+        timeout_s: float | None = None,
+    ) -> CogdConsolidationResult:
+        """Invoke ``RunConsolidation`` on ``azark-cogd`` with bounded timeout.
+
+        Defaults strictly to ``dry_run=True``. Empty ``policy_clearance_id`` is
+        permitted here so callers can explicitly verify the daemon's own
+        ``DENIED_FAIL_CLOSED`` enforcement; higher-level runners and HTTP
+        routes reject missing clearance client-side before invoking this RPC.
+        """
+        timeout = _require_timeout(timeout_s, DEFAULT_CONSOLIDATION_TIMEOUT_S)
+        if not isinstance(dry_run, bool):
+            raise CogdValidationError("dry_run must be a boolean")
+        if not isinstance(force_reject_for_test, bool):
+            raise CogdValidationError("force_reject_for_test must be a boolean")
+        min_receipts = _require_non_neg_int(min_verified_receipts, "min_verified_receipts")
+        decay = _require_finite_float(decay_factor, "decay_factor")
+        if not (0.0 <= decay <= 1.0):
+            raise CogdValidationError(f"decay_factor must be within [0.0, 1.0], got {decay}")
+        epsilon = _require_finite_float(prune_epsilon, "prune_epsilon")
+        if epsilon < 0.0:
+            raise CogdValidationError(f"prune_epsilon must be >= 0.0, got {epsilon}")
+        max_reg = _require_finite_float(max_allowed_regression, "max_allowed_regression")
+        if max_reg < 0.0:
+            raise CogdValidationError(
+                f"max_allowed_regression must be >= 0.0, got {max_reg}"
+            )
+        if not isinstance(policy_clearance_id, str):
+            raise CogdValidationError("policy_clearance_id must be a string")
+        if not isinstance(reason, str):
+            raise CogdValidationError("reason must be a string")
+
+        stub = self._get_stub()
+        req = _pb2.ConsolidationRequest(
+            dry_run=dry_run,
+            min_verified_receipts=min_receipts,
+            decay_factor=decay,
+            prune_epsilon=epsilon,
+            max_allowed_regression=max_reg,
+            policy_clearance_id=policy_clearance_id,
+            reason=reason,
+            force_reject_for_test=force_reject_for_test,
+        )
+        try:
+            resp = stub.RunConsolidation(req, timeout=timeout)
+        except Exception as exc:
+            if grpc is not None and isinstance(exc, grpc.RpcError):
+                raise self._translate_rpc_error(exc) from exc
+            raise CogdUnavailableError(
+                f"run_consolidation_failed: {type(exc).__name__}"
+            ) from exc
+
+        status_str = _CONSOLIDATION_STATUS_MAP.get(
+            int(resp.status), CONSOLIDATION_STATUS_UNSPECIFIED
+        )
+        receipt: CogdConsolidationReceipt | None = None
+        if resp.HasField("receipt"):
+            r = resp.receipt
+            receipt_status = _CONSOLIDATION_STATUS_MAP.get(
+                int(r.status), CONSOLIDATION_STATUS_UNSPECIFIED
+            )
+            receipt = CogdConsolidationReceipt(
+                receipt_id=str(r.receipt_id),
+                version_before=int(r.version_before),
+                version_after=int(r.version_after),
+                policy_clearance_id=str(r.policy_clearance_id),
+                reason=str(r.reason),
+                status=receipt_status,
+                receipts_analyzed=int(r.receipts_analyzed),
+                pruned_edges=int(r.pruned_edges),
+                stabilized_edges=int(r.stabilized_edges),
+                baseline_score=float(r.baseline_score),
+                candidate_score=float(r.candidate_score),
+                regression_delta=float(r.regression_delta),
+                structural_invariants_ok=bool(r.structural_invariants_ok),
+                rollback_verified=bool(r.rollback_verified),
+                pre_state_digest_hex=bytes(r.pre_state_digest).hex(),
+                post_state_digest_hex=bytes(r.post_state_digest).hex(),
+                provenance_chain_head_hex=bytes(r.provenance_chain_head).hex(),
+                consolidated_at_unix_ms=int(r.consolidated_at_unix_ms),
+            )
+
+        return CogdConsolidationResult(
+            status=status_str,
+            applied=bool(resp.applied),
+            dry_run=bool(resp.dry_run),
+            version_before=int(resp.version_before),
+            version_after=int(resp.version_after),
+            receipts_analyzed=int(resp.receipts_analyzed),
+            pruned_edges=int(resp.pruned_edges),
+            stabilized_edges=int(resp.stabilized_edges),
+            baseline_score=float(resp.baseline_score),
+            candidate_score=float(resp.candidate_score),
+            regression_delta=float(resp.regression_delta),
+            structural_invariants_ok=bool(resp.structural_invariants_ok),
+            rollback_verified=bool(resp.rollback_verified),
+            rejection_reason=str(resp.rejection_reason),
+            pre_state_digest_hex=bytes(resp.pre_state_digest).hex(),
+            post_state_digest_hex=bytes(resp.post_state_digest).hex(),
+            receipt=receipt,
+        )
+
 
 _CLIENT_LOCK = threading.Lock()
 _DEFAULT_CLIENT: CogdClient | None = None
@@ -918,6 +1139,14 @@ def reset_cogd_client() -> None:
 
 
 __all__ = [
+    "CONSOLIDATION_STATUS_APPLIED",
+    "CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED",
+    "CONSOLIDATION_STATUS_DRY_RUN_PASS",
+    "CONSOLIDATION_STATUS_DRY_RUN_REJECT",
+    "CONSOLIDATION_STATUS_ROLLED_BACK",
+    "CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA",
+    "CONSOLIDATION_STATUS_UNSPECIFIED",
+    "DEFAULT_CONSOLIDATION_TIMEOUT_S",
     "DEFAULT_READ_TIMEOUT_S",
     "DEFAULT_WINDOWS_TCP_ADDR",
     "DEFAULT_WRITE_TIMEOUT_S",
@@ -931,6 +1160,8 @@ __all__ = [
     "CogdAppliedUpdate",
     "CogdClient",
     "CogdCommitResult",
+    "CogdConsolidationReceipt",
+    "CogdConsolidationResult",
     "CogdError",
     "CogdMemoryPrior",
     "CogdResetResult",

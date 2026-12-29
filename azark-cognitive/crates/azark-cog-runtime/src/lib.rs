@@ -20,8 +20,9 @@ use std::time::{Duration, Instant};
 
 use azark_cog_compute::{ComputeBackend, CpuSimdBackend};
 use azark_cog_graph::{
-    accumulate_eligibility_traces, CognitiveGraph, CognitiveNodeKernel, FastLinearGateKernel,
-    GraphError, NodeContext, PlasticityConfig, SharedGraph, SynapseEngine,
+    accumulate_eligibility_traces, build_consolidation_candidate, CognitiveGraph,
+    CognitiveNodeKernel, ConsolidationCandidate, ConsolidationConfig, FastLinearGateKernel,
+    GraphError, NodeContext, PlasticityConfig, ProvenanceSignal, SharedGraph, SynapseEngine,
 };
 use azark_cog_memory::{
     FastWeightBank, FastWeightConfig, MemoryError, SessionMemoryPrior, SessionScope,
@@ -90,6 +91,15 @@ pub struct PreparedPlasticCommit {
     pub applied_updates: Vec<LearningUpdate>,
     pub new_provenance_head: Digest256,
     pub new_state_digest: Digest256,
+}
+
+/// Prepared homeostatic consolidation candidate ready for gate check + `redb` commit.
+#[derive(Debug, Clone)]
+pub struct PreparedConsolidation {
+    pub pre_graph: Arc<CognitiveGraph>,
+    pub candidate: ConsolidationCandidate,
+    pub pre_state_digest: Digest256,
+    pub post_state_digest: Digest256,
 }
 
 #[derive(Debug, Clone)]
@@ -430,6 +440,27 @@ impl CognitiveRuntime {
         if let Ok(mut bank) = self.trace_bank.lock() {
             bank.clear_all();
         }
+    }
+
+    /// Prepares a consolidation candidate and evaluates the offline deterministic
+    /// `ReplayGate` against the current wait-free snapshot without mutating live state.
+    pub fn prepare_consolidation_candidate(
+        &self,
+        config: &ConsolidationConfig,
+        receipts_analyzed: usize,
+        signals: &[ProvenanceSignal],
+    ) -> Result<PreparedConsolidation, RuntimeError> {
+        let pre_graph = self.shared_graph.load_full();
+        let pre_state_digest = pre_graph.compute_canonical_digest();
+        let candidate =
+            build_consolidation_candidate(&pre_graph, config, receipts_analyzed, signals)?;
+        let post_state_digest = candidate.candidate_graph.compute_canonical_digest();
+        Ok(PreparedConsolidation {
+            pre_graph,
+            candidate,
+            pre_state_digest,
+            post_state_digest,
+        })
     }
 
     pub fn shared_graph(&self) -> &SharedGraph {

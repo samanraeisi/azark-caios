@@ -463,6 +463,27 @@ class MissionWorker:
             )
             errors = report_dict.get("errors") or []
             idempotent_replay = any("idempotent_rerun" in str(item) for item in errors)
+            cognitive_consolidation: Optional[Dict[str, Any]] = None
+            if not idempotent_replay:
+                try:
+                    from core.cognitive.consolidation import get_consolidation_runner
+
+                    consolidation_report = await asyncio.to_thread(
+                        get_consolidation_runner().run_for_nightly_cycle,
+                        cycle_id=resolved_cycle_id,
+                        sleep_gate=getattr(pipeline, "sleep_gate", None),
+                        dry_run=True,
+                    )
+                    cognitive_consolidation = consolidation_report.to_dict()
+                except Exception as exc:  # noqa: BLE001 - non-fatal additive P5 hook
+                    logger.warning("Cognitive consolidation dry-run hook failed (non-fatal): %s", exc)
+                    cognitive_consolidation = {
+                        "status": "FAILED",
+                        "dry_run": True,
+                        "applied": False,
+                        "available": False,
+                        "rejection_reason": str(exc)[:300],
+                    }
             return {
                 "ran": not idempotent_replay,
                 "idempotent_replay": idempotent_replay,
@@ -474,6 +495,7 @@ class MissionWorker:
                 ),
                 "budget_exhausted": bool(report_dict.get("budget_exhausted", False)),
                 "auto_applied": False,
+                "cognitive_consolidation": cognitive_consolidation,
                 "error": "",
             }
         except Exception as exc:

@@ -58,6 +58,11 @@ class CognitiveEngineServiceStub:
             request_serializer=_pb2.CompileClusterManifestRequest.SerializeToString,
             response_deserializer=_pb2.CompileClusterManifestResponse.FromString,
         )
+        self.RunConsolidation = channel.unary_unary(
+            f"/{SERVICE_FULL_NAME}/RunConsolidation",
+            request_serializer=_pb2.ConsolidationRequest.SerializeToString,
+            response_deserializer=_pb2.ConsolidationResponse.FromString,
+        )
 
 
 __all__ = ["SERVICE_FULL_NAME", "CognitiveEngineServiceStub"]

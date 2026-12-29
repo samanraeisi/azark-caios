@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub mod consolidation;
 pub mod plasticity;
 
 use arc_swap::{ArcSwap, Guard};
@@ -22,6 +23,10 @@ use azark_cog_types::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use consolidation::{
+    build_consolidation_candidate, evaluate_replay_gate_for_graphs, ConsolidationCandidate,
+    ConsolidationConfig, ConsolidationReport, ProvenanceSignal, ReplayGateEvaluation,
+};
 pub use plasticity::{
     accumulate_eligibility_traces, activation_phi, assert_synapse_capability_free,
     validate_receipt_for_commit, PlasticityCommitOutput, PlasticityConfig, PlasticityRule,
