@@ -6,6 +6,7 @@ pending approvals with exact arguments/expiration, recent errors, and live AirLL
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ from core.security.api_auth import AuthPrincipal, Role, require_role
 from core.security.egress.audit import NetworkAuditLedger
 from core.security.egress.state import NetworkSecurityState
 from api.v1.atlas_router import collect_atlas_overview_snapshot, _workspace_root
+from api.v1.cognitive_router import collect_cognitive_engine_overview
 from api.v1.mcp_router import collect_mcp_servers_telemetry
 from api.v1.shell_router import shell_manager
 from core.operator.decision_engine import collect_system_one_telemetry
@@ -508,6 +510,7 @@ async def get_overview_telemetry(
         "shell": shell_manager.overview_snapshot(),
         "mcp": collect_mcp_servers_telemetry(nexus),
         "system_one": await collect_system_one_telemetry(),
+        "cognitive_engine": await asyncio.to_thread(collect_cognitive_engine_overview),
         "security": {
             "data_state": security_data_state,
             "effective_profile": effective_prof,

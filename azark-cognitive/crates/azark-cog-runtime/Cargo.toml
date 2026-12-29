@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 azark-cog-compute = { path = "../azark-cog-compute" }
 azark-cog-graph = { path = "../azark-cog-graph" }
+azark-cog-memory = { path = "../azark-cog-memory" }
 azark-cog-types = { path = "../azark-cog-types" }
 blake3.workspace = true
 rayon.workspace = true

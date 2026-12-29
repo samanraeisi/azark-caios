@@ -129,6 +129,7 @@ name = "azark-cog-bridge"
 version = "0.1.0"
 dependencies = [
  "azark-cog-graph",
+ "azark-cog-memory",
  "azark-cog-persistence",
  "azark-cog-runtime",
  "azark-cog-types",
@@ -166,6 +167,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "azark-cog-memory"
+version = "0.1.0"
+dependencies = [
+ "azark-cog-compute",
+ "azark-cog-types",
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "azark-cog-persistence"
 version = "0.1.0"
 dependencies = [
@@ -185,6 +198,7 @@ version = "0.1.0"
 dependencies = [
  "azark-cog-compute",
  "azark-cog-graph",
+ "azark-cog-memory",
  "azark-cog-persistence",
  "azark-cog-types",
  "blake3",

@@ -524,6 +524,21 @@ SYSTEMD_USER_SERVICES = (
 )
 SYSTEMD_TIMER_UNITS = ("azark-nightly.timer",)
 SYSTEMD_ALL_UNITS = SYSTEMD_USER_SERVICES + SYSTEMD_TIMER_UNITS
+COGD_SYSTEMD_UNIT = "azark-cogd.service"
+OLLAMA_SYSTEMD_UNIT = "azark-ollama.service"
+KIWIX_SYSTEMD_UNIT = "azark-kiwix.service"
+OLLAMA_HOST = "127.0.0.1"
+OLLAMA_PORT = 11434
+KIWIX_HOST = "127.0.0.1"
+KIWIX_PORT = 8090
+OPTIONAL_READY_TIMEOUT_S = 8.0
+COGD_RELEASE_BINARY = (
+    ROOT_DIR
+    / "azark-cognitive"
+    / "target"
+    / "release"
+    / ("azark-cogd.exe" if os.name == "nt" else "azark-cogd")
+)
 BATTERY_PAUSE_UNITS = ("azark-worker.service", "azark-kiwix.service", "azark-nightly.timer")
 DOCKER_DB_SERVICES = ("postgres", "qdrant", "neo4j", "speaches")
 ARTEMIS_4B_MODEL = "azark-4b-artemis-textonly:latest"
@@ -597,8 +612,10 @@ def profile_lifecycle_commands(
 
 
 def down_commands(*, keep_db: bool = False) -> List[List[str]]:
-    """Zero-footprint stop commands: all user units + every AZARK container."""
-    commands: List[List[str]] = [build_systemctl_argv("stop", list(SYSTEMD_ALL_UNITS))]
+    """Zero-footprint stop commands: all user units (incl. optional cogd) + every AZARK container."""
+    commands: List[List[str]] = [
+        build_systemctl_argv("stop", [*SYSTEMD_ALL_UNITS, COGD_SYSTEMD_UNIT])
+    ]
     if not keep_db:
         commands.append(["docker", "stop", *AZARK_DOCKER_CONTAINERS])
     return commands
@@ -876,6 +893,7 @@ OPTIONAL_SYSTEMD_UNITS = frozenset(
         "azark-ollama.service",
         "azark-kiwix.service",
         "azark-nightly.timer",
+        COGD_SYSTEMD_UNIT,
     }
 )
 
@@ -1080,6 +1098,331 @@ def parse_down_args(args: Sequence[str]) -> Dict[str, Any]:
     }
 
 
+def _env_flag_enabled(name: str) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
+
+
+def _cogd_enabled_from_env() -> bool:
+    return _env_flag_enabled("AZARK_COGD_ENABLED")
+
+
+def _ollama_enabled_from_env() -> bool:
+    return _env_flag_enabled("AZARK_OLLAMA_ENABLED")
+
+
+def _kiwix_enabled_from_env() -> bool:
+    return _env_flag_enabled("AZARK_KIWIX_ENABLED")
+
+
+def _wait_for_service_ready(
+    host: str,
+    port: int,
+    *,
+    http_url: Optional[str] = None,
+    timeout_s: float = OPTIONAL_READY_TIMEOUT_S,
+    poll_s: float = 0.25,
+    no_wait: bool = False,
+) -> bool:
+    """Bounded readiness probe for a local loopback service (TCP or HTTP).
+
+    Never raises. Under ``no_wait=True`` avoids HTTP polling (single TCP probe
+    only). Under pytest performs a single probe pass unless
+    ``AZARK_CLI_ALLOW_READINESS_WAIT=1`` is set so offline suites stay fast.
+    """
+    if no_wait:
+        return bool(_is_port_open(host, port))
+    looping = os.getenv("PYTEST_CURRENT_TEST") is None or os.getenv(
+        "AZARK_CLI_ALLOW_READINESS_WAIT"
+    ) == "1"
+    deadline = time.monotonic() + max(0.0, float(timeout_s))
+    while True:
+        if _is_port_open(host, port):
+            if not http_url:
+                return True
+            ok, _, _ = _probe_http(http_url, timeout=1.5)
+            if ok:
+                return True
+        if not looping or time.monotonic() >= deadline:
+            return False
+        time.sleep(poll_s)
+
+
+def _ensure_optional_systemd_service(
+    *,
+    label: str,
+    unit: str,
+    env_var: str,
+    host: str,
+    port: int,
+    http_url: Optional[str] = None,
+    timeout_s: float = OPTIONAL_READY_TIMEOUT_S,
+    no_wait: bool = False,
+    quiet: bool = False,
+) -> Dict[str, Any]:
+    """Best-effort auto-start and bounded readiness wait for an optional user unit.
+
+    Starts ``unit`` automatically when installed (``LoadState=loaded``), unless
+    ``env_var`` is explicitly set to ``0`` (or another falsy token). Never
+    raises and never enables units for boot autostart.
+    """
+    base_url = f"http://{host}:{port}"
+    if not _env_flag_enabled(env_var):
+        if not quiet:
+            print(f"- {label} {base_url}: skipped ({env_var}=0)")
+        return {
+            "enabled": False,
+            "started": False,
+            "ready": False,
+            "unit": unit,
+            "reason": "disabled_by_env",
+        }
+    if not detect_systemd_user():
+        if not quiet:
+            print(f"- {label} {base_url}: skipped (systemd user session unavailable)")
+        return {
+            "enabled": True,
+            "started": False,
+            "ready": bool(_is_port_open(host, port)),
+            "unit": unit,
+            "reason": "no_systemd",
+        }
+    if systemd_unit_load_state(unit) != "loaded":
+        if not quiet:
+            unit_file = ROOT_DIR / "deploy" / "systemd" / unit
+            hint = f"; install deploy/systemd/{unit}" if unit_file.is_file() else ""
+            print(f"- {label} {base_url}: skipped (unit {unit} not installed{hint})")
+        return {
+            "enabled": True,
+            "started": False,
+            "ready": bool(_is_port_open(host, port)),
+            "unit": unit,
+            "reason": "unit_not_installed",
+        }
+    if _is_port_open(host, port):
+        ready = _wait_for_service_ready(
+            host, port, http_url=http_url, timeout_s=timeout_s, no_wait=no_wait
+        )
+        if not quiet:
+            state = "ready" if ready else "port open, not ready yet"
+            print(f"- {label} {base_url}: {state}")
+        return {
+            "enabled": True,
+            "started": False,
+            "ready": ready,
+            "unit": unit,
+            "reason": "already_running" if ready else "not_ready",
+        }
+    result = _safe_run(["systemctl", "--user", "start", unit], timeout=10)
+    if getattr(result, "returncode", 1) != 0:
+        detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
+        if not quiet:
+            print(
+                f"- {label} {base_url}: failed to start {unit} "
+                f"({detail or 'unknown error'}; try `systemctl --user status {unit}`)"
+            )
+        return {
+            "enabled": True,
+            "started": False,
+            "ready": False,
+            "unit": unit,
+            "reason": f"start_failed:{detail or 'unknown'}",
+        }
+    if no_wait:
+        if not quiet:
+            print(f"- {label} {base_url}: start requested ({unit})")
+        return {
+            "enabled": True,
+            "started": True,
+            "ready": bool(_is_port_open(host, port)),
+            "unit": unit,
+            "reason": "start_requested",
+        }
+    ready = _wait_for_service_ready(
+        host, port, http_url=http_url, timeout_s=timeout_s, no_wait=False
+    )
+    if not quiet:
+        if ready:
+            print(f"- {label} {base_url}: ready")
+        else:
+            print(
+                f"- {label} {base_url}: not ready after {int(timeout_s)}s "
+                f"(check `journalctl --user -u {unit} -n 20`)"
+            )
+    return {
+        "enabled": True,
+        "started": True,
+        "ready": ready,
+        "unit": unit,
+        "reason": "ready" if ready else "timeout",
+    }
+
+
+def ensure_ollama_service_on_demand(
+    *, no_wait: bool = False, quiet: bool = False, timeout_s: float = OPTIONAL_READY_TIMEOUT_S
+) -> Dict[str, Any]:
+    """Auto-start ``azark-ollama.service`` when installed unless ``AZARK_OLLAMA_ENABLED=0``."""
+    return _ensure_optional_systemd_service(
+        label="ollama",
+        unit=OLLAMA_SYSTEMD_UNIT,
+        env_var="AZARK_OLLAMA_ENABLED",
+        host=OLLAMA_HOST,
+        port=OLLAMA_PORT,
+        http_url=f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/tags",
+        timeout_s=timeout_s,
+        no_wait=no_wait,
+        quiet=quiet,
+    )
+
+
+def ensure_kiwix_service_on_demand(
+    *, no_wait: bool = False, quiet: bool = False, timeout_s: float = OPTIONAL_READY_TIMEOUT_S
+) -> Dict[str, Any]:
+    """Auto-start ``azark-kiwix.service`` when installed unless ``AZARK_KIWIX_ENABLED=0``."""
+    return _ensure_optional_systemd_service(
+        label="kiwix",
+        unit=KIWIX_SYSTEMD_UNIT,
+        env_var="AZARK_KIWIX_ENABLED",
+        host=KIWIX_HOST,
+        port=KIWIX_PORT,
+        http_url=None,
+        timeout_s=timeout_s,
+        no_wait=no_wait,
+        quiet=quiet,
+    )
+
+
+def _ensure_optional_startup_services(
+    *,
+    profile: str = "core",
+    with_ollama: bool = False,
+    no_wait: bool = False,
+    quiet: bool = False,
+) -> Dict[str, Any]:
+    """Shared optional-service startup helper for ``azark up`` and ``azark --autostart``."""
+    if with_ollama:
+        ollama_status = ensure_ollama_on_demand()
+        if ollama_status.get("reachable") and not no_wait:
+            ready = _wait_for_service_ready(
+                OLLAMA_HOST,
+                OLLAMA_PORT,
+                http_url=f"http://{OLLAMA_HOST}:{OLLAMA_PORT}/api/tags",
+                timeout_s=OPTIONAL_READY_TIMEOUT_S,
+                no_wait=False,
+            )
+            ollama_status = {**ollama_status, "ready": ready}
+            if not quiet:
+                base_url = f"http://{OLLAMA_HOST}:{OLLAMA_PORT}"
+                if ready:
+                    print(f"- ollama {base_url}: ready")
+                else:
+                    print(
+                        f"- ollama {base_url}: not ready after {int(OPTIONAL_READY_TIMEOUT_S)}s "
+                        f"(check `journalctl --user -u {OLLAMA_SYSTEMD_UNIT} -n 20`)"
+                    )
+    elif profile != "minimal":
+        ollama_status = ensure_ollama_service_on_demand(no_wait=no_wait, quiet=quiet)
+    else:
+        ollama_status = {"enabled": False, "started": False, "ready": False, "unit": OLLAMA_SYSTEMD_UNIT, "reason": "minimal_profile"}
+
+    if profile != "minimal":
+        kiwix_status = ensure_kiwix_service_on_demand(no_wait=no_wait, quiet=quiet)
+        cogd_status = ensure_cogd_on_demand(quiet=quiet)
+    else:
+        kiwix_status = {"enabled": False, "started": False, "ready": False, "unit": KIWIX_SYSTEMD_UNIT, "reason": "minimal_profile"}
+        cogd_status = {"enabled": False, "started": False, "ready": False, "unit": COGD_SYSTEMD_UNIT, "reason": "minimal_profile"}
+
+    return {
+        "ollama": ollama_status,
+        "kiwix": kiwix_status,
+        "cognitive_engine": cogd_status,
+    }
+
+
+def _default_cogd_socket_path() -> Optional[Path]:
+    override = os.getenv("AZARK_COGD_SOCKET", "").strip()
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        return None
+    runtime_dir = os.getenv("XDG_RUNTIME_DIR", "").strip()
+    if not runtime_dir:
+        return None
+    return Path(runtime_dir) / "azark-core" / "azark-cogd.sock"
+
+
+def ensure_cogd_on_demand(*, quiet: bool = False) -> Dict[str, Any]:
+    """Best-effort start of azark-cogd.service during `azark up`.
+
+    Skips gracefully with a one-line hint when AZARK_COGD_ENABLED=0, the
+    release binary has not been built yet, or the unit is not installed so
+    v2.1.0 core boot never breaks.
+    """
+    if not _cogd_enabled_from_env():
+        if not quiet:
+            print(f"{C_GRAY}• azark-cogd: skipped (AZARK_COGD_ENABLED=0){C_RESET}")
+        return {"enabled": False, "started": False, "unit": COGD_SYSTEMD_UNIT, "reason": "disabled_by_env"}
+    if not COGD_RELEASE_BINARY.is_file():
+        if not quiet:
+            print(
+                f"{C_GRAY}• azark-cogd: skipped (release binary not built; "
+                f"build with: cd azark-cognitive && cargo build --release -p azark-cog-bridge){C_RESET}"
+            )
+        return {"enabled": True, "started": False, "unit": COGD_SYSTEMD_UNIT, "reason": "binary_missing"}
+    if systemd_unit_load_state(COGD_SYSTEMD_UNIT) == "not-found":
+        if not quiet:
+            print(
+                f"{C_GRAY}• azark-cogd: skipped (unit {COGD_SYSTEMD_UNIT} not installed; "
+                f"install deploy/systemd/{COGD_SYSTEMD_UNIT}){C_RESET}"
+            )
+        return {"enabled": True, "started": False, "unit": COGD_SYSTEMD_UNIT, "reason": "unit_not_installed"}
+    result = _safe_run(["systemctl", "--user", "start", COGD_SYSTEMD_UNIT], timeout=10)
+    if getattr(result, "returncode", 1) == 0:
+        if not quiet:
+            print(f"{C_GREEN}[✓] Cognitive engine started ({COGD_SYSTEMD_UNIT}, on-demand).{C_RESET}")
+        return {"enabled": True, "started": True, "unit": COGD_SYSTEMD_UNIT, "reason": "started"}
+    detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
+    if not quiet:
+        print(
+            f"{C_YELLOW}[!] azark-cogd: skipped (failed to start {COGD_SYSTEMD_UNIT}: "
+            f"{detail or 'unknown error'}){C_RESET}"
+        )
+    return {
+        "enabled": True,
+        "started": False,
+        "unit": COGD_SYSTEMD_UNIT,
+        "reason": f"start_failed:{detail or 'unknown'}",
+    }
+
+
+def _probe_cogd_non_systemd_state() -> Dict[str, Any]:
+    tcp_addr = os.getenv("AZARK_COGD_TCP_ADDR", "").strip()
+    if tcp_addr and ":" in tcp_addr:
+        host, _, port_raw = tcp_addr.rpartition(":")
+        host = host.strip("[]") or "127.0.0.1"
+        try:
+            port = int(port_raw)
+        except ValueError:
+            port = 0
+        if port > 0:
+            active = _is_port_open(host, port, timeout=0.05)
+            return {
+                "unit": COGD_SYSTEMD_UNIT,
+                "state": "active" if active else "inactive",
+                "main_pid": None,
+                "endpoint": tcp_addr,
+            }
+    sock_path = _default_cogd_socket_path()
+    if sock_path is not None:
+        return {
+            "unit": COGD_SYSTEMD_UNIT,
+            "state": "active" if sock_path.exists() else "inactive",
+            "main_pid": None,
+            "endpoint": str(sock_path),
+        }
+    return {"unit": COGD_SYSTEMD_UNIT, "state": "unknown", "main_pid": None}
+
+
 def lifecycle_up(
     *,
     background: bool = False,
@@ -1102,16 +1445,24 @@ def lifecycle_up(
         if spec["name"] == "full" and not no_docker:
             # Optional automation container: best-effort, never fails the up.
             _safe_run(["docker", "start", "azark_n8n"], timeout=10)
-        if with_ollama:
-            ensure_ollama_on_demand()
         if with_voice and not no_docker:
             # Optional eager voice wake; default up stays lean (voice wakes
             # lazily on first Record/Speak via /api/v1/voice/ensure).
             _safe_run(["docker", "start", "azark_speaches"], timeout=30)
+        optional_status = _ensure_optional_startup_services(
+            profile=spec["name"],
+            with_ollama=with_ollama,
+            no_wait=no_wait,
+            quiet=json_mode,
+        )
+        ollama_status = optional_status["ollama"]
+        kiwix_status = optional_status["kiwix"]
+        cogd_status = optional_status["cognitive_engine"]
         readiness: Optional[Dict[str, Any]] = None
         if not no_wait:
             readiness = wait_for_readiness(spec)
-            print_readiness_payload(readiness)
+            if not json_mode:
+                print_readiness_payload(readiness)
         if json_mode:
             print(
                 json.dumps(
@@ -1120,6 +1471,9 @@ def lifecycle_up(
                         "started": True,
                         "systemd_units": list(spec["systemd_units"]),
                         "docker_services": list(spec["docker_services"]),
+                        "ollama": ollama_status,
+                        "kiwix": kiwix_status,
+                        "cognitive_engine": cogd_status,
                         "readiness": readiness,
                     },
                     indent=2,
@@ -1154,7 +1508,10 @@ def lifecycle_down(
 ) -> int:
     effective_docker = bool(include_docker and not keep_db)
     if detect_systemd_user():
-        code = _run_down_commands_tolerating_missing(keep_db=not effective_docker)
+        code = _run_down_commands_tolerating_missing(
+            keep_db=not effective_docker,
+            units=(*SYSTEMD_ALL_UNITS, COGD_SYSTEMD_UNIT),
+        )
         if json_mode:
             print(
                 json.dumps(
@@ -1332,7 +1689,7 @@ def collect_status_payload() -> Dict[str, Any]:
     systemd = detect_systemd_user()
     services: Dict[str, Any] = {}
     if systemd:
-        for unit in SYSTEMD_ALL_UNITS:
+        for unit in (*SYSTEMD_ALL_UNITS, COGD_SYSTEMD_UNIT):
             services[unit] = _systemctl_show(unit)
     else:
         port_by_unit = {
@@ -1351,6 +1708,7 @@ def collect_status_payload() -> Dict[str, Any]:
                 "state": "active" if live else "inactive",
                 "main_pid": live[0] if live else None,
             }
+        services[COGD_SYSTEMD_UNIT] = _probe_cogd_non_systemd_state()
     try:
         defense = _v2_defense_status()
     except Exception as exc:

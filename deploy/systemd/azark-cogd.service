@@ -1,0 +1,55 @@
+# AZARK OS — Deterministic Rust Cognitive Engine Daemon (portable systemd --user unit)
+#
+# Install (per-user, no sudo, no system files touched):
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/systemd/azark-cogd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now azark-cogd.service
+#   systemctl --user status azark-cogd.service
+#   journalctl --user -u azark-cogd.service -f
+#
+# The unit is fully portable: every path is anchored at %h (user home) and %t
+# (XDG_RUNTIME_DIR), with zero hardcoded personal paths. Build the release binary
+# before starting:
+#   cd azark-cognitive && cargo build --release -p azark-cog-bridge
+#
+# IPC socket: %t/azark-core/azark-cogd.sock (owner-only mode 0600, private dir 0700)
+# Snapshot DB: %h/.local/share/azark-core/cognitive/snapshots.redb
+#
+# Optional overrides may be placed in %h/.config/azark/azark.env (the "-" prefix
+# tolerates absence). Environment variables pinned below define the unit defaults.
+
+[Unit]
+Description=AZARK OS Deterministic Rust Cognitive Engine Daemon (azark-cogd)
+Documentation=file:%h/AZARK-core/azark-cognitive/crates/azark-cog-bridge/src/main.rs
+After=default.target
+
+[Service]
+Type=simple
+UMask=0077
+RuntimeDirectory=azark-core
+RuntimeDirectoryMode=0700
+Environment=AZARK_COGD_GRAPH_PROFILE=routing_plastic
+EnvironmentFile=-%h/.config/azark/azark.env
+Environment=AZARK_COGD_SOCKET=%t/azark-core/azark-cogd.sock
+Environment=AZARK_COGD_SNAPSHOT_DB=%h/.local/share/azark-core/cognitive/snapshots.redb
+Environment=CUDA_VISIBLE_DEVICES=
+Environment=RUST_LOG=info
+ExecStartPre=/usr/bin/env mkdir -p -m 0700 %h/.local/share/azark-core/cognitive
+ExecStart=%h/AZARK-core/azark-cognitive/target/release/azark-cogd
+Restart=on-failure
+RestartSec=3
+
+# Resource governance: CPU-only, strictly bounded RAM budget next to the core stack.
+Nice=5
+MemoryHigh=512M
+MemoryMax=768M
+
+# Clean SIGTERM shutdown removes the UDS socket file on exit.
+TimeoutStopSec=15
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

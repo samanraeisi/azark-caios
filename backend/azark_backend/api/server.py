@@ -36,6 +36,7 @@ from core.security.tool_audit import (
 )
 from api.v1.security_router import router as security_router
 from api.v1.overview_router import router as overview_router
+from api.v1.cognitive_router import router as cognitive_router
 from api.v1.dag_router import router as dag_router
 from api.v1.skills_router import router as skills_router
 from api.v1.voice_router import router as voice_router
@@ -285,6 +286,7 @@ def create_app() -> FastAPI:
     app.include_router(instruct_router, prefix="/api/v1", tags=["Agent Operations"])
     app.include_router(security_router)
     app.include_router(overview_router)
+    app.include_router(cognitive_router)
     app.include_router(dag_router)
     app.include_router(memory_router)
     app.include_router(evolution_router)

@@ -270,6 +270,166 @@ def test_with_ollama_starts_on_demand_only(cli, monkeypatch, capsys) -> None:
     assert ["systemctl", "--user", "start", "ollama.service"] not in runner.calls
 
 
+def _patch_systemd_with_optional_units(cli, monkeypatch, *, loaded_units: set[str], bulk_stop_rc: int = 0):
+    def handler(argv):
+        if argv[:2] == ["systemctl", "--user"] and "show" in argv:
+            unit = argv[3]
+            return _proc("loaded\n" if unit in loaded_units else "not-found\n")
+        if argv[:2] == ["systemctl", "--user"] and len(argv) > 2 and argv[2] == "stop":
+            if len(argv) > 4 and bulk_stop_rc != 0:
+                return _proc("", bulk_stop_rc, "Unit not loaded.")
+            return _proc("")
+        return _proc("")
+
+    runner = _fake_runner(handler)
+    monkeypatch.setattr(cli, "_run_process", runner)
+    monkeypatch.setattr(cli, "detect_systemd_user", lambda: True)
+    return runner
+
+
+def test_up_and_autostart_auto_start_ollama_and_kiwix_when_installed(cli, monkeypatch, capsys) -> None:
+    monkeypatch.delenv("AZARK_OLLAMA_ENABLED", raising=False)
+    monkeypatch.delenv("AZARK_KIWIX_ENABLED", raising=False)
+    monkeypatch.setenv("AZARK_COGD_ENABLED", "0")
+    loaded = {"azark-ollama.service", "azark-kiwix.service"}
+    runner = _patch_systemd_with_optional_units(cli, monkeypatch, loaded_units=loaded)
+
+    open_ports: set[int] = set()
+
+    def fake_run_with_ports(argv, timeout=10):
+        res = runner(argv, timeout=timeout)
+        if argv[:3] == ["systemctl", "--user", "start"]:
+            if "azark-ollama.service" in argv:
+                open_ports.add(11434)
+            if "azark-kiwix.service" in argv:
+                open_ports.add(8090)
+        return res
+
+    monkeypatch.setattr(cli, "_run_process", fake_run_with_ports)
+    monkeypatch.setattr(cli, "_is_port_open", lambda _host, port, **_k: port in open_ports)
+    monkeypatch.setattr(cli, "_probe_http", lambda url, **_k: (True, 200, "ok"))
+
+    assert _run_main(cli, monkeypatch, ["up"]) == 0
+    out = capsys.readouterr().out
+    assert ["systemctl", "--user", "start", "azark-ollama.service"] in runner.calls
+    assert ["systemctl", "--user", "start", "azark-kiwix.service"] in runner.calls
+    assert "- ollama http://127.0.0.1:11434: ready" in out
+    assert "- kiwix http://127.0.0.1:8090: ready" in out
+    _assert_no_autostart_calls(runner.calls)
+
+    # --autostart shares lifecycle_up and starts both units the same way.
+    runner.calls.clear()
+    open_ports.clear()
+    backend_probes = iter([False, True])
+    monkeypatch.setattr(cli, "_backend_online", lambda: next(backend_probes))
+    _FakeInteractiveCLI.instances = 0
+    monkeypatch.setattr(cli, "AzarkCLI", _FakeInteractiveCLI)
+    monkeypatch.setattr(sys, "argv", ["azark", "--autostart", "status check"])
+    cli.main()
+    autostart_out = capsys.readouterr().out
+    assert ["systemctl", "--user", "start", "azark-ollama.service"] in runner.calls
+    assert ["systemctl", "--user", "start", "azark-kiwix.service"] in runner.calls
+    assert "- ollama http://127.0.0.1:11434: ready" in autostart_out
+    assert "- kiwix http://127.0.0.1:8090: ready" in autostart_out
+    assert _FakeInteractiveCLI.instances == 1
+    _assert_no_autostart_calls(runner.calls)
+
+
+def test_up_optional_services_respect_env_opt_out(cli, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("AZARK_OLLAMA_ENABLED", "0")
+    monkeypatch.setenv("AZARK_KIWIX_ENABLED", "0")
+    monkeypatch.setenv("AZARK_COGD_ENABLED", "0")
+    runner = _patch_systemd_with_optional_units(
+        cli, monkeypatch, loaded_units={"azark-ollama.service", "azark-kiwix.service"}
+    )
+    monkeypatch.setattr(cli, "_is_port_open", lambda *_a, **_k: False)
+    monkeypatch.setattr(cli, "_probe_http", lambda *_a, **_k: (True, 200, "ok"))
+
+    assert _run_main(cli, monkeypatch, ["up", "--no-wait"]) == 0
+    out = capsys.readouterr().out
+    assert ["systemctl", "--user", "start", "azark-ollama.service"] not in runner.calls
+    assert ["systemctl", "--user", "start", "azark-kiwix.service"] not in runner.calls
+    assert "AZARK_OLLAMA_ENABLED=0" in out
+    assert "AZARK_KIWIX_ENABLED=0" in out
+
+    # JSON output stays strictly valid JSON and records disabled status.
+    runner.calls.clear()
+    assert _run_main(cli, monkeypatch, ["up", "--no-wait", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ollama"]["enabled"] is False
+    assert payload["ollama"]["reason"] == "disabled_by_env"
+    assert payload["kiwix"]["enabled"] is False
+    assert payload["kiwix"]["reason"] == "disabled_by_env"
+
+
+def test_up_optional_services_skip_uninstalled_and_report_not_ready(cli, monkeypatch, capsys) -> None:
+    monkeypatch.delenv("AZARK_OLLAMA_ENABLED", raising=False)
+    monkeypatch.delenv("AZARK_KIWIX_ENABLED", raising=False)
+    monkeypatch.setenv("AZARK_COGD_ENABLED", "0")
+    runner = _patch_systemd_with_optional_units(cli, monkeypatch, loaded_units=set())
+    monkeypatch.setattr(cli, "_is_port_open", lambda *_a, **_k: False)
+    monkeypatch.setattr(cli, "_probe_http", lambda *_a, **_k: (False, 0, "down"))
+
+    assert _run_main(cli, monkeypatch, ["up"]) == 0
+    out = capsys.readouterr().out
+    assert ["systemctl", "--user", "start", "azark-ollama.service"] not in runner.calls
+    assert ["systemctl", "--user", "start", "azark-kiwix.service"] not in runner.calls
+    assert "not installed" in out
+
+    # Installed but still unreachable after start prints concise failure hint.
+    runner = _patch_systemd_with_optional_units(
+        cli, monkeypatch, loaded_units={"azark-ollama.service", "azark-kiwix.service"}
+    )
+    assert _run_main(cli, monkeypatch, ["up"]) == 0
+    out = capsys.readouterr().out
+    assert "- ollama http://127.0.0.1:11434: not ready" in out
+    assert "- kiwix http://127.0.0.1:8090: not ready" in out
+
+
+def test_optional_services_guard_non_systemd_and_windows(cli, monkeypatch, capsys) -> None:
+    monkeypatch.delenv("AZARK_OLLAMA_ENABLED", raising=False)
+    monkeypatch.delenv("AZARK_KIWIX_ENABLED", raising=False)
+
+    def _boom(*_a, **_k):  # pragma: no cover - must never run without systemd
+        raise AssertionError("systemctl must not be invoked on non-systemd/Windows hosts")
+
+    monkeypatch.setattr(cli, "_run_process", _boom)
+    monkeypatch.setattr(cli, "detect_systemd_user", lambda: False)
+    monkeypatch.setattr(cli, "_is_port_open", lambda *_a, **_k: False)
+
+    assert cli.detect_systemd_user is not None
+    ollama_res = cli.ensure_ollama_service_on_demand()
+    kiwix_res = cli.ensure_kiwix_service_on_demand()
+    capsys.readouterr()
+    assert ollama_res["reason"] == "no_systemd"
+    assert ollama_res["started"] is False
+    assert kiwix_res["reason"] == "no_systemd"
+    assert kiwix_res["started"] is False
+
+
+def test_down_stops_ollama_and_kiwix_tolerating_missing_units(cli, monkeypatch) -> None:
+    # Bulk stop includes both optional units.
+    runner = _patch_systemd_with_optional_units(
+        cli, monkeypatch, loaded_units={"azark-ollama.service", "azark-kiwix.service"}
+    )
+    assert _run_main(cli, monkeypatch, ["down"]) == 0
+    bulk_stop = [c for c in runner.calls if c[:3] == ["systemctl", "--user", "stop"]]
+    assert bulk_stop
+    assert "azark-ollama.service" in bulk_stop[0]
+    assert "azark-kiwix.service" in bulk_stop[0]
+    assert "azark-cogd.service" in bulk_stop[0]
+
+    # When bulk fails because optional units are uninstalled, core stops and exit code stays 0.
+    runner = _patch_systemd_with_optional_units(
+        cli, monkeypatch, loaded_units={"azark-backend.service"}, bulk_stop_rc=1
+    )
+    assert _run_main(cli, monkeypatch, ["down"]) == 0
+    per_unit_stops = [c for c in runner.calls if c[:3] == ["systemctl", "--user", "stop"] and len(c) == 4]
+    assert ["systemctl", "--user", "stop", "azark-backend.service"] in per_unit_stops
+    assert ["systemctl", "--user", "stop", "azark-ollama.service"] not in per_unit_stops
+    assert ["systemctl", "--user", "stop", "azark-kiwix.service"] not in per_unit_stops
+
+
 # -- down: default zero-footprint vs --keep-db vs --battery-save --------------
 
 

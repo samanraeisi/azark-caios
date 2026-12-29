@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 azark-cog-graph = { path = "../azark-cog-graph" }
+azark-cog-memory = { path = "../azark-cog-memory" }
 azark-cog-persistence = { path = "../azark-cog-persistence" }
 azark-cog-runtime = { path = "../azark-cog-runtime" }
 azark-cog-types = { path = "../azark-cog-types" }

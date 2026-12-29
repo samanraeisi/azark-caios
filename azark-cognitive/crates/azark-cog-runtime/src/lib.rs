@@ -2,14 +2,18 @@
 
 //! Deterministic wave activation runtime for the AZARK CAIOS cognitive graph.
 //!
-//! Key Phase P1 guarantees:
+//! Key guarantees:
 //! - Explicitly bounded `rayon` thread pool (default 4 threads).
 //! - Wait-free snapshot acquisition via `arc-swap` (`SharedGraph`).
 //! - Strict `ResourceBudget` enforcement (memory, wall-time, steps, active nodes).
 //! - Per-node panic isolation via `std::panic::catch_unwind`.
-//! - Zero automatic plasticity updates (weights stay strictly frozen across waves).
+//! - Session-scoped eligibility traces (`TraceBank`) and Delta-Rule Fast Weights
+//!   (`FastWeightBank`) with bounded LRU eviction and zero cross-session bleed.
+//! - Plasticity updates happen exclusively via `prepare_verified_commit` /
+//!   `publish_committed_graph` after receipt verification and `redb` persistence.
 //! - Bit-exact deterministic output across runs and process restarts.
 
+use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,6 +22,9 @@ use azark_cog_compute::{ComputeBackend, CpuSimdBackend};
 use azark_cog_graph::{
     accumulate_eligibility_traces, CognitiveGraph, CognitiveNodeKernel, FastLinearGateKernel,
     GraphError, NodeContext, PlasticityConfig, SharedGraph, SynapseEngine,
+};
+use azark_cog_memory::{
+    FastWeightBank, FastWeightConfig, MemoryError, SessionMemoryPrior, SessionScope,
 };
 use azark_cog_types::{
     ContractError, Digest256, LearningUpdate, MemoryPrior, NodeId, ResourceBudget, SessionId,
@@ -39,6 +46,8 @@ pub enum RuntimeError {
     Contract(#[from] ContractError),
     #[error("graph error: {0}")]
     Graph(#[from] GraphError),
+    #[error("working-memory error: {0}")]
+    Memory(#[from] MemoryError),
     #[error("unknown entry node id: {0:?}")]
     UnknownEntryNode(NodeId),
     #[error("input vector length {actual} exceeds graph dimension {dim}")]
@@ -53,6 +62,7 @@ pub struct RuntimeConfig {
     pub thread_pool_size: usize,
     pub default_budget: ResourceBudget,
     pub plasticity: PlasticityConfig,
+    pub memory: FastWeightConfig,
 }
 
 impl Default for RuntimeConfig {
@@ -67,6 +77,7 @@ impl Default for RuntimeConfig {
                 max_memory_mib: 64,
             },
             plasticity: PlasticityConfig::default(),
+            memory: FastWeightConfig::default(),
         }
     }
 }
@@ -82,9 +93,106 @@ pub struct PreparedPlasticCommit {
 }
 
 #[derive(Debug, Clone)]
-struct TraceBuffer {
+struct TraceSlot {
     traces: Vec<f32>,
     last_activations: Vec<f32>,
+    last_access_tick: u64,
+}
+
+const DEFAULT_TRACE_SESSION: SessionId = SessionId::new([0u8; 16]);
+
+/// Session-scoped eligibility trace bank with bounded LRU capacity matching `FastWeightBank`.
+struct TraceBank {
+    max_sessions: usize,
+    slots: HashMap<SessionId, TraceSlot>,
+    tick: u64,
+}
+
+impl TraceBank {
+    fn new(max_sessions: usize) -> Self {
+        Self {
+            max_sessions: max_sessions.max(1),
+            slots: HashMap::with_capacity(max_sessions.min(64)),
+            tick: 0,
+        }
+    }
+
+    fn slot_mut(&mut self, session_id: SessionId, graph: &CognitiveGraph) -> &mut TraceSlot {
+        self.tick = self.tick.saturating_add(1);
+        let tick = self.tick;
+        if !self.slots.contains_key(&session_id) && self.slots.len() >= self.max_sessions {
+            self.evict_lru();
+        }
+        let slot = self.slots.entry(session_id).or_insert_with(|| TraceSlot {
+            traces: graph.syn_eligibility_traces().to_vec(),
+            last_activations: graph.last_node_activations().to_vec(),
+            last_access_tick: tick,
+        });
+        slot.last_access_tick = tick;
+        if slot.traces.len() != graph.num_synapses() {
+            slot.traces = vec![0.0_f32; graph.num_synapses()];
+        }
+        if slot.last_activations.len() != graph.num_nodes() {
+            slot.last_activations = vec![0.0_f32; graph.num_nodes()];
+        }
+        slot
+    }
+
+    fn read_for_commit(
+        &self,
+        session_id: SessionId,
+        graph: &CognitiveGraph,
+    ) -> (Vec<f32>, Vec<f32>) {
+        match self.slots.get(&session_id) {
+            Some(slot) => (
+                if slot.traces.len() == graph.num_synapses() {
+                    slot.traces.clone()
+                } else {
+                    vec![0.0_f32; graph.num_synapses()]
+                },
+                if slot.last_activations.len() == graph.num_nodes() {
+                    slot.last_activations.clone()
+                } else {
+                    vec![0.0_f32; graph.num_nodes()]
+                },
+            ),
+            None => (
+                graph.syn_eligibility_traces().to_vec(),
+                graph.last_node_activations().to_vec(),
+            ),
+        }
+    }
+
+    fn reset_session(&mut self, session_id: SessionId) -> bool {
+        if let Some(mut slot) = self.slots.remove(&session_id) {
+            slot.traces.fill(0.0);
+            slot.last_activations.fill(0.0);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn clear_all(&mut self) {
+        for slot in self.slots.values_mut() {
+            slot.traces.fill(0.0);
+            slot.last_activations.fill(0.0);
+        }
+        self.slots.clear();
+    }
+
+    fn evict_lru(&mut self) {
+        if let Some((&oldest_id, _)) = self
+            .slots
+            .iter()
+            .min_by_key(|(_, slot)| slot.last_access_tick)
+        {
+            if let Some(mut evicted) = self.slots.remove(&oldest_id) {
+                evicted.traces.fill(0.0);
+                evicted.last_activations.fill(0.0);
+            }
+        }
+    }
 }
 
 /// Input parameters for a single deterministic wave execution.
@@ -142,7 +250,8 @@ pub struct CognitiveRuntime {
     backend: Arc<dyn ComputeBackend>,
     kernel: Arc<dyn CognitiveNodeKernel>,
     synapse_engine: SynapseEngine,
-    trace_buffer: Mutex<TraceBuffer>,
+    trace_bank: Mutex<TraceBank>,
+    session_memory: Mutex<FastWeightBank>,
 }
 
 impl CognitiveRuntime {
@@ -165,13 +274,10 @@ impl CognitiveRuntime {
         if config.thread_pool_size == 0 {
             return Err(RuntimeError::InvalidConfig("thread_pool_size must be >= 1"));
         }
+        let max_sessions = config.memory.max_sessions;
         let synapse_engine = SynapseEngine::new(config.plasticity)?;
-        let initial = shared_graph.load();
-        let initial_traces = TraceBuffer {
-            traces: initial.syn_eligibility_traces().to_vec(),
-            last_activations: initial.last_node_activations().to_vec(),
-        };
-        drop(initial);
+        let session_memory = FastWeightBank::new(config.memory)?;
+        let trace_bank = TraceBank::new(max_sessions);
         let pool = ThreadPoolBuilder::new()
             .num_threads(config.thread_pool_size)
             .thread_name(|idx| format!("azark-cog-w{idx}"))
@@ -186,7 +292,8 @@ impl CognitiveRuntime {
             backend,
             kernel,
             synapse_engine,
-            trace_buffer: Mutex::new(initial_traces),
+            trace_bank: Mutex::new(trace_bank),
+            session_memory: Mutex::new(session_memory),
         })
     }
 
@@ -194,54 +301,107 @@ impl CognitiveRuntime {
         &self.synapse_engine
     }
 
-    /// Resets active session eligibility traces and last activations to zeros.
-    pub fn reset_traces(&self) {
-        let g = self.shared_graph.load();
-        if let Ok(mut buf) = self.trace_buffer.lock() {
-            buf.traces = vec![0.0_f32; g.num_synapses()];
-            buf.last_activations = vec![0.0_f32; g.num_nodes()];
-        }
-    }
-
-    /// Restores active eligibility traces and last activations from the current graph snapshot.
-    pub fn restore_traces_from_graph(&self) {
-        let g = self.shared_graph.load();
-        if let Ok(mut buf) = self.trace_buffer.lock() {
-            buf.traces = g.syn_eligibility_traces().to_vec();
-            buf.last_activations = g.last_node_activations().to_vec();
-        }
-    }
-
-    /// Returns a snapshot copy of the current active eligibility traces.
-    pub fn current_traces(&self) -> Vec<f32> {
-        self.trace_buffer
+    /// Writes a `(key, value)` binding into the session-scoped Delta-Rule Fast Weights bank.
+    pub fn record_session_memory(
+        &self,
+        session_id: SessionId,
+        key: &[f32],
+        value: &[f32],
+    ) -> Result<(), RuntimeError> {
+        let mut bank = self
+            .session_memory
             .lock()
-            .map(|b| b.traces.clone())
+            .map_err(|_| RuntimeError::InvalidConfig("session memory mutex poisoned"))?;
+        bank.write(session_id, key, value)?;
+        Ok(())
+    }
+
+    /// Queries the session-scoped fast-weight bank for a strictly read-only advisory prior.
+    pub fn query_memory_prior(
+        &self,
+        session_id: SessionId,
+        target_node: NodeId,
+        query_text: &str,
+        max_priors: u32,
+    ) -> Result<Vec<SessionMemoryPrior>, RuntimeError> {
+        let mut bank = self
+            .session_memory
+            .lock()
+            .map_err(|_| RuntimeError::InvalidConfig("session memory mutex poisoned"))?;
+        Ok(bank.query_memory_prior(session_id, target_node, query_text, max_priors)?)
+    }
+
+    /// Clears and zeroes both the session's fast-weight slot and eligibility trace slot.
+    pub fn reset_session_memory(&self, session_id: SessionId) -> bool {
+        let mem_cleared = self
+            .session_memory
+            .lock()
+            .map(|mut bank| bank.reset_session(session_id))
+            .unwrap_or(false);
+        let trace_cleared = self
+            .trace_bank
+            .lock()
+            .map(|mut bank| bank.reset_session(session_id))
+            .unwrap_or(false);
+        mem_cleared || trace_cleared
+    }
+
+    /// Returns the number of active sessions currently resident in working memory.
+    pub fn active_memory_sessions(&self) -> usize {
+        self.session_memory
+            .lock()
+            .map(|bank| bank.active_session_count())
+            .unwrap_or(0)
+    }
+
+    /// Returns the number of active sessions currently holding eligibility traces.
+    pub fn active_trace_sessions(&self) -> usize {
+        self.trace_bank
+            .lock()
+            .map(|bank| bank.slots.len())
+            .unwrap_or(0)
+    }
+
+    /// Clears all active session eligibility trace buffers.
+    pub fn reset_traces(&self) {
+        if let Ok(mut bank) = self.trace_bank.lock() {
+            bank.clear_all();
+        }
+    }
+
+    /// Clears all active session eligibility trace buffers after rollback so
+    /// subsequent waves inherit the restored graph snapshot cleanly.
+    pub fn restore_traces_from_graph(&self) {
+        if let Ok(mut bank) = self.trace_bank.lock() {
+            bank.clear_all();
+        }
+    }
+
+    /// Returns a snapshot copy of the default session's eligibility traces.
+    pub fn current_traces(&self) -> Vec<f32> {
+        self.current_traces_for_session(DEFAULT_TRACE_SESSION)
+    }
+
+    /// Returns a snapshot copy of a specific session's eligibility traces.
+    pub fn current_traces_for_session(&self, session_id: SessionId) -> Vec<f32> {
+        let g = self.shared_graph.load();
+        self.trace_bank
+            .lock()
+            .map(|bank| bank.read_for_commit(session_id, &g).0)
             .unwrap_or_default()
     }
 
     /// Prepares a verified three-factor plasticity commit against the current
-    /// wait-free graph snapshot and active eligibility traces without mutating
-    /// live state yet (so callers can persist to `redb` first).
+    /// wait-free graph snapshot and `receipt.session_id`'s eligibility traces
+    /// without mutating live state yet (so callers can persist to `redb` first).
     pub fn prepare_verified_commit(
         &self,
         receipt: &VerifiedOutcomeReceipt,
         target_synapse_ids: Option<&[SynapseId]>,
     ) -> Result<PreparedPlasticCommit, RuntimeError> {
         let pre_graph = self.shared_graph.load_full();
-        let (traces, last_act) = match self.trace_buffer.lock() {
-            Ok(guard) => (
-                if guard.traces.len() == pre_graph.num_synapses() {
-                    guard.traces.clone()
-                } else {
-                    vec![0.0_f32; pre_graph.num_synapses()]
-                },
-                if guard.last_activations.len() == pre_graph.num_nodes() {
-                    guard.last_activations.clone()
-                } else {
-                    vec![0.0_f32; pre_graph.num_nodes()]
-                },
-            ),
+        let (traces, last_act) = match self.trace_bank.lock() {
+            Ok(guard) => guard.read_for_commit(receipt.session_id, &pre_graph),
             Err(_) => (
                 vec![0.0_f32; pre_graph.num_synapses()],
                 vec![0.0_f32; pre_graph.num_nodes()],
@@ -264,14 +424,11 @@ impl CognitiveRuntime {
     }
 
     /// Atomically publishes a persisted plasticity commit via `arc-swap` and
-    /// synchronizes the active eligibility trace buffer to the committed graph.
+    /// clears active session eligibility trace buffers.
     pub fn publish_committed_graph(&self, post_graph: CognitiveGraph) {
-        let next_traces = post_graph.syn_eligibility_traces().to_vec();
-        let next_act = post_graph.last_node_activations().to_vec();
         self.shared_graph.swap(post_graph);
-        if let Ok(mut buf) = self.trace_buffer.lock() {
-            buf.traces = next_traces;
-            buf.last_activations = next_act;
+        if let Ok(mut bank) = self.trace_bank.lock() {
+            bank.clear_all();
         }
     }
 
@@ -297,7 +454,8 @@ impl CognitiveRuntime {
 
     /// Executes a deterministic multi-step activation wave over a wait-free graph snapshot.
     ///
-    /// Synaptic weights are strictly immutable in Phase P1.
+    /// Never mutates synaptic weights directly; updates only the caller's session-scoped
+    /// eligibility traces and (when `input_vector` is non-empty) working-memory slot.
     pub fn execute_wave(&self, input: &WaveInput) -> Result<WaveResult, RuntimeError> {
         let start = Instant::now();
 
@@ -401,6 +559,28 @@ impl CognitiveRuntime {
             }
         }
 
+        // Read-only consultation of session-scoped Delta-Rule Fast Weights (never mutates graph or KG).
+        if let Some(idx) = entry_idx {
+            if let Ok(mut bank) = self.session_memory.lock() {
+                if bank.has_session(input.session_id) {
+                    let q_vec = SessionScope::encode_query_vector(
+                        &input.trace_id,
+                        bank.config().model_dim(),
+                    );
+                    if let Ok(Some(recall)) = bank.query(input.session_id, &q_vec) {
+                        let offset = idx * dim;
+                        let copy_len = dim.min(recall.len());
+                        for j in 0..copy_len {
+                            let val = recall[j];
+                            if val.is_finite() {
+                                curr_states[offset + j] += 0.05 * val;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let deadline = if input.budget.max_wall_time_ms > 0 {
             Some(start + Duration::from_millis(input.budget.max_wall_time_ms))
         } else {
@@ -411,6 +591,7 @@ impl CognitiveRuntime {
         let mut budget_exhausted = false;
         let mut budget_exhaustion_reason: Option<String> = None;
         let mut panicked_seen = vec![false; n];
+        let mut prev_step_scores: Option<Vec<f32>> = None;
 
         let node_ids = graph.node_ids();
         let node_kinds = graph.node_kinds();
@@ -418,13 +599,16 @@ impl CognitiveRuntime {
         let backend_ref = self.backend.as_ref();
         let kernel_ref = self.kernel.as_ref();
 
-        for _step in 0..input.budget.max_wave_steps {
+        for step in 0..input.budget.max_wave_steps {
             if let Some(dl) = deadline {
                 if Instant::now() >= dl {
                     budget_exhausted = true;
                     budget_exhaustion_reason = Some("max_wall_time_ms_exceeded".to_string());
                     break;
                 }
+            }
+            if step > 0 {
+                prev_step_scores = Some(scores.clone());
             }
 
             let curr_ref = curr_states.as_slice();
@@ -555,24 +739,51 @@ impl CognitiveRuntime {
             &curr_states,
         );
 
-        // Update session eligibility traces (never mutates graph weights).
-        if let Ok(mut buf) = self.trace_buffer.lock() {
-            if buf.traces.len() != graph.num_synapses() {
-                buf.traces = vec![0.0_f32; graph.num_synapses()];
-            }
-            if buf.last_activations.len() != graph.num_nodes() {
-                buf.last_activations = vec![0.0_f32; graph.num_nodes()];
-            }
-            let prev = buf.last_activations.clone();
+        // Update session-scoped eligibility traces (never mutates graph weights).
+        if let Ok(mut bank) = self.trace_bank.lock() {
+            let slot = bank.slot_mut(input.session_id, graph);
+            let prev = if slot.last_activations.iter().any(|&v| v > 0.0) {
+                slot.last_activations.clone()
+            } else if let Some(step_prev) = prev_step_scores.as_deref() {
+                step_prev.to_vec()
+            } else {
+                slot.last_activations.clone()
+            };
             let _ = accumulate_eligibility_traces(
                 graph,
                 self.synapse_engine.config().trace_gamma,
                 &prev,
                 &scores,
-                &mut buf.traces,
+                &mut slot.traces,
                 None,
             );
-            buf.last_activations.copy_from_slice(&scores);
+            slot.last_activations.copy_from_slice(&scores);
+        }
+
+        // Record wave projection into strictly session-scoped working memory when
+        // input_vector is non-empty (zero write handle to graph weights or KG).
+        if !input.input_vector.is_empty() {
+            if let Ok(mut bank) = self.session_memory.lock() {
+                let mem_dim = bank.config().model_dim();
+                let key = if !input.trace_id.is_empty() {
+                    SessionScope::encode_query_vector(&input.trace_id, mem_dim)
+                } else {
+                    project_vector(&input.input_vector, mem_dim)
+                };
+                let value = if !scores.is_empty() {
+                    project_vector(&scores, mem_dim)
+                } else {
+                    project_vector(&input.input_vector, mem_dim)
+                };
+                if let Err(err) = bank.write(input.session_id, &key, &value) {
+                    tracing::warn!(
+                        trace_id = %input.trace_id,
+                        session_id = %input.session_id.to_hex(),
+                        error = %err,
+                        "failed to record wave fast-weight memory binding"
+                    );
+                }
+            }
         }
 
         let elapsed_us = start.elapsed().as_micros() as u64;
@@ -605,6 +816,15 @@ impl CognitiveRuntime {
             elapsed_us,
         })
     }
+}
+
+fn project_vector(src: &[f32], target_dim: usize) -> Vec<f32> {
+    let mut out = vec![0.0_f32; target_dim];
+    let copy_len = src.len().min(target_dim);
+    for (dst, &val) in out[..copy_len].iter_mut().zip(src[..copy_len].iter()) {
+        *dst = if val.is_finite() { val } else { 0.0 };
+    }
+    out
 }
 
 fn hash_f32_slice(hasher: &mut blake3::Hasher, values: &[f32]) {
@@ -800,5 +1020,40 @@ mod tests {
             ))
             .expect("active budget handled");
         assert!(active_res.activated_node_ids.len() <= 2);
+    }
+
+    #[test]
+    fn eligibility_traces_are_session_scoped_and_cleared_on_reset() {
+        let g = azark_cog_graph::build_routing_plastic_graph(12, 36, 16, 77).expect("graph");
+        let rt = CognitiveRuntime::new(SharedGraph::new(g), RuntimeConfig::default()).expect("rt");
+        let sid_a = SessionId::new([0xA1; 16]);
+        let sid_b = SessionId::new([0xB2; 16]);
+
+        let wave_a = WaveInput {
+            session_id: sid_a,
+            trace_id: "trace-iso-a".into(),
+            entry_node_id: Some(NodeId(0)),
+            input_vector: vec![0.4_f32; 16],
+            budget: RuntimeConfig::default().default_budget,
+            advisory_priors: Vec::new(),
+        };
+        let _ = rt.execute_wave(&wave_a).expect("wave a");
+        let traces_a = rt.current_traces_for_session(sid_a);
+        let traces_b = rt.current_traces_for_session(sid_b);
+        assert!(traces_a.iter().any(|&t| t > 0.0));
+        assert!(traces_b.iter().all(|&t| t == 0.0));
+
+        assert!(rt.reset_session_memory(sid_a));
+        assert!(rt
+            .current_traces_for_session(sid_a)
+            .iter()
+            .all(|&t| t == 0.0));
+        assert_eq!(rt.active_trace_sessions(), 0);
+        assert_eq!(rt.active_memory_sessions(), 0);
+
+        let _ = rt.execute_wave(&wave_a).expect("wave a2");
+        assert_eq!(rt.active_trace_sessions(), 1);
+        rt.restore_traces_from_graph();
+        assert_eq!(rt.active_trace_sessions(), 0);
     }
 }
