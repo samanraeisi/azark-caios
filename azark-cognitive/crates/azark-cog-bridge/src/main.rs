@@ -16,6 +16,7 @@ use azark_cog_runtime::{CognitiveRuntime, RuntimeConfig};
 use azark_cog_types::ResourceBudget;
 
 struct CliArgs {
+    #[cfg_attr(not(unix), allow(dead_code))]
     uds: Option<PathBuf>,
     tcp: Option<SocketAddr>,
     snapshot_db: PathBuf,
