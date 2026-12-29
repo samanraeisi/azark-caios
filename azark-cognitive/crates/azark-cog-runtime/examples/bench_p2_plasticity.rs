@@ -254,6 +254,7 @@ fn run_ablation_arm(
             thread_pool_size: 4,
             default_budget: budget.clone(),
             plasticity,
+            ..RuntimeConfig::default()
         },
     )?;
 
@@ -355,6 +356,7 @@ fn verify_bit_exact_rollback(
             thread_pool_size: 4,
             default_budget: budget.clone(),
             plasticity: PlasticityConfig::default(),
+            ..RuntimeConfig::default()
         },
     )?;
 
@@ -437,6 +439,7 @@ fn verify_zero_permission_drift_fuzz(
             thread_pool_size: 4,
             default_budget: budget.clone(),
             plasticity: PlasticityConfig::default(),
+            ..RuntimeConfig::default()
         },
     )?;
 

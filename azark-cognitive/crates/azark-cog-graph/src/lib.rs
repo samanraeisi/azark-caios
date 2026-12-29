@@ -145,7 +145,8 @@ pub struct CognitiveGraph {
 }
 
 impl CognitiveGraph {
-    /// Builds a validated SoA `CognitiveGraph` with P1 frozen weights enforced by default.
+    /// Builds a validated SoA `CognitiveGraph`, setting `frozen` dynamically
+    /// from whether any synapse is plastic (`VerifiedThreeFactorPlastic`).
     pub fn build(
         version: u64,
         dim: usize,
@@ -174,6 +175,9 @@ impl CognitiveGraph {
 
         let num_nodes = node_ids.len();
         let num_syn = synapses.len();
+        let has_plastic_edges = synapses
+            .iter()
+            .any(|s| s.eligibility == LearningEligibility::VerifiedThreeFactorPlastic);
         Self::from_snapshot_data(GraphSnapshotData {
             version,
             dim,
@@ -183,7 +187,7 @@ impl CognitiveGraph {
             node_states,
             node_labels,
             synapses,
-            frozen: true,
+            frozen: !has_plastic_edges,
             syn_activation_counts: vec![0; num_syn],
             syn_success_counts: vec![0; num_syn],
             syn_failure_counts: vec![0; num_syn],
@@ -913,6 +917,139 @@ pub fn build_synthetic_graph(
     CognitiveGraph::build(1, dim, nodes, synapses)
 }
 
+/// Deterministic cognitive routing graph builder for Phase P3.6 opt-in
+/// `routing_plastic` daemon profile.
+///
+/// Includes both:
+/// - Immutable structural edges (`Dependency`, `DataFlow`, `Feedback` -> `Frozen`)
+/// - Capability-free plastic routing edges (`Activation`, `LearnedAssociation`,
+///   `Delegation` -> `VerifiedThreeFactorPlastic`)
+///
+/// Plastic weights remain unchanged during `execute_wave` and only update
+/// through `SynapseEngine::commit_verified_outcome` with a validated receipt.
+pub fn build_routing_plastic_graph(
+    num_nodes: usize,
+    num_synapses: usize,
+    dim: usize,
+    seed: u64,
+) -> Result<CognitiveGraph, GraphError> {
+    if dim == 0 {
+        return Err(GraphError::ZeroDimension);
+    }
+    const KINDS: [NodeKind; 12] = [
+        NodeKind::Perception,
+        NodeKind::Classifier,
+        NodeKind::Planner,
+        NodeKind::Reasoner,
+        NodeKind::MemoryReader,
+        NodeKind::MemoryAdvisor,
+        NodeKind::Retriever,
+        NodeKind::Verifier,
+        NodeKind::Critic,
+        NodeKind::Synthesizer,
+        NodeKind::Router,
+        NodeKind::Coordinator,
+    ];
+    let mut rng = DeterministicRng::new(seed ^ 0x5036_0001_u64);
+    let mut nodes = Vec::with_capacity(num_nodes);
+    for i in 0..num_nodes {
+        let initial_state: Vec<f32> = (0..dim).map(|_| rng.next_f32_signed() * 0.5).collect();
+        let threshold = 0.15 + 0.30 * rng.next_f32_unit();
+        nodes.push(NodeSpec {
+            id: NodeId(i as u32),
+            kind: KINDS[i % KINDS.len()],
+            threshold,
+            initial_state,
+            label: format!("route-node-{i}"),
+        });
+    }
+
+    let mut synapses = Vec::with_capacity(num_synapses);
+    if num_nodes > 0 {
+        for e in 0..num_synapses {
+            let (src, dst) = if e < num_nodes {
+                (e, (e + 1) % num_nodes)
+            } else {
+                let s = (rng.next_u64() as usize) % num_nodes;
+                let mut t = (rng.next_u64() as usize) % num_nodes;
+                if num_nodes > 1 && t == s {
+                    t = (t + 1) % num_nodes;
+                }
+                (s, t)
+            };
+
+            let (kind, eligibility, weight, w_min, w_max, confidence) = match e % 6 {
+                0 => (
+                    SynapseKind::Activation,
+                    LearningEligibility::VerifiedThreeFactorPlastic,
+                    0.25 + 0.50 * rng.next_f32_unit(),
+                    0.05,
+                    0.95,
+                    0.5,
+                ),
+                1 => (
+                    SynapseKind::LearnedAssociation,
+                    LearningEligibility::VerifiedThreeFactorPlastic,
+                    0.25 + 0.50 * rng.next_f32_unit(),
+                    0.05,
+                    0.95,
+                    0.5,
+                ),
+                2 => (
+                    SynapseKind::Delegation,
+                    LearningEligibility::VerifiedThreeFactorPlastic,
+                    0.25 + 0.50 * rng.next_f32_unit(),
+                    0.10,
+                    0.90,
+                    0.5,
+                ),
+                3 => (
+                    SynapseKind::Dependency,
+                    LearningEligibility::Frozen,
+                    0.30 + 0.40 * rng.next_f32_unit(),
+                    0.0,
+                    1.0,
+                    1.0,
+                ),
+                4 => (
+                    SynapseKind::DataFlow,
+                    LearningEligibility::Frozen,
+                    0.30 + 0.40 * rng.next_f32_unit(),
+                    0.0,
+                    1.0,
+                    1.0,
+                ),
+                _ => (
+                    SynapseKind::Feedback,
+                    LearningEligibility::Frozen,
+                    0.30 + 0.40 * rng.next_f32_unit(),
+                    0.0,
+                    1.0,
+                    1.0,
+                ),
+            };
+
+            let syn = Synapse::new(
+                SynapseId(e as u32),
+                NodeId(src as u32),
+                NodeId(dst as u32),
+                GraphDomain::CognitiveGraph,
+                kind,
+                weight,
+                w_min,
+                w_max,
+                confidence,
+                eligibility,
+                1,
+            )?;
+            assert_synapse_capability_free(&syn)?;
+            synapses.push(syn);
+        }
+    }
+
+    CognitiveGraph::build(1, dim, nodes, synapses)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1239,5 +1376,35 @@ mod tests {
         for syn in out.next_graph.synapses() {
             assert_synapse_capability_free(syn).expect("capability-free");
         }
+    }
+
+    #[test]
+    fn routing_plastic_graph_contains_frozen_and_plastic_capability_free_edges() {
+        let g = build_routing_plastic_graph(24, 96, 64, 2026).expect("routing plastic graph");
+        assert_eq!(g.num_nodes(), 24);
+        assert_eq!(g.num_synapses(), 96);
+        assert_eq!(g.dim(), 64);
+        assert!(!g.is_frozen());
+
+        let mut plastic_count = 0usize;
+        let mut frozen_count = 0usize;
+        for syn in g.synapses() {
+            assert_synapse_capability_free(syn).expect("capability-free");
+            match syn.eligibility {
+                LearningEligibility::VerifiedThreeFactorPlastic => {
+                    assert!(syn.kind.is_plastic());
+                    plastic_count += 1;
+                }
+                LearningEligibility::Frozen => {
+                    assert!(!syn.kind.is_plastic());
+                    frozen_count += 1;
+                }
+                LearningEligibility::SessionWorkingMemoryOnly => {
+                    panic!("unexpected SessionWorkingMemoryOnly eligibility in routing_plastic")
+                }
+            }
+        }
+        assert!(plastic_count > 0 && frozen_count > 0);
+        assert_eq!(plastic_count + frozen_count, 96);
     }
 }

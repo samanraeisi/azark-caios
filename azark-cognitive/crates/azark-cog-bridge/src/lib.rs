@@ -2,10 +2,10 @@
 
 //! gRPC IPC bridge implementing `azark.cognitive.v1.CognitiveEngineService`.
 //!
-//! Phase P1 wiring:
-//! - Implemented end-to-end: `HealthCheck`, `ExecuteWave`, `CreateSnapshot`, `RollbackSnapshot`.
-//! - Fail-closed `Status::unimplemented`: `CommitVerifiedOutcome`, `QueryMemoryPrior`,
-//!   `ResetSessionMemory`, `CompileClusterManifest` (deferred to P2-P8).
+//! Implemented RPCs:
+//! - `HealthCheck`, `ExecuteWave`, `CommitVerifiedOutcome`, `QueryMemoryPrior`,
+//!   `ResetSessionMemory`, `CreateSnapshot`, `RollbackSnapshot`.
+//! - Fail-closed `Status::unimplemented`: `CompileClusterManifest` (deferred to P7+).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -41,7 +41,7 @@ use proto::{
 
 pub const PROTOCOL_VERSION: &str = "azark.cognitive.v1";
 
-/// Concrete P1 gRPC service wrapping `CognitiveRuntime` and `SnapshotStore`.
+/// Concrete gRPC service wrapping `CognitiveRuntime` and `SnapshotStore`.
 #[derive(Clone)]
 pub struct CognitiveEngineGrpc {
     runtime: Arc<CognitiveRuntime>,
@@ -208,20 +208,61 @@ impl CognitiveEngineService for CognitiveEngineGrpc {
 
     async fn query_memory_prior(
         &self,
-        _request: Request<QueryMemoryPriorRequest>,
+        request: Request<QueryMemoryPriorRequest>,
     ) -> Result<Response<QueryMemoryPriorResponse>, Status> {
-        Err(Status::unimplemented(
-            "QueryMemoryPrior is deferred to Phase P3+ in P1",
-        ))
+        let req = request.into_inner();
+        let session_id = parse_session_id(&req.session_id).map_err(|e| *e)?;
+        let target_node = NodeId(req.target_node_id);
+        let max_priors = if req.max_priors == 0 {
+            1
+        } else {
+            req.max_priors
+        };
+        let query_text = req.query_text;
+        let runtime = Arc::clone(&self.runtime);
+
+        let priors = tokio::task::spawn_blocking(move || {
+            runtime.query_memory_prior(session_id, target_node, &query_text, max_priors)
+        })
+        .await
+        .map_err(|e| Status::internal(format!("memory prior worker join error: {e}")))?
+        .map_err(map_runtime_error)?;
+
+        let proto_priors = priors
+            .into_iter()
+            .map(|p| proto::MemoryPrior {
+                prior_id: p.prior_id,
+                domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node: p.target_node.0,
+                score: p.score,
+                source_digest: p.source_digest.as_bytes().to_vec(),
+                summary: p.summary,
+                read_only_advisory: true,
+            })
+            .collect();
+
+        Ok(Response::new(QueryMemoryPriorResponse {
+            priors: proto_priors,
+        }))
     }
 
     async fn reset_session_memory(
         &self,
-        _request: Request<ResetSessionMemoryRequest>,
+        request: Request<ResetSessionMemoryRequest>,
     ) -> Result<Response<ResetSessionMemoryResponse>, Status> {
-        Err(Status::unimplemented(
-            "ResetSessionMemory is deferred to Phase P2+ in P1",
-        ))
+        let req = request.into_inner();
+        let session_id = parse_session_id(&req.session_id).map_err(|e| *e)?;
+        let cleared = self.runtime.reset_session_memory(session_id);
+        tracing::info!(
+            session_id = %session_id.to_hex(),
+            cleared,
+            reason = %req.reason,
+            "reset session working memory"
+        );
+        Ok(Response::new(ResetSessionMemoryResponse {
+            cleared,
+            sessions_affected: u32::from(cleared),
+        }))
     }
 
     async fn create_snapshot(
@@ -422,12 +463,104 @@ pub async fn serve_tcp(
     addr: SocketAddr,
     service: CognitiveEngineGrpc,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    serve_tcp_with_shutdown(addr, service, std::future::pending()).await
+}
+
+/// Serves `CognitiveEngineService` over loopback TCP until `shutdown` completes.
+pub async fn serve_tcp_with_shutdown<F>(
+    addr: SocketAddr,
+    service: CognitiveEngineGrpc,
+    shutdown: F,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: std::future::Future<Output = ()>,
+{
     let listener = TcpListener::bind(addr).await?;
     let incoming = TcpListenerStream::new(listener);
     Server::builder()
         .add_service(service.into_server())
-        .serve_with_incoming(incoming)
+        .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
+    Ok(())
+}
+
+/// Ensures any missing parent directories exist for `path`.
+pub fn ensure_parent_dir(
+    path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+struct SocketCleanupGuard {
+    path: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl Drop for SocketCleanupGuard {
+    fn drop(&mut self) {
+        use std::os::unix::fs::FileTypeExt;
+        if let Ok(meta) = std::fs::symlink_metadata(&self.path) {
+            if meta.file_type().is_socket() {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn prepare_uds_socket_path(
+    path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use std::os::unix::fs::FileTypeExt;
+
+    ensure_parent_dir(path)?;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !meta.file_type().is_socket() {
+                return Err(format!(
+                    "refusing to remove non-socket path at UDS target: {}",
+                    path.display()
+                )
+                .into());
+            }
+            match std::os::unix::net::UnixStream::connect(path) {
+                Ok(_live_stream) => {
+                    return Err(format!(
+                        "UDS socket is already active and listening: {}",
+                        path.display()
+                    )
+                    .into());
+                }
+                Err(err) => match err.kind() {
+                    std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound => {
+                        match std::fs::remove_file(path) {
+                            Ok(()) => {}
+                            Err(rm_err) if rm_err.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(rm_err) => return Err(rm_err.into()),
+                        }
+                    }
+                    std::io::ErrorKind::WouldBlock => {
+                        return Err(format!(
+                            "UDS socket appears active (backlog full): {}",
+                            path.display()
+                        )
+                        .into());
+                    }
+                    _ => return Err(err.into()),
+                },
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+
     Ok(())
 }
 
@@ -437,25 +570,35 @@ pub async fn serve_uds(
     path: &std::path::Path,
     service: CognitiveEngineGrpc,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    serve_uds_with_shutdown(path, service, std::future::pending()).await
+}
+
+/// Serves `CognitiveEngineService` over a Unix Domain Socket (mode `0600`)
+/// until `shutdown` completes, removing the socket file on exit.
+#[cfg(unix)]
+pub async fn serve_uds_with_shutdown<F>(
+    path: &std::path::Path,
+    service: CognitiveEngineGrpc,
+    shutdown: F,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
+where
+    F: std::future::Future<Output = ()>,
+{
     use std::os::unix::fs::PermissionsExt;
     use tokio::net::UnixListener;
     use tokio_stream::wrappers::UnixListenerStream;
 
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
+    prepare_uds_socket_path(path)?;
     let listener = UnixListener::bind(path)?;
+    let _cleanup = SocketCleanupGuard {
+        path: path.to_path_buf(),
+    };
     // Owner-only permissions for local IPC security.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     let incoming = UnixListenerStream::new(listener);
     Server::builder()
         .add_service(service.into_server())
-        .serve_with_incoming(incoming)
+        .serve_with_incoming_shutdown(incoming, shutdown)
         .await?;
     Ok(())
 }
@@ -469,7 +612,8 @@ mod tests {
     use tempfile::tempdir;
     use tonic::Code;
 
-    async fn spawn_test_server() -> (SocketAddr, tempfile::TempDir, tokio::task::JoinHandle<()>) {
+    async fn spawn_test_server_with_seed(
+    ) -> (SocketAddr, tempfile::TempDir, tokio::task::JoinHandle<()>) {
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("cog_test.redb");
         let store = Arc::new(SnapshotStore::open(&db_path).expect("open store"));
@@ -478,6 +622,14 @@ mod tests {
         let runtime = Arc::new(
             CognitiveRuntime::new(shared.clone(), RuntimeConfig::default()).expect("runtime"),
         );
+        // Seed session 0x55 working memory so QueryMemoryPrior and ResetSessionMemory are exercised end-to-end.
+        let sid = SessionId::new([0x55; 16]);
+        let key = azark_cog_memory::SessionScope::encode_query_vector("test", 256);
+        let val = azark_cog_memory::SessionScope::encode_query_vector("value-for-test", 256);
+        runtime
+            .record_session_memory(sid, &key, &val)
+            .expect("seed memory");
+
         let svc = CognitiveEngineGrpc::new(runtime, Arc::clone(&store));
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -494,7 +646,8 @@ mod tests {
 
     #[tokio::test]
     async fn rpc_health_wave_snapshot_rollback_and_unimplemented_fail_closed() {
-        let (addr, _dir, handle) = spawn_test_server().await;
+        // Spawn server keeping a runtime handle to seed session memory for RPC test.
+        let (addr, _dir, handle) = spawn_test_server_with_seed().await;
         let endpoint = format!("http://{addr}");
         let mut client = CognitiveEngineServiceClient::connect(endpoint)
             .await
@@ -631,28 +784,65 @@ mod tests {
         assert!(rb_ver.rolled_back);
         assert_eq!(rb_ver.restored_graph_version, 1);
 
-        // P3-P8 RPCs must explicitly remain Unimplemented in P2.
-
-        let e2 = client
+        // QueryMemoryPrior and ResetSessionMemory are wired end-to-end in P3.
+        let prior_resp = client
             .query_memory_prior(QueryMemoryPriorRequest {
                 session_id: vec![0x55; 16],
-                source_domain: 0,
-                target_node_id: 0,
+                source_domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node_id: 2,
                 query_text: "test".into(),
                 max_priors: 4,
             })
             .await
-            .expect_err("must be unimplemented");
-        assert_eq!(e2.code(), Code::Unimplemented);
+            .expect("query_memory_prior")
+            .into_inner();
+        assert_eq!(prior_resp.priors.len(), 1);
+        assert!(prior_resp.priors[0].read_only_advisory);
+        assert_eq!(
+            prior_resp.priors[0].domain,
+            ProtoGraphDomain::CognitiveGraph as i32
+        );
+        assert_eq!(prior_resp.priors[0].target_node, 2);
 
-        let e3 = client
-            .reset_session_memory(ResetSessionMemoryRequest {
-                session_id: vec![0x55; 16],
-                reason: "test".into(),
+        // Other sessions must see zero cross-session bleed.
+        let other_resp = client
+            .query_memory_prior(QueryMemoryPriorRequest {
+                session_id: vec![0x66; 16],
+                source_domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node_id: 2,
+                query_text: "test".into(),
+                max_priors: 4,
             })
             .await
-            .expect_err("must be unimplemented");
-        assert_eq!(e3.code(), Code::Unimplemented);
+            .expect("other session query")
+            .into_inner();
+        assert!(other_resp.priors.is_empty());
+
+        let reset_resp = client
+            .reset_session_memory(ResetSessionMemoryRequest {
+                session_id: vec![0x55; 16],
+                reason: "test-reset".into(),
+            })
+            .await
+            .expect("reset_session_memory")
+            .into_inner();
+        assert!(reset_resp.cleared);
+        assert_eq!(reset_resp.sessions_affected, 1);
+
+        let after_reset = client
+            .query_memory_prior(QueryMemoryPriorRequest {
+                session_id: vec![0x55; 16],
+                source_domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node_id: 2,
+                query_text: "test".into(),
+                max_priors: 4,
+            })
+            .await
+            .expect("post-reset query")
+            .into_inner();
+        assert!(after_reset.priors.is_empty());
+
+        // CompileClusterManifest remains explicitly unimplemented until P8.
 
         let e4 = client
             .compile_cluster_manifest(CompileClusterManifestRequest {
@@ -667,6 +857,265 @@ mod tests {
             .await
             .expect_err("must be unimplemented");
         assert_eq!(e4.code(), Code::Unimplemented);
+
+        handle.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn uds_lifecycle_creates_dirs_checks_stale_sets_0600_and_cleans_up() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().expect("tempdir");
+        let nested_sock = dir.path().join("deep/runtime/azark-cogd.sock");
+        let db_path = dir.path().join("cog_uds_test.redb");
+        let store = Arc::new(SnapshotStore::open(&db_path).expect("open store"));
+        let graph = build_synthetic_graph(8, 16, 16, 7).expect("graph");
+        let shared = SharedGraph::new(graph);
+        let runtime =
+            Arc::new(CognitiveRuntime::new(shared, RuntimeConfig::default()).expect("runtime"));
+        let svc = CognitiveEngineGrpc::new(runtime, store);
+
+        // 1. Refuse to remove a non-socket regular file.
+        let regular_file = dir.path().join("not-a-socket");
+        std::fs::write(&regular_file, b"keep-me").expect("write regular file");
+        assert!(prepare_uds_socket_path(&regular_file).is_err());
+        assert_eq!(std::fs::read(&regular_file).expect("read back"), b"keep-me");
+
+        // 2. Create a stale socket file (bind and drop listener without removing file).
+        std::fs::create_dir_all(nested_sock.parent().expect("parent")).expect("create parent");
+        let stale_listener =
+            std::os::unix::net::UnixListener::bind(&nested_sock).expect("bind stale");
+        drop(stale_listener);
+        assert!(nested_sock.exists());
+
+        // 3. serve_uds_with_shutdown removes stale socket, binds with mode 0600, and cleans up on shutdown.
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let sock_for_task = nested_sock.clone();
+        let server_task = tokio::spawn(async move {
+            serve_uds_with_shutdown(&sock_for_task, svc, async {
+                let _ = rx.await;
+            })
+            .await
+            .expect("serve_uds_with_shutdown");
+        });
+
+        // Wait until the new socket is bound and listening.
+        let mut ready = false;
+        for _ in 0..50 {
+            if std::os::unix::net::UnixStream::connect(&nested_sock).is_ok() {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(ready, "UDS socket did not become ready in time");
+
+        let mode = std::fs::metadata(&nested_sock)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "UDS socket permissions must be 0600");
+
+        // 4. Refuse to overwrite a live socket listener.
+        assert!(prepare_uds_socket_path(&nested_sock).is_err());
+
+        // 5. Graceful shutdown unlinks the socket file.
+        tx.send(()).expect("send shutdown");
+        server_task.await.expect("join server task");
+        assert!(
+            !nested_sock.exists(),
+            "UDS socket must be removed on graceful shutdown"
+        );
+
+        // 6. Also verify missing parent dirs are created automatically.
+        let fresh_sock = dir.path().join("new/nested/dir/azark-cogd.sock");
+        prepare_uds_socket_path(&fresh_sock).expect("create missing parents");
+        assert!(fresh_sock.parent().expect("parent").is_dir());
+    }
+
+    #[tokio::test]
+    async fn routing_plastic_profile_records_priors_commits_updates_and_rolls_back_bit_exact() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("cog_routing_plastic.redb");
+        let store = Arc::new(SnapshotStore::open(&db_path).expect("open store"));
+        let graph =
+            azark_cog_graph::build_routing_plastic_graph(16, 48, 32, 2026).expect("routing graph");
+        let baseline_digest = graph.compute_canonical_digest();
+        let shared = SharedGraph::new(graph);
+        let runtime =
+            Arc::new(CognitiveRuntime::new(shared.clone(), RuntimeConfig::default()).expect("rt"));
+        let svc = CognitiveEngineGrpc::new(runtime, Arc::clone(&store));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let incoming = TcpListenerStream::new(listener);
+        let handle = tokio::spawn(async move {
+            let _ = Server::builder()
+                .add_service(svc.into_server())
+                .serve_with_incoming(incoming)
+                .await;
+        });
+
+        let mut client = CognitiveEngineServiceClient::connect(format!("http://{addr}"))
+            .await
+            .expect("connect");
+
+        // Snapshot v1 baseline before any verified commits.
+        let snap = client
+            .create_snapshot(CreateSnapshotRequest {
+                snapshot_label: "v1-baseline".into(),
+                reason: "p36-test".into(),
+            })
+            .await
+            .expect("create_snapshot")
+            .into_inner();
+        assert_eq!(snap.graph_version, 1);
+
+        let sid_a = vec![0xAA; 16];
+        let sid_b = vec![0xBB; 16];
+
+        // ExecuteWave on session A with non-empty input_vector records fast-weight memory
+        // and accumulates eligibility traces across plastic routing edges.
+        let wave_a = client
+            .execute_wave(ExecuteWaveRequest {
+                session_id: sid_a.clone(),
+                trace_id: "trace-p36-a".into(),
+                entry_node_id: 0,
+                input_payload_json: br#"{"input_vector":[0.5,-0.25,0.75,0.1]}"#.to_vec(),
+                resource_budget: Some(proto::ResourceBudget {
+                    max_wall_time_ms: 500,
+                    max_wave_steps: 4,
+                    max_active_nodes: 16,
+                    max_tokens: 0,
+                    max_memory_mib: 64,
+                }),
+                advisory_priors: vec![],
+            })
+            .await
+            .expect("wave_a")
+            .into_inner();
+        assert!(wave_a.steps_executed >= 2);
+        assert_eq!(wave_a.graph_version, 1);
+
+        // Session A gets read-only advisory prior; Session B sees 0 priors (0% bleed).
+        let prior_a = client
+            .query_memory_prior(QueryMemoryPriorRequest {
+                session_id: sid_a.clone(),
+                source_domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node_id: 0,
+                query_text: "trace-p36-a".into(),
+                max_priors: 4,
+            })
+            .await
+            .expect("prior_a")
+            .into_inner();
+        assert!(!prior_a.priors.is_empty());
+        assert!(prior_a.priors.iter().all(|p| p.read_only_advisory));
+
+        let prior_b_empty = client
+            .query_memory_prior(QueryMemoryPriorRequest {
+                session_id: sid_b.clone(),
+                source_domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node_id: 0,
+                query_text: "trace-p36-a".into(),
+                max_priors: 4,
+            })
+            .await
+            .expect("prior_b_empty")
+            .into_inner();
+        assert!(prior_b_empty.priors.is_empty());
+
+        // Reset session A clears only session A.
+        let reset_a = client
+            .reset_session_memory(ResetSessionMemoryRequest {
+                session_id: sid_a.clone(),
+                reason: "p36-reset".into(),
+            })
+            .await
+            .expect("reset_a")
+            .into_inner();
+        assert!(reset_a.cleared);
+
+        let prior_a_after = client
+            .query_memory_prior(QueryMemoryPriorRequest {
+                session_id: sid_a.clone(),
+                source_domain: ProtoGraphDomain::CognitiveGraph as i32,
+                target_node_id: 0,
+                query_text: "trace-p36-a".into(),
+                max_priors: 4,
+            })
+            .await
+            .expect("prior_a_after")
+            .into_inner();
+        assert!(prior_a_after.priors.is_empty());
+
+        // Reset session A cleared both its fast-weight memory and eligibility traces;
+        // execute a fresh wave for session A before committing a verified outcome.
+        let _wave_a_commit = client
+            .execute_wave(ExecuteWaveRequest {
+                session_id: sid_a.clone(),
+                trace_id: "trace-p36-a-commit".into(),
+                entry_node_id: 0,
+                input_payload_json: br#"{"input_vector":[0.5,-0.25,0.75,0.1]}"#.to_vec(),
+                resource_budget: Some(proto::ResourceBudget {
+                    max_wall_time_ms: 500,
+                    max_wave_steps: 4,
+                    max_active_nodes: 16,
+                    max_tokens: 0,
+                    max_memory_mib: 64,
+                }),
+                advisory_priors: vec![],
+            })
+            .await
+            .expect("wave_a_commit")
+            .into_inner();
+
+        // Verified outcome commits plastic updates (applied_updates_count > 0) while leaving
+        // immutable Dependency/DataFlow/Feedback edges untouched.
+        let commit = client
+            .commit_verified_outcome(CommitVerifiedOutcomeRequest {
+                receipt: Some(proto::VerifiedOutcomeReceipt {
+                    receipt_id: "r-p36-ok".into(),
+                    session_id: sid_a,
+                    trace_id: "trace-p36-a".into(),
+                    reward_signal: 0.9,
+                    verifier_id: "p36-verifier".into(),
+                    evidence_sha256: vec![0x5A; 32],
+                    policy_clearance_id: "clr-p36-ok".into(),
+                    verified_at_unix_ms: 1_766_868_000_000,
+                }),
+                proposed_updates: vec![],
+            })
+            .await
+            .expect("commit")
+            .into_inner();
+        assert!(commit.accepted);
+        assert_eq!(commit.new_graph_version, 2);
+        assert!(!commit.applied_updates.is_empty());
+
+        let v2_graph = shared.load_full();
+        assert_ne!(v2_graph.compute_canonical_digest(), baseline_digest);
+        for (idx, syn) in v2_graph.synapses().iter().enumerate() {
+            if !syn.kind.is_plastic() {
+                assert_eq!(v2_graph.syn_activation_counts()[idx], 0);
+                assert_eq!(v2_graph.syn_success_counts()[idx], 0);
+            }
+        }
+
+        // Rollback to version:1 restores bit-exact baseline digest.
+        let rb = client
+            .rollback_snapshot(RollbackSnapshotRequest {
+                snapshot_id: "version:1".into(),
+                reason: "p36-rollback".into(),
+            })
+            .await
+            .expect("rollback")
+            .into_inner();
+        assert!(rb.rolled_back);
+        assert_eq!(rb.restored_graph_version, 1);
+        assert_eq!(shared.load().compute_canonical_digest(), baseline_digest);
 
         handle.abort();
     }

@@ -3,6 +3,7 @@ members = [
     "crates/azark-cog-types",
     "crates/azark-cog-compute",
     "crates/azark-cog-graph",
+    "crates/azark-cog-memory",
     "crates/azark-cog-persistence",
     "crates/azark-cog-runtime",
     "crates/azark-cog-bridge",

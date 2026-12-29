@@ -1,0 +1,18 @@
+[package]
+name = "azark-cog-memory"
+description = "Session-scoped multi-head Delta-Rule Fast Weights working memory (64 KiB/session, pure-Rust CPU, zero VRAM)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+azark-cog-compute = { path = "../azark-cog-compute" }
+azark-cog-types = { path = "../azark-cog-types" }
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

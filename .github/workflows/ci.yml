@@ -107,6 +107,8 @@ jobs:
               "backend/azark_backend/tests/core/test_v21_redesign_api.py",
               "backend/azark_backend/tests/core/test_v22_unified_gpu_governor.py",
               "backend/azark_backend/tests/core/test_v23_benchmark_and_ci.py",
+              "backend/azark_backend/tests/core/test_p35_cogd_integration.py",
+              "backend/azark_backend/tests/core/test_p36_cognitive_advisory.py",
               "backend/azark_backend/tests/security/test_v12_privacy_gate.py",
               "backend/azark_backend/tests/security/test_v12_founder_sandbox.py",
               "backend/azark_backend/tests/security/test_agent_sandbox.py",

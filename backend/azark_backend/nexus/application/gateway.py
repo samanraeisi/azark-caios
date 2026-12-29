@@ -37,10 +37,12 @@ from core.memory.graph import Neo4jGraphMemory
 from core.memory.database_config import docker_dbs_enabled, postgres_dsn_from_env
 
 from core.perception.engine import PerceptionEngine
+from core.cognitive import get_advisory_bridge
 from core.learning.compound import CompoundEngine
 from nexus.application.execution import AsyncExecutionEngine
 from nexus.application.hermes.core import HermesCore
 from nexus.domain.cognitive import Context, Goal
+from nexus.domain.events import AzarkEvent
 
 # Agent & Brain imports
 from core.agents.developer import DeveloperAgent
@@ -319,24 +321,154 @@ class NexusGateway:
             runtime_adapter=self.runtime_adapter,
             permission_bridge=self.permission_bridge,
         )
+        self.advisory_bridge = get_advisory_bridge()
 
         logger.info("Nexus Gateway Initialized with Hermes Core and RAHC Router.")
+
+    def _maybe_record_cognitive_outcome(
+        self,
+        *,
+        workflow_id: str,
+        session_key: str,
+        instruction: str,
+        ctx: dict,
+        result: object,
+    ) -> None:
+        """Forward only objective, policy-cleared outcomes to azark-cogd."""
+        res_map = result if isinstance(result, dict) else {}
+        status_val = str(
+            res_map.get("status")
+            or getattr(result, "status", "")
+            or ""
+        ).strip().lower()
+        blocked_by_policy = bool(
+            res_map.get("blocked_by_policy")
+            or res_map.get("policy_denied")
+            or ctx.get("blocked_by_policy")
+            or getattr(result, "blocked_by_policy", False)
+            or status_val in {"denied", "blocked", "policy_denied", "privacy_denied"}
+        )
+        policy_clearance_id = str(
+            res_map.get("policy_clearance_id")
+            or getattr(result, "policy_clearance_id", "")
+            or ctx.get("policy_clearance_id")
+            or ""
+        ).strip()
+        verifier_id = str(
+            res_map.get("verifier_id")
+            or getattr(result, "verifier_id", "")
+            or ctx.get("verifier_id")
+            or ""
+        ).strip()
+
+        raw_reward = res_map.get("reward_signal", getattr(result, "reward_signal", None))
+        if raw_reward is None:
+            if status_val in {"completed", "success", "succeeded", "ok"}:
+                raw_reward = 1.0
+            elif status_val in {"failed", "error"}:
+                raw_reward = -0.5
+
+        if not blocked_by_policy and (not policy_clearance_id or not verifier_id or raw_reward is None):
+            return
+
+        bridge = getattr(self, "advisory_bridge", None) or get_advisory_bridge()
+        evidence = {
+            "workflow_id": workflow_id,
+            "instruction": instruction,
+            "status": status_val or ("denied" if blocked_by_policy else "unknown"),
+        }
+        bridge.record_verified_outcome(
+            workflow_id=workflow_id,
+            session_key=session_key,
+            verifier_id=verifier_id or "nexus_gateway",
+            policy_clearance_id=policy_clearance_id,
+            reward_signal=0.0 if raw_reward is None else float(raw_reward),
+            evidence_payload=evidence,
+            blocked_by_policy=blocked_by_policy,
+        )
 
     async def submit(self, instruction: str, context_data: dict = None):
         logger.info(f"Nexus Gateway routing instruction: {instruction}")
 
+        ctx = dict(context_data or {})
         user_uuid = uuid.uuid4()
+        trace_uuid = uuid.uuid4()
         goal = Goal(
             id=uuid.uuid4(),
             user_id=user_uuid,
             description=instruction,
             status="PENDING"
         )
+        session_key = str(
+            ctx.get("session_id")
+            or ctx.get("session_key")
+            or user_uuid
+        )
+
+        advisory_result = None
+        try:
+            bridge = getattr(self, "advisory_bridge", None) or get_advisory_bridge()
+            candidates = list(
+                ctx.get("skill_candidates")
+                or sorted(getattr(self.agent_registry, "_agents", {}).keys())
+            )
+            advisory_result = bridge.consult_skills(
+                prompt=instruction,
+                candidates=candidates,
+                session_key=session_key,
+                user_pinned=bool(ctx.get("user_pinned", False)),
+            )
+        except Exception as exc:
+            logger.warning("Cognitive advisory consultation failed (non-fatal): %s", exc)
+
+        if (
+            advisory_result is not None
+            and getattr(self, "event_bus", None) is not None
+            and hasattr(self.event_bus, "publish")
+        ):
+            try:
+                await self.event_bus.publish(
+                    AzarkEvent(
+                        type="cognitive.advisory.evaluated",
+                        source="nexus_gateway",
+                        trace_id=trace_uuid,
+                        data={
+                            "mode": advisory_result.mode,
+                            "available": advisory_result.available,
+                            "latency_ms": advisory_result.latency_ms,
+                            "agreement": advisory_result.agreement,
+                            "priors_count": advisory_result.priors_count,
+                            "read_only_advisory": True,
+                            "reranked": advisory_result.reranked,
+                            "baseline_top": advisory_result.baseline_top,
+                            "cognitive_top": advisory_result.cognitive_top,
+                            "reason": advisory_result.reason,
+                        },
+                    )
+                )
+            except Exception as exc:
+                logger.warning(
+                    "EventBus publish failed for cognitive.advisory.evaluated (non-fatal): %s",
+                    exc,
+                )
 
         context = Context(
             user_id=user_uuid,
             goal=goal,
-            runtime_data=context_data or {}
+            runtime_data=ctx
         )
 
-        return await self.hermes.process_request(instruction, context)
+        result = await self.hermes.process_request(instruction, context)
+
+        try:
+            self._maybe_record_cognitive_outcome(
+                workflow_id=str(goal.id),
+                session_key=session_key,
+                instruction=instruction,
+                ctx=ctx,
+                result=result,
+            )
+        except Exception as exc:
+            logger.warning("Cognitive verified outcome hook failed (non-fatal): %s", exc)
+
+        return result

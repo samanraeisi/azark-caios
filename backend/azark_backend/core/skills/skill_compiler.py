@@ -29,6 +29,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from core.cognitive import CognitiveAdvisoryBridge, get_advisory_bridge
 from core.learning.schemas import SkillDraft, SkillDraftStatus
 from core.skills.loader import (
     SkillDefinition,
@@ -280,9 +281,12 @@ class SkillRouter:
         registry: Optional[SkillRegistry] = None,
         *,
         max_active: int = MAX_ACTIVE_SKILLS,
+        advisory_bridge: Optional[CognitiveAdvisoryBridge] = None,
     ) -> None:
         self.registry = registry or get_default_skill_registry()
         self.max_active = clamp_max_active(max_active)
+        self._advisory_bridge = advisory_bridge
+        self.last_advisory_result = None
 
     def route(
         self,
@@ -329,6 +333,8 @@ class SkillRouter:
         tier: str = "agent",
         domain: Optional[str] = None,
         max_active: Optional[int] = None,
+        session_key: Optional[str] = None,
+        user_pinned: bool = False,
     ) -> List[SkillDefinition]:
         """Score the registry for ``query``, then apply phase/conflict routing."""
         limit = clamp_max_active(max_active if max_active is not None else self.max_active)
@@ -339,7 +345,52 @@ class SkillRouter:
             max_skills=max(64, limit * 16),
             max_tokens=10**9,
         )
-        return self.route(ranked, phase=phase, tier=tier, domain=domain, max_active=limit)
+        eligible = [
+            s
+            for s in ranked
+            if _phase_compatible(s, phase) and _skill_matches_filters(s, tier=tier, domain=domain)
+        ]
+        wanted = phase.strip().lower() if phase else None
+        eligible.sort(
+            key=lambda s: (
+                0 if wanted and _skill_phase(s) == wanted else 1,
+                -int(s.priority),
+                str(s.name),
+            )
+        )
+        if eligible:
+            try:
+                bridge = self._advisory_bridge or get_advisory_bridge()
+                effective_session = (
+                    session_key
+                    if session_key
+                    else f"skill-router:{phase or DEFAULT_META_PHASE}:{tier}:{domain or 'any'}"
+                )
+                advisory = bridge.consult_skills(
+                    prompt=query,
+                    candidates=eligible,
+                    session_key=effective_session,
+                    key_fn=lambda s: str(s.name),
+                    user_pinned=user_pinned,
+                )
+                self.last_advisory_result = advisory
+                if advisory.reranked and not user_pinned:
+                    eligible = advisory.candidates
+            except Exception as exc:
+                logger.warning("SkillRouter cognitive advisory failed (non-fatal): %s", exc)
+                self.last_advisory_result = None
+        selected: List[SkillDefinition] = []
+        seen_groups: set[str] = set()
+        for skill in eligible:
+            if len(selected) >= limit:
+                break
+            group = _skill_conflict_group(skill)
+            if group and group in seen_groups:
+                continue
+            if group:
+                seen_groups.add(group)
+            selected.append(skill)
+        return selected
 
     def compile(
         self,
