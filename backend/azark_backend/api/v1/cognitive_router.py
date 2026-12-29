@@ -12,9 +12,12 @@ import asyncio
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from core.cognitive import (
+    CONSOLIDATION_STATUS_FAILED,
+    CONSOLIDATION_STATUS_OFFLINE,
     DIGEST256_LEN,
     GRAPH_DOMAIN_COGNITIVE_GRAPH,
     SESSION_ID_LEN,
@@ -24,6 +27,7 @@ from core.cognitive import (
     CogdValidationError,
     get_advisory_bridge,
     get_cogd_client,
+    get_consolidation_runner,
 )
 from core.security.api_auth import AuthPrincipal, Role, require_role
 
@@ -146,6 +150,18 @@ class SnapshotRollbackRequest(BaseModel):
     reason: str = Field(default="", max_length=512)
 
 
+class ConsolidationRunRequest(BaseModel):
+    dry_run: bool = True
+    confirm: bool = False
+    min_verified_receipts: int = Field(default=3, ge=0, le=10000)
+    decay_factor: float = Field(default=0.05, ge=0.0, le=1.0)
+    prune_epsilon: float = Field(default=0.05, ge=0.0, le=10.0)
+    max_allowed_regression: float = Field(default=0.0, ge=0.0, le=10.0)
+    policy_clearance_id: str = Field(default="", max_length=256)
+    reason: str = Field(default="", max_length=512)
+    force_reject_for_test: bool = False
+
+
 @router.get("/status", summary="Return live azark-cogd health status")
 async def get_cognitive_status(
     client: CogdClient = Depends(_get_client),
@@ -154,6 +170,7 @@ async def get_cognitive_status(
     st = await asyncio.to_thread(client.health_check)
     payload = _serialize_status(st)
     payload["advisory"] = get_advisory_bridge().get_metrics()
+    payload["last_consolidation"] = get_consolidation_runner().get_last_report()
     return payload
 
 
@@ -405,3 +422,51 @@ async def rollback_cognitive_snapshot(
         "rolled_back": res.rolled_back,
         "restored_graph_version": res.restored_graph_version,
     }
+
+
+@router.post("/consolidate", summary="Run Phase P5 cognitive consolidation (ADMIN)")
+async def run_cognitive_consolidation(
+    body: ConsolidationRunRequest,
+    client: CogdClient = Depends(_get_client),
+    _principal: AuthPrincipal = Depends(ADMIN_AUTH),
+) -> Any:
+    if not body.dry_run:
+        if not body.confirm:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="dry_run=False requires confirm=True",
+            )
+        if not body.policy_clearance_id.strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="dry_run=False requires a non-empty policy_clearance_id",
+            )
+
+    runner = get_consolidation_runner()
+    try:
+        report = await runner.run_async(
+            dry_run=body.dry_run,
+            confirm=body.confirm,
+            min_verified_receipts=body.min_verified_receipts,
+            decay_factor=body.decay_factor,
+            prune_epsilon=body.prune_epsilon,
+            max_allowed_regression=body.max_allowed_regression,
+            policy_clearance_id=body.policy_clearance_id,
+            reason=body.reason,
+            force_reject_for_test=body.force_reject_for_test,
+            source="manual_api",
+            client=client,
+        )
+    except CogdValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    payload = report.to_dict()
+    if report.status in (CONSOLIDATION_STATUS_OFFLINE, CONSOLIDATION_STATUS_FAILED):
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=payload,
+        )
+    return payload

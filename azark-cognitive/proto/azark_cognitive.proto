@@ -13,6 +13,7 @@ service CognitiveEngineService {
   rpc CreateSnapshot(CreateSnapshotRequest) returns (CreateSnapshotResponse);
   rpc RollbackSnapshot(RollbackSnapshotRequest) returns (RollbackSnapshotResponse);
   rpc CompileClusterManifest(CompileClusterManifestRequest) returns (CompileClusterManifestResponse);
+  rpc RunConsolidation(ConsolidationRequest) returns (ConsolidationResponse);
 }
 
 enum GraphDomain {
@@ -228,4 +229,67 @@ message CompileClusterManifestRequest {
 
 message CompileClusterManifestResponse {
   AgentBuildManifest manifest = 1;
+}
+
+enum ConsolidationStatus {
+  CONSOLIDATION_STATUS_UNSPECIFIED = 0;
+  CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA = 1;
+  CONSOLIDATION_STATUS_DRY_RUN_PASS = 2;
+  CONSOLIDATION_STATUS_DRY_RUN_REJECT = 3;
+  CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED = 4;
+  CONSOLIDATION_STATUS_APPLIED = 5;
+  CONSOLIDATION_STATUS_ROLLED_BACK = 6;
+}
+
+// Capability-free receipt persisted when a homeostatic consolidation is applied.
+message ConsolidationReceipt {
+  string receipt_id = 1;
+  uint64 version_before = 2;
+  uint64 version_after = 3;
+  string policy_clearance_id = 4;
+  string reason = 5;
+  ConsolidationStatus status = 6;
+  uint32 receipts_analyzed = 7;
+  uint32 pruned_edges = 8;
+  uint32 stabilized_edges = 9;
+  float baseline_score = 10;
+  float candidate_score = 11;
+  float regression_delta = 12;
+  bool structural_invariants_ok = 13;
+  bool rollback_verified = 14;
+  bytes pre_state_digest = 15; // 32-byte BLAKE3 canonical state digest
+  bytes post_state_digest = 16; // 32-byte BLAKE3 canonical state digest
+  bytes provenance_chain_head = 17; // 32-byte BLAKE3 provenance head
+  uint64 consolidated_at_unix_ms = 18;
+}
+
+message ConsolidationRequest {
+  optional bool dry_run = 1; // Defaults to true when omitted (safe fail-closed)
+  optional uint32 min_verified_receipts = 2; // Defaults to 3 when omitted
+  optional float decay_factor = 3; // Defaults to 0.05 when omitted
+  optional float prune_epsilon = 4; // Defaults to 0.05 when omitted
+  float max_allowed_regression = 5; // Defaults to 0.0
+  string policy_clearance_id = 6; // Required when dry_run == false
+  string reason = 7;
+  bool force_reject_for_test = 8;
+}
+
+message ConsolidationResponse {
+  ConsolidationStatus status = 1;
+  bool applied = 2;
+  bool dry_run = 3;
+  uint64 version_before = 4;
+  uint64 version_after = 5;
+  uint32 receipts_analyzed = 6;
+  uint32 pruned_edges = 7;
+  uint32 stabilized_edges = 8;
+  float baseline_score = 9;
+  float candidate_score = 10;
+  float regression_delta = 11;
+  bool structural_invariants_ok = 12;
+  bool rollback_verified = 13;
+  string rejection_reason = 14;
+  bytes pre_state_digest = 15; // 32-byte BLAKE3 canonical state digest
+  bytes post_state_digest = 16; // 32-byte BLAKE3 canonical state digest
+  ConsolidationReceipt receipt = 17; // Populated when persisted (APPLIED)
 }

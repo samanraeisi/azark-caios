@@ -51,6 +51,14 @@ SYNAPSE_KIND_MEMORY_ASSOCIATION = 5
 SYNAPSE_KIND_DELEGATION = 6
 SYNAPSE_KIND_FEEDBACK = 7
 
+CONSOLIDATION_STATUS_UNSPECIFIED = 0
+CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA = 1
+CONSOLIDATION_STATUS_DRY_RUN_PASS = 2
+CONSOLIDATION_STATUS_DRY_RUN_REJECT = 3
+CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED = 4
+CONSOLIDATION_STATUS_APPLIED = 5
+CONSOLIDATION_STATUS_ROLLED_BACK = 6
+
 
 def _add_enum(
     file_proto: descriptor_pb2.FileDescriptorProto,
@@ -152,6 +160,19 @@ def _build_file_descriptor_proto() -> descriptor_pb2.FileDescriptorProto:
             ("SYNAPSE_KIND_MEMORY_ASSOCIATION", 5),
             ("SYNAPSE_KIND_DELEGATION", 6),
             ("SYNAPSE_KIND_FEEDBACK", 7),
+        ],
+    )
+    _add_enum(
+        fp,
+        "ConsolidationStatus",
+        [
+            ("CONSOLIDATION_STATUS_UNSPECIFIED", 0),
+            ("CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA", 1),
+            ("CONSOLIDATION_STATUS_DRY_RUN_PASS", 2),
+            ("CONSOLIDATION_STATUS_DRY_RUN_REJECT", 3),
+            ("CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED", 4),
+            ("CONSOLIDATION_STATUS_APPLIED", 5),
+            ("CONSOLIDATION_STATUS_ROLLED_BACK", 6),
         ],
     )
 
@@ -386,6 +407,80 @@ def _build_file_descriptor_proto() -> descriptor_pb2.FileDescriptorProto:
         m, "manifest", 1, _FIELD_TYPE.TYPE_MESSAGE, type_name=_fqn("AgentBuildManifest")
     )
 
+    # ConsolidationReceipt
+    m = fp.message_type.add()
+    m.name = "ConsolidationReceipt"
+    _add_field(m, "receipt_id", 1, _FIELD_TYPE.TYPE_STRING)
+    _add_field(m, "version_before", 2, _FIELD_TYPE.TYPE_UINT64)
+    _add_field(m, "version_after", 3, _FIELD_TYPE.TYPE_UINT64)
+    _add_field(m, "policy_clearance_id", 4, _FIELD_TYPE.TYPE_STRING)
+    _add_field(m, "reason", 5, _FIELD_TYPE.TYPE_STRING)
+    _add_field(
+        m,
+        "status",
+        6,
+        _FIELD_TYPE.TYPE_ENUM,
+        type_name=_fqn("ConsolidationStatus"),
+    )
+    _add_field(m, "receipts_analyzed", 7, _FIELD_TYPE.TYPE_UINT32)
+    _add_field(m, "pruned_edges", 8, _FIELD_TYPE.TYPE_UINT32)
+    _add_field(m, "stabilized_edges", 9, _FIELD_TYPE.TYPE_UINT32)
+    _add_field(m, "baseline_score", 10, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "candidate_score", 11, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "regression_delta", 12, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "structural_invariants_ok", 13, _FIELD_TYPE.TYPE_BOOL)
+    _add_field(m, "rollback_verified", 14, _FIELD_TYPE.TYPE_BOOL)
+    _add_field(m, "pre_state_digest", 15, _FIELD_TYPE.TYPE_BYTES)
+    _add_field(m, "post_state_digest", 16, _FIELD_TYPE.TYPE_BYTES)
+    _add_field(m, "provenance_chain_head", 17, _FIELD_TYPE.TYPE_BYTES)
+    _add_field(m, "consolidated_at_unix_ms", 18, _FIELD_TYPE.TYPE_UINT64)
+
+    # RunConsolidation
+    m = fp.message_type.add()
+    m.name = "ConsolidationRequest"
+    _add_field(m, "dry_run", 1, _FIELD_TYPE.TYPE_BOOL, proto3_optional=True)
+    _add_field(
+        m, "min_verified_receipts", 2, _FIELD_TYPE.TYPE_UINT32, proto3_optional=True
+    )
+    _add_field(m, "decay_factor", 3, _FIELD_TYPE.TYPE_FLOAT, proto3_optional=True)
+    _add_field(m, "prune_epsilon", 4, _FIELD_TYPE.TYPE_FLOAT, proto3_optional=True)
+    _add_field(m, "max_allowed_regression", 5, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "policy_clearance_id", 6, _FIELD_TYPE.TYPE_STRING)
+    _add_field(m, "reason", 7, _FIELD_TYPE.TYPE_STRING)
+    _add_field(m, "force_reject_for_test", 8, _FIELD_TYPE.TYPE_BOOL)
+
+    m = fp.message_type.add()
+    m.name = "ConsolidationResponse"
+    _add_field(
+        m,
+        "status",
+        1,
+        _FIELD_TYPE.TYPE_ENUM,
+        type_name=_fqn("ConsolidationStatus"),
+    )
+    _add_field(m, "applied", 2, _FIELD_TYPE.TYPE_BOOL)
+    _add_field(m, "dry_run", 3, _FIELD_TYPE.TYPE_BOOL)
+    _add_field(m, "version_before", 4, _FIELD_TYPE.TYPE_UINT64)
+    _add_field(m, "version_after", 5, _FIELD_TYPE.TYPE_UINT64)
+    _add_field(m, "receipts_analyzed", 6, _FIELD_TYPE.TYPE_UINT32)
+    _add_field(m, "pruned_edges", 7, _FIELD_TYPE.TYPE_UINT32)
+    _add_field(m, "stabilized_edges", 8, _FIELD_TYPE.TYPE_UINT32)
+    _add_field(m, "baseline_score", 9, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "candidate_score", 10, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "regression_delta", 11, _FIELD_TYPE.TYPE_FLOAT)
+    _add_field(m, "structural_invariants_ok", 12, _FIELD_TYPE.TYPE_BOOL)
+    _add_field(m, "rollback_verified", 13, _FIELD_TYPE.TYPE_BOOL)
+    _add_field(m, "rejection_reason", 14, _FIELD_TYPE.TYPE_STRING)
+    _add_field(m, "pre_state_digest", 15, _FIELD_TYPE.TYPE_BYTES)
+    _add_field(m, "post_state_digest", 16, _FIELD_TYPE.TYPE_BYTES)
+    _add_field(
+        m,
+        "receipt",
+        17,
+        _FIELD_TYPE.TYPE_MESSAGE,
+        type_name=_fqn("ConsolidationReceipt"),
+    )
+
     # Service declaration for descriptor completeness
     svc = fp.service.add()
     svc.name = "CognitiveEngineService"
@@ -406,6 +501,7 @@ def _build_file_descriptor_proto() -> descriptor_pb2.FileDescriptorProto:
             "CompileClusterManifestRequest",
             "CompileClusterManifestResponse",
         ),
+        ("RunConsolidation", "ConsolidationRequest", "ConsolidationResponse"),
     ):
         method = svc.method.add()
         method.name = rpc_name
@@ -448,8 +544,18 @@ RollbackSnapshotRequest = _cls("RollbackSnapshotRequest")
 RollbackSnapshotResponse = _cls("RollbackSnapshotResponse")
 CompileClusterManifestRequest = _cls("CompileClusterManifestRequest")
 CompileClusterManifestResponse = _cls("CompileClusterManifestResponse")
+ConsolidationReceipt = _cls("ConsolidationReceipt")
+ConsolidationRequest = _cls("ConsolidationRequest")
+ConsolidationResponse = _cls("ConsolidationResponse")
 
 __all__ = [
+    "CONSOLIDATION_STATUS_APPLIED",
+    "CONSOLIDATION_STATUS_DENIED_FAIL_CLOSED",
+    "CONSOLIDATION_STATUS_DRY_RUN_PASS",
+    "CONSOLIDATION_STATUS_DRY_RUN_REJECT",
+    "CONSOLIDATION_STATUS_ROLLED_BACK",
+    "CONSOLIDATION_STATUS_SKIPPED_INSUFFICIENT_DATA",
+    "CONSOLIDATION_STATUS_UNSPECIFIED",
     "DESCRIPTOR",
     "GRAPH_DOMAIN_COGNITIVE_GRAPH",
     "GRAPH_DOMAIN_KNOWLEDGE_GRAPH_REF",
@@ -487,6 +593,9 @@ __all__ = [
     "CommitVerifiedOutcomeResponse",
     "CompileClusterManifestRequest",
     "CompileClusterManifestResponse",
+    "ConsolidationReceipt",
+    "ConsolidationRequest",
+    "ConsolidationResponse",
     "CreateSnapshotRequest",
     "CreateSnapshotResponse",
     "ExecuteWaveRequest",

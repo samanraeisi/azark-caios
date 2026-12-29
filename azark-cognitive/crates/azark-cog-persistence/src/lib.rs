@@ -15,8 +15,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use azark_cog_graph::{CognitiveGraph, GraphError, GraphSnapshotData, SharedGraph};
 use azark_cog_types::{
-    Digest256, GraphDomain, LearningEligibility, LearningUpdate, NodeId, NodeKind, Synapse,
-    SynapseId, SynapseKind, VerifiedOutcomeReceipt,
+    ConsolidationReceipt, Digest256, GraphDomain, LearningEligibility, LearningUpdate, NodeId,
+    NodeKind, Synapse, SynapseId, SynapseKind, VerifiedOutcomeReceipt,
 };
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,10 @@ pub const PROVENANCE_LEDGER_TABLE_NAME: &str = "cognitive_provenance_ledger";
 pub const PROVENANCE_CHECKSUM_TABLE_NAME: &str = "cognitive_provenance_checksums";
 /// Exported table name mapping graph version -> snapshot ID for O(1) rollback.
 pub const VERSION_SNAPSHOT_INDEX_TABLE_NAME: &str = "cognitive_version_snapshot_index";
+/// Exported table name storing serialized consolidation receipts keyed by `version_after`.
+pub const CONSOLIDATION_LEDGER_TABLE_NAME: &str = "cognitive_consolidation_ledger";
+/// Exported table name storing BLAKE3 checksums for consolidation receipts.
+pub const CONSOLIDATION_CHECKSUM_TABLE_NAME: &str = "cognitive_consolidation_checksums";
 
 const SNAPSHOTS_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new(SNAPSHOTS_TABLE_NAME);
 const META_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new(META_TABLE_NAME);
@@ -41,6 +45,10 @@ const PROVENANCE_CHECKSUM_TABLE: TableDefinition<u64, &[u8]> =
     TableDefinition::new(PROVENANCE_CHECKSUM_TABLE_NAME);
 const VERSION_SNAPSHOT_INDEX_TABLE: TableDefinition<u64, &str> =
     TableDefinition::new(VERSION_SNAPSHOT_INDEX_TABLE_NAME);
+const CONSOLIDATION_LEDGER_TABLE: TableDefinition<u64, &[u8]> =
+    TableDefinition::new(CONSOLIDATION_LEDGER_TABLE_NAME);
+const CONSOLIDATION_CHECKSUM_TABLE: TableDefinition<u64, &[u8]> =
+    TableDefinition::new(CONSOLIDATION_CHECKSUM_TABLE_NAME);
 
 const ACTIVE_SNAPSHOT_KEY: &str = "__active_snapshot__";
 const CHECKSUM_KEY_PREFIX: &str = "blake3:";
@@ -74,6 +82,10 @@ pub enum PersistenceError {
     VersionNotFound(u64),
     #[error("provenance entry not found for version {0}")]
     ProvenanceNotFound(u64),
+    #[error("consolidation receipt not found for version {0}")]
+    ConsolidationNotFound(u64),
+    #[error("provenance ledger chain integrity violation: {0}")]
+    ChainIntegrityViolation(String),
     #[error("missing integrity checksum for snapshot '{0}' (fail-closed)")]
     MissingChecksum(String),
     #[error("corrupted integrity checksum length for snapshot '{0}': expected 32, got {1}")]
@@ -140,6 +152,15 @@ pub struct ProvenanceEntry {
     pub committed_at_unix_ms: u64,
 }
 
+/// Tamper-checked full replay of both plastic provenance entries and consolidation receipts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplayedProvenanceLedger {
+    pub entries: Vec<ProvenanceEntry>,
+    pub consolidation_receipts: Vec<ConsolidationReceipt>,
+    pub latest_chain_head: Digest256,
+    pub verified_receipt_count: usize,
+}
+
 /// ACID MVCC snapshot, provenance ledger, and rollback store backed by `redb` + `blake3`.
 pub struct SnapshotStore {
     db: Database,
@@ -162,6 +183,8 @@ impl SnapshotStore {
             let _ = write_txn.open_table(PROVENANCE_LEDGER_TABLE)?;
             let _ = write_txn.open_table(PROVENANCE_CHECKSUM_TABLE)?;
             let _ = write_txn.open_table(VERSION_SNAPSHOT_INDEX_TABLE)?;
+            let _ = write_txn.open_table(CONSOLIDATION_LEDGER_TABLE)?;
+            let _ = write_txn.open_table(CONSOLIDATION_CHECKSUM_TABLE)?;
         }
         write_txn.commit()?;
         Ok(Self { db })
@@ -345,10 +368,284 @@ impl SnapshotStore {
                 .ok_or_else(|| PersistenceError::MissingChecksum(label.clone()))?;
             verify_blake3_bytes(&label, payload, cs_guard.value())?;
             let entry: ProvenanceEntry = serde_json::from_slice(payload)?;
+            if entry.graph_version != version {
+                return Err(PersistenceError::VersionMismatch {
+                    expected: version,
+                    actual: entry.graph_version,
+                });
+            }
             out.push(entry);
         }
         out.sort_by_key(|e| e.graph_version);
         Ok(out)
+    }
+
+    /// Atomically persists a promoted consolidation snapshot and its tamper-evident
+    /// `ConsolidationReceipt` inside a single `redb` write transaction.
+    pub fn commit_consolidation_transition(
+        &self,
+        pre_graph: &CognitiveGraph,
+        post_graph: &CognitiveGraph,
+        receipt: &ConsolidationReceipt,
+    ) -> Result<ConsolidationReceipt, PersistenceError> {
+        receipt
+            .validate()
+            .map_err(|e| PersistenceError::ChainIntegrityViolation(e.to_string()))?;
+
+        let pre_version = pre_graph.version();
+        let post_version = post_graph.version();
+        if receipt.version_before != pre_version || receipt.version_after != post_version {
+            return Err(PersistenceError::VersionMismatch {
+                expected: post_version,
+                actual: receipt.version_after,
+            });
+        }
+        let pre_snap_id = format!("snap-v{pre_version}");
+        let post_snap_id = format!("snap-v{post_version}");
+
+        let (pre_payload, pre_meta) = prepare_snapshot_record(
+            &pre_snap_id,
+            "pre-consolidation-checkpoint",
+            &receipt.reason,
+            pre_graph,
+        )?;
+        let pre_meta_bytes = serde_json::to_vec(&pre_meta)?;
+        let (post_payload, post_meta) = prepare_snapshot_record(
+            &post_snap_id,
+            "consolidation-commit",
+            &receipt.reason,
+            post_graph,
+        )?;
+        let post_meta_bytes = serde_json::to_vec(&post_meta)?;
+
+        let receipt_bytes = serde_json::to_vec(receipt)?;
+        let receipt_digest = Self::compute_blake3_digest(&receipt_bytes);
+
+        let write_txn = self.db.begin_write()?;
+        {
+            let mut snapshots = write_txn.open_table(SNAPSHOTS_TABLE)?;
+            let mut meta = write_txn.open_table(META_TABLE)?;
+            let mut version_idx = write_txn.open_table(VERSION_SNAPSHOT_INDEX_TABLE)?;
+            let mut cons_ledger = write_txn.open_table(CONSOLIDATION_LEDGER_TABLE)?;
+            let mut cons_cs = write_txn.open_table(CONSOLIDATION_CHECKSUM_TABLE)?;
+
+            if version_idx.get(pre_version)?.is_none() {
+                let pre_cs_key = format!("{CHECKSUM_KEY_PREFIX}{pre_snap_id}");
+                let pre_meta_key = format!("{METADATA_KEY_PREFIX}{pre_snap_id}");
+                snapshots.insert(pre_snap_id.as_str(), pre_payload.as_slice())?;
+                meta.insert(
+                    pre_cs_key.as_str(),
+                    pre_meta.blake3_digest.as_bytes().as_slice(),
+                )?;
+                meta.insert(pre_meta_key.as_str(), pre_meta_bytes.as_slice())?;
+                version_idx.insert(pre_version, pre_snap_id.as_str())?;
+            }
+
+            let post_cs_key = format!("{CHECKSUM_KEY_PREFIX}{post_snap_id}");
+            let post_meta_key = format!("{METADATA_KEY_PREFIX}{post_snap_id}");
+            snapshots.insert(post_snap_id.as_str(), post_payload.as_slice())?;
+            meta.insert(
+                post_cs_key.as_str(),
+                post_meta.blake3_digest.as_bytes().as_slice(),
+            )?;
+            meta.insert(post_meta_key.as_str(), post_meta_bytes.as_slice())?;
+            meta.insert(ACTIVE_SNAPSHOT_KEY, post_snap_id.as_bytes())?;
+            version_idx.insert(post_version, post_snap_id.as_str())?;
+
+            cons_ledger.insert(post_version, receipt_bytes.as_slice())?;
+            cons_cs.insert(post_version, receipt_digest.as_bytes().as_slice())?;
+        }
+        write_txn.commit()?;
+        Ok(receipt.clone())
+    }
+
+    /// Loads and BLAKE3-verifies a single `ConsolidationReceipt` by `version_after`.
+    pub fn load_consolidation_receipt(
+        &self,
+        version: u64,
+    ) -> Result<ConsolidationReceipt, PersistenceError> {
+        let label = format!("consolidation:v{version}");
+        let read_txn = self.db.begin_read()?;
+        let cons_ledger = read_txn.open_table(CONSOLIDATION_LEDGER_TABLE)?;
+        let cons_cs = read_txn.open_table(CONSOLIDATION_CHECKSUM_TABLE)?;
+
+        let payload_guard = cons_ledger
+            .get(version)?
+            .ok_or(PersistenceError::ConsolidationNotFound(version))?;
+        let payload = payload_guard.value();
+
+        let cs_guard = cons_cs
+            .get(version)?
+            .ok_or_else(|| PersistenceError::MissingChecksum(label.clone()))?;
+        verify_blake3_bytes(&label, payload, cs_guard.value())?;
+
+        let receipt: ConsolidationReceipt = serde_json::from_slice(payload)?;
+        if receipt.version_after != version {
+            return Err(PersistenceError::VersionMismatch {
+                expected: version,
+                actual: receipt.version_after,
+            });
+        }
+        Ok(receipt)
+    }
+
+    /// Lists and BLAKE3-verifies all persisted `ConsolidationReceipt` records.
+    pub fn list_consolidation_receipts(
+        &self,
+    ) -> Result<Vec<ConsolidationReceipt>, PersistenceError> {
+        let read_txn = self.db.begin_read()?;
+        let cons_ledger = read_txn.open_table(CONSOLIDATION_LEDGER_TABLE)?;
+        let cons_cs = read_txn.open_table(CONSOLIDATION_CHECKSUM_TABLE)?;
+
+        let mut out = Vec::new();
+        for item in cons_ledger.iter()? {
+            let (ver_guard, val_guard) = item?;
+            let version = ver_guard.value();
+            let payload = val_guard.value();
+            let label = format!("consolidation:v{version}");
+            let cs_guard = cons_cs
+                .get(version)?
+                .ok_or_else(|| PersistenceError::MissingChecksum(label.clone()))?;
+            verify_blake3_bytes(&label, payload, cs_guard.value())?;
+            let receipt: ConsolidationReceipt = serde_json::from_slice(payload)?;
+            if receipt.version_after != version {
+                return Err(PersistenceError::VersionMismatch {
+                    expected: version,
+                    actual: receipt.version_after,
+                });
+            }
+            out.push(receipt);
+        }
+        out.sort_by_key(|r| r.version_after);
+        Ok(out)
+    }
+
+    /// Performs a full tamper-checked replay of the entire `ProvenanceLedger` chain
+    /// (both `VerifiedOutcomeReceipt` entries and `ConsolidationReceipt` entries).
+    /// Fails closed immediately if any record is tampered, missing a checksum, has an
+    /// invalid receipt, or violates contiguous digest/version chaining.
+    pub fn verify_and_replay_provenance_ledger(
+        &self,
+    ) -> Result<ReplayedProvenanceLedger, PersistenceError> {
+        let read_txn = self.db.begin_read()?;
+        let ledger = read_txn.open_table(PROVENANCE_LEDGER_TABLE)?;
+        let ledger_cs = read_txn.open_table(PROVENANCE_CHECKSUM_TABLE)?;
+        let cons_ledger = read_txn.open_table(CONSOLIDATION_LEDGER_TABLE)?;
+        let cons_cs = read_txn.open_table(CONSOLIDATION_CHECKSUM_TABLE)?;
+
+        let mut entries = Vec::new();
+        for item in ledger.iter()? {
+            let (ver_guard, val_guard) = item?;
+            let version = ver_guard.value();
+            let payload = val_guard.value();
+            let label = format!("provenance:v{version}");
+            let cs_guard = ledger_cs
+                .get(version)?
+                .ok_or_else(|| PersistenceError::MissingChecksum(label.clone()))?;
+            verify_blake3_bytes(&label, payload, cs_guard.value())?;
+            let entry: ProvenanceEntry = serde_json::from_slice(payload)?;
+            if entry.graph_version != version {
+                return Err(PersistenceError::VersionMismatch {
+                    expected: version,
+                    actual: entry.graph_version,
+                });
+            }
+            entry.receipt.validate().map_err(|e| {
+                PersistenceError::ChainIntegrityViolation(format!(
+                    "invalid receipt v{version}: {e}"
+                ))
+            })?;
+            if entry.receipt.evidence_sha256.as_bytes() == &[0u8; 32] {
+                return Err(PersistenceError::ChainIntegrityViolation(format!(
+                    "zero evidence digest at v{version}"
+                )));
+            }
+            if entry.prev_graph_version >= entry.graph_version {
+                return Err(PersistenceError::ChainIntegrityViolation(format!(
+                    "non-monotonic version transition {} -> {}",
+                    entry.prev_graph_version, entry.graph_version
+                )));
+            }
+            entries.push(entry);
+        }
+        entries.sort_by_key(|e| e.graph_version);
+
+        let mut consolidation_receipts = Vec::new();
+        for item in cons_ledger.iter()? {
+            let (ver_guard, val_guard) = item?;
+            let version = ver_guard.value();
+            let payload = val_guard.value();
+            let label = format!("consolidation:v{version}");
+            let cs_guard = cons_cs
+                .get(version)?
+                .ok_or_else(|| PersistenceError::MissingChecksum(label.clone()))?;
+            verify_blake3_bytes(&label, payload, cs_guard.value())?;
+            let receipt: ConsolidationReceipt = serde_json::from_slice(payload)?;
+            if receipt.version_after != version {
+                return Err(PersistenceError::VersionMismatch {
+                    expected: version,
+                    actual: receipt.version_after,
+                });
+            }
+            receipt.validate().map_err(|e| {
+                PersistenceError::ChainIntegrityViolation(format!(
+                    "invalid consolidation receipt v{version}: {e}"
+                ))
+            })?;
+            consolidation_receipts.push(receipt);
+        }
+        consolidation_receipts.sort_by_key(|r| r.version_after);
+
+        // Verify chained state digests across contiguous interleaved records.
+        enum ChainItem<'a> {
+            Plastic(&'a ProvenanceEntry),
+            Consolidation(&'a ConsolidationReceipt),
+        }
+        let mut combined: Vec<(u64, ChainItem<'_>)> =
+            Vec::with_capacity(entries.len() + consolidation_receipts.len());
+        for e in &entries {
+            combined.push((e.graph_version, ChainItem::Plastic(e)));
+        }
+        for r in &consolidation_receipts {
+            combined.push((r.version_after, ChainItem::Consolidation(r)));
+        }
+        combined.sort_by_key(|(v, _)| *v);
+
+        let mut last_state: Option<(u64, Digest256)> = None;
+        let mut latest_chain_head = Digest256::new([0u8; 32]);
+        for (ver, item) in combined {
+            let (prev_ver, prev_digest, new_digest, chain_head) = match item {
+                ChainItem::Plastic(e) => (
+                    e.prev_graph_version,
+                    e.prev_state_digest,
+                    e.new_state_digest,
+                    e.provenance_chain_head,
+                ),
+                ChainItem::Consolidation(r) => (
+                    r.version_before,
+                    r.pre_state_digest,
+                    r.post_state_digest,
+                    r.provenance_chain_head,
+                ),
+            };
+            if let Some((last_ver, last_digest)) = last_state {
+                if prev_ver == last_ver && prev_digest != last_digest {
+                    return Err(PersistenceError::ChainIntegrityViolation(format!(
+                        "state digest break between v{last_ver} and v{ver}"
+                    )));
+                }
+            }
+            last_state = Some((ver, new_digest));
+            latest_chain_head = chain_head;
+        }
+
+        let verified_receipt_count = entries.len();
+        Ok(ReplayedProvenanceLedger {
+            entries,
+            consolidation_receipts,
+            latest_chain_head,
+            verified_receipt_count,
+        })
     }
 
     /// Verifies the stored BLAKE3 checksum and returns the reconstructed `CognitiveGraph`
@@ -499,6 +796,21 @@ impl ProvenanceLedger {
 
     pub fn list_all(&self) -> Result<Vec<ProvenanceEntry>, PersistenceError> {
         self.store.list_provenance_entries()
+    }
+
+    pub fn replay_verified(&self) -> Result<ReplayedProvenanceLedger, PersistenceError> {
+        self.store.verify_and_replay_provenance_ledger()
+    }
+
+    pub fn load_consolidation(
+        &self,
+        version: u64,
+    ) -> Result<ConsolidationReceipt, PersistenceError> {
+        self.store.load_consolidation_receipt(version)
+    }
+
+    pub fn list_consolidations(&self) -> Result<Vec<ConsolidationReceipt>, PersistenceError> {
+        self.store.list_consolidation_receipts()
     }
 }
 
@@ -1164,6 +1476,163 @@ mod tests {
         assert!(matches!(
             reopened.load_provenance_entry(2),
             Err(PersistenceError::ChecksumMismatch { .. })
+        ));
+        assert!(matches!(
+            reopened.verify_and_replay_provenance_ledger(),
+            Err(PersistenceError::ChecksumMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn replay_checks_missing_checksum_and_consolidation_receipt_round_trip_and_rollback() {
+        use azark_cog_graph::{
+            build_consolidation_candidate, ConsolidationConfig, ProvenanceSignal,
+        };
+        use azark_cog_types::ConsolidationStatus;
+
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("cons.redb");
+        let store = Arc::new(SnapshotStore::open(&db_path).expect("open store"));
+        let ledger = ProvenanceLedger::new(Arc::clone(&store));
+        let rollback = RollbackManager::new(Arc::clone(&store));
+
+        let g0 = azark_cog_graph::build_routing_plastic_graph(8, 24, 16, 42).expect("g0");
+        let shared = SharedGraph::new(g0.clone());
+        let engine = SynapseEngine::new(PlasticityConfig::default()).expect("engine");
+
+        let mut curr = g0;
+        let mut traces = vec![0.0_f32; curr.num_synapses()];
+        for step in 0..3u8 {
+            accumulate_eligibility_traces(
+                &curr,
+                0.85,
+                &vec![0.8; curr.num_nodes()],
+                &vec![0.75; curr.num_nodes()],
+                &mut traces,
+                None,
+            )
+            .expect("traces");
+            let receipt = VerifiedOutcomeReceipt {
+                receipt_id: format!("rcpt-{step}"),
+                session_id: SessionId::new([0x44; 16]),
+                trace_id: format!("trace-{step}"),
+                reward_signal: 0.85,
+                verifier_id: "pytest".into(),
+                evidence_sha256: Digest256::new([0x10 + step; 32]),
+                policy_clearance_id: "clr-ok".into(),
+                verified_at_unix_ms: 1_766_868_200_000 + step as u64,
+            };
+            let out = engine
+                .commit_verified_outcome(
+                    &curr,
+                    &receipt,
+                    &traces,
+                    &vec![0.75; curr.num_nodes()],
+                    None,
+                )
+                .expect("commit");
+            store
+                .commit_plastic_transition(
+                    &curr,
+                    &out.next_graph,
+                    &receipt,
+                    &out.applied_updates,
+                    "seed",
+                )
+                .expect("persist");
+            curr = out.next_graph;
+            shared.swap(curr.clone());
+        }
+        assert_eq!(curr.version(), 4);
+        let v4_digest = curr.compute_canonical_digest();
+
+        let replayed = ledger.replay_verified().expect("replay verified");
+        assert_eq!(replayed.verified_receipt_count, 3);
+        assert_eq!(replayed.entries.len(), 3);
+        assert!(replayed.consolidation_receipts.is_empty());
+
+        let signals: Vec<ProvenanceSignal> = replayed
+            .entries
+            .iter()
+            .flat_map(|e| {
+                let r = e.receipt.reward_signal;
+                let ev = e.receipt.evidence_sha256;
+                e.applied_updates.iter().map(move |u| ProvenanceSignal {
+                    synapse_id: u.synapse_id,
+                    reward_signal: r,
+                    delta_weight: u.delta_weight,
+                    evidence_sha256: ev,
+                })
+            })
+            .collect();
+        let cfg = ConsolidationConfig {
+            dry_run: false,
+            policy_clearance_id: "clr-cons".into(),
+            ..ConsolidationConfig::default()
+        };
+        let cand = build_consolidation_candidate(&curr, &cfg, 3, &signals).expect("candidate");
+        let post_digest = cand.candidate_graph.compute_canonical_digest();
+        let cons_receipt = ConsolidationReceipt {
+            receipt_id: "cons-v5".into(),
+            version_before: 4,
+            version_after: 5,
+            policy_clearance_id: "clr-cons".into(),
+            reason: "unit-cons".into(),
+            status: ConsolidationStatus::Applied,
+            receipts_analyzed: 3,
+            pruned_edges: cand.pruned_edges as u32,
+            stabilized_edges: cand.stabilized_edges as u32,
+            baseline_score: cand.replay_gate.baseline_score,
+            candidate_score: cand.replay_gate.candidate_score,
+            regression_delta: cand.replay_gate.regression_delta,
+            structural_invariants_ok: cand.replay_gate.structural_invariants_ok,
+            rollback_verified: false,
+            pre_state_digest: v4_digest,
+            post_state_digest: post_digest,
+            provenance_chain_head: cand.candidate_graph.provenance_chain_head(),
+            consolidated_at_unix_ms: 1_766_868_300_000,
+        };
+        store
+            .commit_consolidation_transition(&curr, &cand.candidate_graph, &cons_receipt)
+            .expect("commit consolidation");
+        shared.swap(cand.candidate_graph);
+
+        let replayed2 = ledger
+            .replay_verified()
+            .expect("replay after consolidation");
+        assert_eq!(replayed2.verified_receipt_count, 3);
+        assert_eq!(replayed2.consolidation_receipts.len(), 1);
+        assert_eq!(replayed2.consolidation_receipts[0], cons_receipt);
+        assert_eq!(
+            ledger.load_consolidation(5).expect("load cons"),
+            cons_receipt
+        );
+
+        // Rollback v5 -> v4 is bit-exact.
+        rollback
+            .rollback_to_version(4, &shared, "revert consolidation")
+            .expect("rollback v4");
+        assert_eq!(shared.load().compute_canonical_digest(), v4_digest);
+
+        // Remove checksum for provenance v2 -> replay must fail closed.
+        drop(rollback);
+        drop(ledger);
+        drop(store);
+        {
+            let raw_db = Database::create(&db_path).expect("raw db");
+            let write_txn = raw_db.begin_write().expect("write");
+            {
+                let mut cs = write_txn
+                    .open_table(PROVENANCE_CHECKSUM_TABLE)
+                    .expect("cs table");
+                cs.remove(2).expect("remove cs");
+            }
+            write_txn.commit().expect("commit");
+        }
+        let reopened = SnapshotStore::open(&db_path).expect("reopen");
+        assert!(matches!(
+            reopened.verify_and_replay_provenance_ledger(),
+            Err(PersistenceError::MissingChecksum(_))
         ));
     }
 }

@@ -36,6 +36,10 @@ pub enum ContractError {
     PriorScoreOutOfRange(f32),
     #[error("required string field '{0}' must not be empty")]
     EmptyField(&'static str),
+    #[error("consolidation score {0} must be finite")]
+    InvalidConsolidationScore(f32),
+    #[error("invalid consolidation version transition: before={before}, after={after}")]
+    InvalidConsolidationVersion { before: u64, after: u64 },
 }
 
 /// Strongly typed cognitive node identifier.
@@ -506,6 +510,86 @@ impl AgentBuildManifest {
     }
 }
 
+/// Gate outcome status for offline homeostatic consolidation and `ReplayGate`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ConsolidationStatus {
+    SkippedInsufficientData,
+    DryRunPass,
+    DryRunReject,
+    DeniedFailClosed,
+    Applied,
+    RolledBack,
+}
+
+impl ConsolidationStatus {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::SkippedInsufficientData => "SKIPPED_INSUFFICIENT_DATA",
+            Self::DryRunPass => "DRY_RUN_PASS",
+            Self::DryRunReject => "DRY_RUN_REJECT",
+            Self::DeniedFailClosed => "DENIED_FAIL_CLOSED",
+            Self::Applied => "APPLIED",
+            Self::RolledBack => "ROLLED_BACK",
+        }
+    }
+}
+
+/// Capability-free provenance receipt recorded when consolidation promotes a new graph version.
+///
+/// Contains NO permission, ACL, credential, or tool fields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConsolidationReceipt {
+    pub receipt_id: String,
+    pub version_before: u64,
+    pub version_after: u64,
+    pub policy_clearance_id: String,
+    pub reason: String,
+    pub status: ConsolidationStatus,
+    pub receipts_analyzed: u32,
+    pub pruned_edges: u32,
+    pub stabilized_edges: u32,
+    pub baseline_score: f32,
+    pub candidate_score: f32,
+    pub regression_delta: f32,
+    pub structural_invariants_ok: bool,
+    pub rollback_verified: bool,
+    pub pre_state_digest: Digest256,
+    pub post_state_digest: Digest256,
+    pub provenance_chain_head: Digest256,
+    pub consolidated_at_unix_ms: u64,
+}
+
+impl ConsolidationReceipt {
+    pub fn validate(&self) -> Result<(), ContractError> {
+        if self.receipt_id.trim().is_empty() {
+            return Err(ContractError::EmptyField("receipt_id"));
+        }
+        if self.status == ConsolidationStatus::Applied {
+            if self.policy_clearance_id.trim().is_empty() {
+                return Err(ContractError::EmptyField("policy_clearance_id"));
+            }
+            if self.version_after <= self.version_before {
+                return Err(ContractError::InvalidConsolidationVersion {
+                    before: self.version_before,
+                    after: self.version_after,
+                });
+            }
+        }
+        for s in [
+            self.baseline_score,
+            self.candidate_score,
+            self.regression_delta,
+        ] {
+            if !s.is_finite() {
+                return Err(ContractError::InvalidConsolidationScore(s));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,5 +897,67 @@ mod tests {
         let receipt_back: VerifiedOutcomeReceipt =
             serde_json::from_str(&receipt_json).expect("deserialize receipt");
         assert_eq!(receipt_back, receipt);
+    }
+
+    #[test]
+    fn consolidation_receipt_is_capability_free_and_validates() {
+        let receipt = ConsolidationReceipt {
+            receipt_id: "cons-v5-123".into(),
+            version_before: 4,
+            version_after: 5,
+            policy_clearance_id: "clr-p5".into(),
+            reason: "nightly-consolidation".into(),
+            status: ConsolidationStatus::Applied,
+            receipts_analyzed: 3,
+            pruned_edges: 2,
+            stabilized_edges: 8,
+            baseline_score: 0.62,
+            candidate_score: 0.66,
+            regression_delta: -0.04,
+            structural_invariants_ok: true,
+            rollback_verified: false,
+            pre_state_digest: sample_digest(0x11),
+            post_state_digest: sample_digest(0x22),
+            provenance_chain_head: sample_digest(0x33),
+            consolidated_at_unix_ms: 1_766_868_500_000,
+        };
+        assert!(receipt.validate().is_ok());
+        assert_eq!(receipt.status.as_str(), "APPLIED");
+
+        let value = serde_json::to_value(&receipt).expect("serialize receipt");
+        let obj = value.as_object().expect("json object");
+        let forbidden = [
+            "perm", "acl", "cred", "secret", "token", "password", "auth", "tool", "scope", "role",
+        ];
+        for key in obj.keys() {
+            let lower = key.to_ascii_lowercase();
+            for frag in forbidden {
+                assert!(
+                    !lower.contains(frag),
+                    "forbidden key '{key}' in ConsolidationReceipt JSON"
+                );
+            }
+        }
+
+        let no_clearance = ConsolidationReceipt {
+            policy_clearance_id: String::new(),
+            ..receipt.clone()
+        };
+        assert_eq!(
+            no_clearance.validate(),
+            Err(ContractError::EmptyField("policy_clearance_id"))
+        );
+
+        let bad_ver = ConsolidationReceipt {
+            version_after: 4,
+            ..receipt
+        };
+        assert_eq!(
+            bad_ver.validate(),
+            Err(ContractError::InvalidConsolidationVersion {
+                before: 4,
+                after: 4
+            })
+        );
     }
 }

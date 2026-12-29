@@ -9,12 +9,14 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use azark_cog_graph::{ConsolidationConfig, ProvenanceSignal};
 use azark_cog_persistence::{PersistenceError, SnapshotStore};
 use azark_cog_runtime::{CognitiveRuntime, RuntimeError, WaveInput};
 use azark_cog_types::{
-    Digest256, GraphDomain, MemoryPrior, NodeId, ResourceBudget, SessionId, SynapseId,
-    VerifiedOutcomeReceipt,
+    ConsolidationReceipt, ConsolidationStatus, Digest256, GraphDomain, MemoryPrior, NodeId,
+    ResourceBudget, SessionId, SynapseId, VerifiedOutcomeReceipt,
 };
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -32,7 +34,8 @@ use proto::cognitive_engine_service_server::{
 };
 use proto::{
     CommitVerifiedOutcomeRequest, CommitVerifiedOutcomeResponse, CompileClusterManifestRequest,
-    CompileClusterManifestResponse, CreateSnapshotRequest, CreateSnapshotResponse,
+    CompileClusterManifestResponse, ConsolidationRequest, ConsolidationResponse,
+    ConsolidationStatus as ProtoConsolidationStatus, CreateSnapshotRequest, CreateSnapshotResponse,
     ExecuteWaveRequest, ExecuteWaveResponse, GraphDomain as ProtoGraphDomain, HealthCheckRequest,
     HealthCheckResponse, QueryMemoryPriorRequest, QueryMemoryPriorResponse,
     ResetSessionMemoryRequest, ResetSessionMemoryResponse, RollbackSnapshotRequest,
@@ -339,6 +342,316 @@ impl CognitiveEngineService for CognitiveEngineGrpc {
         Err(Status::unimplemented(
             "CompileClusterManifest is deferred to Phase P7+ in P1",
         ))
+    }
+
+    async fn run_consolidation(
+        &self,
+        request: Request<ConsolidationRequest>,
+    ) -> Result<Response<ConsolidationResponse>, Status> {
+        let req = request.into_inner();
+        let config = ConsolidationConfig {
+            dry_run: req.dry_run.unwrap_or(true),
+            min_verified_receipts: req.min_verified_receipts.unwrap_or(3) as usize,
+            decay_factor: req.decay_factor.unwrap_or(0.05),
+            prune_epsilon: req.prune_epsilon.unwrap_or(0.05),
+            max_allowed_regression: req.max_allowed_regression,
+            policy_clearance_id: req.policy_clearance_id.trim().to_string(),
+            reason: if req.reason.trim().is_empty() {
+                "homeostatic-consolidation".to_string()
+            } else {
+                req.reason.trim().to_string()
+            },
+            force_reject_for_test: req.force_reject_for_test,
+        };
+        config
+            .validate()
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+
+        let runtime = Arc::clone(&self.runtime);
+        let store = Arc::clone(&self.store);
+
+        let response = tokio::task::spawn_blocking(move || -> Result<_, Box<Status>> {
+            // 1. Tamper-checked full provenance ledger replay (fail closed immediately on tamper).
+            let replayed = store
+                .verify_and_replay_provenance_ledger()
+                .map_err(|e| Box::new(map_persistence_error(e)))?;
+
+            let pre_graph = runtime.shared_graph().load_full();
+            let version_before = pre_graph.version();
+            let pre_digest = pre_graph.compute_canonical_digest();
+            let receipts_analyzed = replayed.verified_receipt_count;
+
+            // 2. Fail closed if mutating without policy_clearance_id (zero mutations).
+            if !config.dry_run && config.policy_clearance_id.is_empty() {
+                return Ok(ConsolidationResponse {
+                    status: ProtoConsolidationStatus::DeniedFailClosed as i32,
+                    applied: false,
+                    dry_run: false,
+                    version_before,
+                    version_after: version_before,
+                    receipts_analyzed: receipts_analyzed as u32,
+                    pruned_edges: 0,
+                    stabilized_edges: 0,
+                    baseline_score: 0.0,
+                    candidate_score: 0.0,
+                    regression_delta: 0.0,
+                    structural_invariants_ok: true,
+                    rollback_verified: false,
+                    rejection_reason: "policy_clearance_id is required when dry_run=false"
+                        .to_string(),
+                    pre_state_digest: pre_digest.as_bytes().to_vec(),
+                    post_state_digest: pre_digest.as_bytes().to_vec(),
+                    receipt: None,
+                });
+            }
+
+            // 3. Skip cleanly if insufficient verified provenance receipts (zero mutations).
+            if receipts_analyzed < config.min_verified_receipts {
+                return Ok(ConsolidationResponse {
+                    status: ProtoConsolidationStatus::SkippedInsufficientData as i32,
+                    applied: false,
+                    dry_run: config.dry_run,
+                    version_before,
+                    version_after: version_before,
+                    receipts_analyzed: receipts_analyzed as u32,
+                    pruned_edges: 0,
+                    stabilized_edges: 0,
+                    baseline_score: 0.0,
+                    candidate_score: 0.0,
+                    regression_delta: 0.0,
+                    structural_invariants_ok: true,
+                    rollback_verified: false,
+                    rejection_reason: format!(
+                        "insufficient verified receipts: {receipts_analyzed} < {}",
+                        config.min_verified_receipts
+                    ),
+                    pre_state_digest: pre_digest.as_bytes().to_vec(),
+                    post_state_digest: pre_digest.as_bytes().to_vec(),
+                    receipt: None,
+                });
+            }
+
+            // 4. Build candidate consolidated graph + run deterministic offline ReplayGate.
+            let signals: Vec<ProvenanceSignal> = replayed
+                .entries
+                .iter()
+                .flat_map(|e| {
+                    let reward = e.receipt.reward_signal;
+                    let evidence = e.receipt.evidence_sha256;
+                    e.applied_updates.iter().map(move |u| ProvenanceSignal {
+                        synapse_id: u.synapse_id,
+                        reward_signal: reward,
+                        delta_weight: u.delta_weight,
+                        evidence_sha256: evidence,
+                    })
+                })
+                .collect();
+
+            let prepared = runtime
+                .prepare_consolidation_candidate(&config, receipts_analyzed, &signals)
+                .map_err(|e| Box::new(map_runtime_error(e)))?;
+
+            let gate = &prepared.candidate.replay_gate;
+            let version_before = prepared.pre_graph.version();
+            let pre_digest = prepared.pre_state_digest;
+            let post_digest = prepared.post_state_digest;
+            let pruned_edges = prepared.candidate.pruned_edges as u32;
+            let stabilized_edges = prepared.candidate.stabilized_edges as u32;
+
+            let gate_passed = gate.structural_invariants_ok
+                && !config.force_reject_for_test
+                && gate.regression_delta <= config.max_allowed_regression;
+
+            let rejection_reason = if !gate.structural_invariants_ok {
+                "structural invariants failed (frozen edge or bounds violation)".to_string()
+            } else if config.force_reject_for_test {
+                "forced ReplayGate rejection for verification".to_string()
+            } else if gate.regression_delta > config.max_allowed_regression {
+                format!(
+                    "replay regression_delta {} exceeded max_allowed_regression {}",
+                    gate.regression_delta, config.max_allowed_regression
+                )
+            } else {
+                String::new()
+            };
+
+            // 5. Dry-run: zero mutations to redb, SharedGraph, or TraceBank.
+            if config.dry_run {
+                let status = if gate_passed {
+                    ProtoConsolidationStatus::DryRunPass
+                } else {
+                    ProtoConsolidationStatus::DryRunReject
+                };
+                return Ok(ConsolidationResponse {
+                    status: status as i32,
+                    applied: false,
+                    dry_run: true,
+                    version_before,
+                    version_after: version_before,
+                    receipts_analyzed: receipts_analyzed as u32,
+                    pruned_edges,
+                    stabilized_edges,
+                    baseline_score: gate.baseline_score,
+                    candidate_score: gate.candidate_score,
+                    regression_delta: gate.regression_delta,
+                    structural_invariants_ok: gate.structural_invariants_ok,
+                    rollback_verified: false,
+                    rejection_reason,
+                    pre_state_digest: pre_digest.as_bytes().to_vec(),
+                    post_state_digest: post_digest.as_bytes().to_vec(),
+                    receipt: None,
+                });
+            }
+
+            // 6. Apply rejected by ReplayGate -> verify bit-exact rollback to version_before.
+            if !gate_passed {
+                let rollback_verified = match store.rollback_to_version(
+                    version_before,
+                    runtime.shared_graph(),
+                    "consolidation-replay-gate-reject",
+                ) {
+                    Ok(_) => {
+                        runtime.restore_traces_from_graph();
+                        runtime.shared_graph().load().compute_canonical_digest() == pre_digest
+                    }
+                    Err(PersistenceError::VersionNotFound(_)) => {
+                        runtime.shared_graph().load().compute_canonical_digest() == pre_digest
+                    }
+                    Err(e) => return Err(Box::new(map_persistence_error(e))),
+                };
+                let restored_digest = runtime.shared_graph().load().compute_canonical_digest();
+                return Ok(ConsolidationResponse {
+                    status: ProtoConsolidationStatus::RolledBack as i32,
+                    applied: false,
+                    dry_run: false,
+                    version_before,
+                    version_after: version_before,
+                    receipts_analyzed: receipts_analyzed as u32,
+                    pruned_edges,
+                    stabilized_edges,
+                    baseline_score: gate.baseline_score,
+                    candidate_score: gate.candidate_score,
+                    regression_delta: gate.regression_delta,
+                    structural_invariants_ok: gate.structural_invariants_ok,
+                    rollback_verified,
+                    rejection_reason,
+                    pre_state_digest: pre_digest.as_bytes().to_vec(),
+                    post_state_digest: restored_digest.as_bytes().to_vec(),
+                    receipt: None,
+                });
+            }
+
+            // 7. Gate passed + clearance present -> atomically persist, swap graph, clear traces.
+            if runtime.shared_graph().current_version() != version_before {
+                return Err(Box::new(Status::aborted(
+                    "graph version changed concurrently during consolidation",
+                )));
+            }
+            let version_after = prepared.candidate.candidate_graph.version();
+            let now_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let receipt = ConsolidationReceipt {
+                receipt_id: format!("cons-v{version_after}-{now_ms}"),
+                version_before,
+                version_after,
+                policy_clearance_id: config.policy_clearance_id.clone(),
+                reason: config.reason.clone(),
+                status: ConsolidationStatus::Applied,
+                receipts_analyzed: receipts_analyzed as u32,
+                pruned_edges,
+                stabilized_edges,
+                baseline_score: gate.baseline_score,
+                candidate_score: gate.candidate_score,
+                regression_delta: gate.regression_delta,
+                structural_invariants_ok: gate.structural_invariants_ok,
+                rollback_verified: false,
+                pre_state_digest: pre_digest,
+                post_state_digest: post_digest,
+                provenance_chain_head: prepared.candidate.candidate_graph.provenance_chain_head(),
+                consolidated_at_unix_ms: now_ms,
+            };
+            store
+                .commit_consolidation_transition(
+                    &prepared.pre_graph,
+                    &prepared.candidate.candidate_graph,
+                    &receipt,
+                )
+                .map_err(|e| Box::new(map_persistence_error(e)))?;
+            runtime.publish_committed_graph(prepared.candidate.candidate_graph);
+
+            let proto_receipt = to_proto_consolidation_receipt(&receipt);
+            tracing::info!(
+                version_before,
+                version_after,
+                receipts_analyzed,
+                pruned_edges,
+                stabilized_edges,
+                baseline_score = gate.baseline_score,
+                candidate_score = gate.candidate_score,
+                regression_delta = gate.regression_delta,
+                "applied verified homeostatic consolidation"
+            );
+
+            Ok(ConsolidationResponse {
+                status: ProtoConsolidationStatus::Applied as i32,
+                applied: true,
+                dry_run: false,
+                version_before,
+                version_after,
+                receipts_analyzed: receipts_analyzed as u32,
+                pruned_edges,
+                stabilized_edges,
+                baseline_score: gate.baseline_score,
+                candidate_score: gate.candidate_score,
+                regression_delta: gate.regression_delta,
+                structural_invariants_ok: gate.structural_invariants_ok,
+                rollback_verified: false,
+                rejection_reason: String::new(),
+                pre_state_digest: pre_digest.as_bytes().to_vec(),
+                post_state_digest: post_digest.as_bytes().to_vec(),
+                receipt: Some(proto_receipt),
+            })
+        })
+        .await
+        .map_err(|e| Status::internal(format!("consolidation worker join error: {e}")))?
+        .map_err(|e| *e)?;
+
+        Ok(Response::new(response))
+    }
+}
+
+fn to_proto_consolidation_receipt(r: &ConsolidationReceipt) -> proto::ConsolidationReceipt {
+    let status = match r.status {
+        ConsolidationStatus::SkippedInsufficientData => {
+            ProtoConsolidationStatus::SkippedInsufficientData
+        }
+        ConsolidationStatus::DryRunPass => ProtoConsolidationStatus::DryRunPass,
+        ConsolidationStatus::DryRunReject => ProtoConsolidationStatus::DryRunReject,
+        ConsolidationStatus::DeniedFailClosed => ProtoConsolidationStatus::DeniedFailClosed,
+        ConsolidationStatus::Applied => ProtoConsolidationStatus::Applied,
+        ConsolidationStatus::RolledBack => ProtoConsolidationStatus::RolledBack,
+    };
+    proto::ConsolidationReceipt {
+        receipt_id: r.receipt_id.clone(),
+        version_before: r.version_before,
+        version_after: r.version_after,
+        policy_clearance_id: r.policy_clearance_id.clone(),
+        reason: r.reason.clone(),
+        status: status as i32,
+        receipts_analyzed: r.receipts_analyzed,
+        pruned_edges: r.pruned_edges,
+        stabilized_edges: r.stabilized_edges,
+        baseline_score: r.baseline_score,
+        candidate_score: r.candidate_score,
+        regression_delta: r.regression_delta,
+        structural_invariants_ok: r.structural_invariants_ok,
+        rollback_verified: r.rollback_verified,
+        pre_state_digest: r.pre_state_digest.as_bytes().to_vec(),
+        post_state_digest: r.post_state_digest.as_bytes().to_vec(),
+        provenance_chain_head: r.provenance_chain_head.as_bytes().to_vec(),
+        consolidated_at_unix_ms: r.consolidated_at_unix_ms,
     }
 }
 
@@ -1116,6 +1429,251 @@ mod tests {
         assert!(rb.rolled_back);
         assert_eq!(rb.restored_graph_version, 1);
         assert_eq!(shared.load().compute_canonical_digest(), baseline_digest);
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn run_consolidation_enforces_dry_run_clearance_rollback_apply_and_tamper_fail_closed() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("cog_p5.redb");
+        let store = Arc::new(SnapshotStore::open(&db_path).expect("open store"));
+        let graph =
+            azark_cog_graph::build_routing_plastic_graph(16, 48, 32, 2026).expect("routing graph");
+        let frozen_weights_initial: Vec<(u32, u32)> = graph
+            .synapses()
+            .iter()
+            .filter(|s| {
+                s.eligibility == azark_cog_types::LearningEligibility::Frozen
+                    || !s.kind.is_plastic()
+            })
+            .map(|s| (s.id.0, s.weight.to_bits()))
+            .collect();
+        let shared = SharedGraph::new(graph);
+        let runtime =
+            Arc::new(CognitiveRuntime::new(shared.clone(), RuntimeConfig::default()).expect("rt"));
+        let svc = CognitiveEngineGrpc::new(runtime, Arc::clone(&store));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let incoming = TcpListenerStream::new(listener);
+        let handle = tokio::spawn(async move {
+            let _ = Server::builder()
+                .add_service(svc.into_server())
+                .serve_with_incoming(incoming)
+                .await;
+        });
+
+        let mut client = CognitiveEngineServiceClient::connect(format!("http://{addr}"))
+            .await
+            .expect("connect");
+
+        // 0. Insufficient data -> SKIPPED_INSUFFICIENT_DATA (zero mutations).
+        let skip = client
+            .run_consolidation(ConsolidationRequest {
+                dry_run: Some(true),
+                min_verified_receipts: Some(3),
+                decay_factor: Some(0.05),
+                prune_epsilon: Some(0.05),
+                max_allowed_regression: 0.0,
+                policy_clearance_id: String::new(),
+                reason: "p5-skip".into(),
+                force_reject_for_test: false,
+            })
+            .await
+            .expect("skip")
+            .into_inner();
+        assert_eq!(
+            skip.status,
+            ProtoConsolidationStatus::SkippedInsufficientData as i32
+        );
+        assert!(!skip.applied);
+        assert_eq!(skip.version_before, 1);
+        assert_eq!(skip.version_after, 1);
+
+        // 1. Seed 3 verified positive plastic outcomes (v1 -> v4).
+        let sid = vec![0x77; 16];
+        for i in 0..3u8 {
+            let _ = client
+                .execute_wave(ExecuteWaveRequest {
+                    session_id: sid.clone(),
+                    trace_id: format!("p5-trace-{i}"),
+                    entry_node_id: 0,
+                    input_payload_json: br#"{"input_vector":[0.4,0.3,0.5,-0.2]}"#.to_vec(),
+                    resource_budget: Some(proto::ResourceBudget {
+                        max_wall_time_ms: 500,
+                        max_wave_steps: 4,
+                        max_active_nodes: 16,
+                        max_tokens: 0,
+                        max_memory_mib: 64,
+                    }),
+                    advisory_priors: vec![],
+                })
+                .await
+                .expect("wave");
+            let commit = client
+                .commit_verified_outcome(CommitVerifiedOutcomeRequest {
+                    receipt: Some(proto::VerifiedOutcomeReceipt {
+                        receipt_id: format!("p5-rcpt-{i}"),
+                        session_id: sid.clone(),
+                        trace_id: format!("p5-trace-{i}"),
+                        reward_signal: 0.85 + 0.05 * (i as f32),
+                        verifier_id: "p5-verifier".into(),
+                        evidence_sha256: vec![0x20 + i; 32],
+                        policy_clearance_id: "clr-seed".into(),
+                        verified_at_unix_ms: 1_766_868_400_000 + i as u64,
+                    }),
+                    proposed_updates: vec![],
+                })
+                .await
+                .expect("commit")
+                .into_inner();
+            assert!(commit.accepted);
+        }
+        assert_eq!(shared.current_version(), 4);
+        let v4_digest = shared.load().compute_canonical_digest();
+
+        // 2. dry_run=true -> DRY_RUN_PASS with zero mutations.
+        let dry_ok = client
+            .run_consolidation(ConsolidationRequest {
+                dry_run: Some(true),
+                min_verified_receipts: Some(3),
+                decay_factor: Some(0.05),
+                prune_epsilon: Some(0.05),
+                max_allowed_regression: 0.0,
+                policy_clearance_id: String::new(),
+                reason: "p5-dry".into(),
+                force_reject_for_test: false,
+            })
+            .await
+            .expect("dry_ok")
+            .into_inner();
+        assert_eq!(dry_ok.status, ProtoConsolidationStatus::DryRunPass as i32);
+        assert!(!dry_ok.applied);
+        assert!(dry_ok.dry_run);
+        assert!(dry_ok.structural_invariants_ok);
+        assert_eq!(dry_ok.receipts_analyzed, 3);
+        assert_eq!(shared.current_version(), 4);
+        assert_eq!(shared.load().compute_canonical_digest(), v4_digest);
+        assert!(store
+            .list_consolidation_receipts()
+            .expect("cons")
+            .is_empty());
+
+        // 3. dry_run=true + force_reject_for_test -> DRY_RUN_REJECT (zero mutations).
+        let dry_rej = client
+            .run_consolidation(ConsolidationRequest {
+                dry_run: Some(true),
+                min_verified_receipts: Some(3),
+                decay_factor: Some(0.05),
+                prune_epsilon: Some(0.05),
+                max_allowed_regression: 0.0,
+                policy_clearance_id: String::new(),
+                reason: "p5-dry-rej".into(),
+                force_reject_for_test: true,
+            })
+            .await
+            .expect("dry_rej")
+            .into_inner();
+        assert_eq!(
+            dry_rej.status,
+            ProtoConsolidationStatus::DryRunReject as i32
+        );
+        assert!(!dry_rej.applied);
+        assert_eq!(shared.current_version(), 4);
+
+        // 4. dry_run=false without policy_clearance_id -> DENIED_FAIL_CLOSED.
+        let denied = client
+            .run_consolidation(ConsolidationRequest {
+                dry_run: Some(false),
+                min_verified_receipts: Some(3),
+                decay_factor: Some(0.05),
+                prune_epsilon: Some(0.05),
+                max_allowed_regression: 0.0,
+                policy_clearance_id: "   ".into(),
+                reason: "p5-denied".into(),
+                force_reject_for_test: false,
+            })
+            .await
+            .expect("denied")
+            .into_inner();
+        assert_eq!(
+            denied.status,
+            ProtoConsolidationStatus::DeniedFailClosed as i32
+        );
+        assert!(!denied.applied);
+        assert_eq!(shared.current_version(), 4);
+        assert_eq!(shared.load().compute_canonical_digest(), v4_digest);
+
+        // 5. dry_run=false + force_reject_for_test -> ROLLED_BACK with rollback_verified=true.
+        let rb_rej = client
+            .run_consolidation(ConsolidationRequest {
+                dry_run: Some(false),
+                min_verified_receipts: Some(3),
+                decay_factor: Some(0.05),
+                prune_epsilon: Some(0.05),
+                max_allowed_regression: 0.0,
+                policy_clearance_id: "clr-p5".into(),
+                reason: "p5-reject-rollback".into(),
+                force_reject_for_test: true,
+            })
+            .await
+            .expect("rb_rej")
+            .into_inner();
+        assert_eq!(rb_rej.status, ProtoConsolidationStatus::RolledBack as i32);
+        assert!(!rb_rej.applied);
+        assert!(rb_rej.rollback_verified);
+        assert_eq!(rb_rej.version_after, 4);
+        assert_eq!(rb_rej.post_state_digest.as_slice(), v4_digest.as_bytes());
+        assert_eq!(shared.load().compute_canonical_digest(), v4_digest);
+
+        // 6. Valid apply -> APPLIED (v4 -> v5), Frozen edges bit-exact, receipt persisted.
+        let applied = client
+            .run_consolidation(ConsolidationRequest {
+                dry_run: Some(false),
+                min_verified_receipts: Some(3),
+                decay_factor: Some(0.05),
+                prune_epsilon: Some(0.05),
+                max_allowed_regression: 0.0,
+                policy_clearance_id: "clr-p5-apply".into(),
+                reason: "p5-apply".into(),
+                force_reject_for_test: false,
+            })
+            .await
+            .expect("applied")
+            .into_inner();
+        assert_eq!(applied.status, ProtoConsolidationStatus::Applied as i32);
+        assert!(applied.applied);
+        assert_eq!(applied.version_before, 4);
+        assert_eq!(applied.version_after, 5);
+        assert!(applied.structural_invariants_ok);
+        assert!(applied.receipt.is_some());
+        assert_eq!(shared.current_version(), 5);
+        let frozen_weights_after: Vec<(u32, u32)> = shared
+            .load()
+            .synapses()
+            .iter()
+            .filter(|s| {
+                s.eligibility == azark_cog_types::LearningEligibility::Frozen
+                    || !s.kind.is_plastic()
+            })
+            .map(|s| (s.id.0, s.weight.to_bits()))
+            .collect();
+        assert_eq!(frozen_weights_initial, frozen_weights_after);
+        assert_eq!(store.list_consolidation_receipts().expect("cons").len(), 1);
+
+        // 7. Rollback back to version:4 restores bit-exact canonical digest.
+        let rb_v4 = client
+            .rollback_snapshot(RollbackSnapshotRequest {
+                snapshot_id: "version:4".into(),
+                reason: "p5-revert".into(),
+            })
+            .await
+            .expect("rb_v4")
+            .into_inner();
+        assert!(rb_v4.rolled_back);
+        assert_eq!(rb_v4.restored_graph_version, 4);
+        assert_eq!(shared.load().compute_canonical_digest(), v4_digest);
 
         handle.abort();
     }
